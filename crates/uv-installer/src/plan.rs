@@ -998,9 +998,13 @@ impl PackageChanges {
     /// The first plan contains the remote distributions that match the predicate, and the
     /// second contains those that do not.
     ///
-    /// Any extraneous and cached distributions will be returned in the first plan, while the second
-    /// plan will contain any `false` matches from the remote distributions, along with any
-    /// reinstalls for those distributions.
+    /// The first plan also contains all cached distributions. Each reinstall goes in the
+    /// plan that installs its replacement so the current version stays installed until the
+    /// replacement is ready.
+    ///
+    /// If the second plan has remote distributions to prepare, it also removes the extraneous
+    /// distributions so they remain available as build dependencies during preparation.
+    /// Otherwise, the first plan removes them.
     pub fn partition<F>(self, mut f: F) -> (Self, Self)
     where
         F: FnMut(&PackageName) -> bool,
@@ -1024,9 +1028,9 @@ impl PackageChanges {
             .into_iter()
             .partition::<Vec<_>, _>(|dist| !right_remote.iter().any(|d| d.name() == dist.name()));
 
-        // If the right plan is non-empty, then remove extraneous distributions as part of the
-        // right plan, so they're present until the very end. Otherwise, we risk removing extraneous
-        // packages that are actually build dependencies.
+        // An extraneous package can still be a build dependency. If the right plan has remote
+        // distributions to prepare, let it handle the removals, since each plan prepares its
+        // distributions before uninstalling anything.
         let (left_extraneous, right_extraneous) = if right_remote.is_empty() {
             (extraneous, vec![])
         } else {
@@ -1036,7 +1040,8 @@ impl PackageChanges {
         // Always include the cached distributions in the left plan.
         let (left_cached, right_cached) = (cached, vec![]);
 
-        // Include all cached and extraneous distributions in the left plan.
+        // Include all cached distributions in the left plan. Include extraneous distributions
+        // here only if the right plan has no remote distributions.
         let left_plan = Self {
             cached: left_cached,
             remote: left_remote,
@@ -1044,8 +1049,9 @@ impl PackageChanges {
             extraneous: left_extraneous,
         };
 
-        // The right plan will only contain the remote distributions that did not match the predicate,
-        // along with any reinstalls for those distributions.
+        // The right plan contains the remote distributions that did not match the predicate,
+        // along with any reinstalls for those distributions. When there is at least one such
+        // distribution, the right plan also removes all extraneous packages.
         let right_plan = Self {
             cached: right_cached,
             remote: right_remote,
