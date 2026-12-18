@@ -109,7 +109,8 @@ impl CacheInfo {
                         .chars()
                         .any(|c| matches!(c, '*' | '?' | '[' | '{'))
                     {
-                        // Defer globs to a separate pass.
+                        // Collect the globs first so patterns with a common base can share a
+                        // directory walk.
                         globs.push(file);
                         continue;
                     }
