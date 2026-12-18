@@ -51,7 +51,7 @@ use uv_settings::{
 };
 use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode};
-use uv_warnings::warn_user_once;
+use uv_warnings::{Hints, warn_user_once};
 use uv_workspace::pyproject::{DependencyType, ExtraBuildDependencies, OverrideDependency};
 
 use crate::comma::CommaSeparatedRequirements;
@@ -891,6 +891,36 @@ impl RunSettings {
     }
 }
 
+/// Operations on installed tools that `uv tool run` cannot perform.
+#[derive(Debug, Clone, Copy)]
+enum ToolOperation {
+    Upgrade,
+    Reinstall,
+}
+
+impl ToolOperation {
+    fn hints(self, command: ToolRunCommand, has_requirements: bool) -> Hints<'static> {
+        let mut hints = Hints::from(match self {
+            Self::Upgrade => "Use `uv tool upgrade --all` to upgrade all installed tools",
+            Self::Reinstall => {
+                "Use `uv tool upgrade --all --reinstall` to reinstall all installed tools"
+            }
+        });
+        hints.push(format!(
+            "Use `{command} package@latest` to run the latest version of a tool"
+        ));
+        if has_requirements {
+            hints.push(format!(
+                "Use `{command} --refresh package` to refresh additional dependencies"
+            ));
+        }
+        if let Self::Reinstall = self {
+            hints.push("Use `uv cache prune` to clear cached tool environments");
+        }
+        hints
+    }
+}
+
 /// The resolved settings to use for a `tool run` invocation.
 #[derive(Debug, Clone)]
 pub struct ToolRunSettings {
@@ -946,39 +976,29 @@ impl ToolRunSettings {
             generate_shell_completion: _,
         } = args;
 
-        let tool_hints = |reinstall: bool| {
-            let mut hints = if reinstall {
-                uv_warnings::Hints::from(
-                    "Use `uv tool upgrade --all --reinstall` to reinstall all installed tools",
-                )
-            } else {
-                uv_warnings::Hints::from(
-                    "Use `uv tool upgrade --all` to upgrade all installed tools",
-                )
-            };
-            hints.push(format!(
-                "Use `{invocation_source} package@latest` to run the latest version of a tool"
-            ));
-            if !with.is_empty() || !with_requirements.is_empty() {
-                hints.push(format!(
-                    "Use `{invocation_source} --refresh package` to refresh additional dependencies"
-                ));
-            }
-            if reinstall {
-                hints.push("Use `uv cache prune` to clear cached tool environments");
-            }
-            hints
-        };
-        if installer.upgrade || !installer.upgrade_package.is_empty() {
+        // Only deprecate explicit flags. Shared settings also apply to commands that
+        // can upgrade or reinstall packages.
+        let has_requirements = !with.is_empty() || !with_requirements.is_empty();
+        if installer.upgrade {
+            warn_user_once!(
+                "`--upgrade` is deprecated for `{invocation_source}` and will become an error in a future release";
+                hint: ToolOperation::Upgrade.hints(invocation_source, has_requirements)
+            );
+        } else if !installer.upgrade_package.is_empty() {
             warn_user_once!(
                 "Tools cannot be upgraded via `{invocation_source}`";
-                hint: tool_hints(false)
+                hint: ToolOperation::Upgrade.hints(invocation_source, has_requirements)
             );
         }
-        if installer.reinstall.reinstall || !installer.reinstall.reinstall_package.is_empty() {
+        if installer.reinstall.reinstall {
+            warn_user_once!(
+                "`--reinstall` is deprecated for `{invocation_source}` and will become an error in a future release";
+                hint: ToolOperation::Reinstall.hints(invocation_source, has_requirements)
+            );
+        } else if !installer.reinstall.reinstall_package.is_empty() {
             warn_user_once!(
                 "Tools cannot be reinstalled via `{invocation_source}`";
-                hint: tool_hints(true)
+                hint: ToolOperation::Reinstall.hints(invocation_source, has_requirements)
             );
         }
 

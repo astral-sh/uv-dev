@@ -5175,6 +5175,10 @@ pub enum ToolCommand {
 }
 
 #[derive(Args)]
+#[command(
+    mut_arg("upgrade", |arg| arg.hide(true)),
+    mut_arg("reinstall", |arg| arg.hide(true))
+)]
 pub struct ToolRunArgs {
     /// The command to run.
     ///
