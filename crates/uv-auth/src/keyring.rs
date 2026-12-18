@@ -5,6 +5,7 @@ use uv_redacted::SafeUrl;
 use uv_warnings::{warn_user_once, warn_user_once_with_chain};
 
 use crate::credentials::Credentials;
+use crate::target::AuthTarget;
 
 /// Service name prefix for storing credentials in a keyring.
 static UV_SERVICE_PREFIX: &str = "uv:";
@@ -188,8 +189,18 @@ impl KeyringProvider {
     ///
     /// Returns [`None`] if no password was found for the username or if any errors
     /// are encountered in the keyring backend.
-    #[instrument(skip_all, fields(url = % url.to_string(), username))]
     pub async fn fetch(&self, url: &SafeUrl, username: Option<&str>) -> Option<Credentials> {
+        self.fetch_for_target(AuthTarget::Direct(url), username)
+            .await
+    }
+
+    #[instrument(skip_all, fields(url = %target))]
+    pub(crate) async fn fetch_for_target(
+        &self,
+        target: AuthTarget<'_>,
+        username: Option<&str>,
+    ) -> Option<Credentials> {
+        let url = target.service();
         // Validate the request
         debug_assert!(
             url.host_str().is_some(),
@@ -206,17 +217,8 @@ impl KeyringProvider {
 
         // Check the full URL first
         // <https://github.com/pypa/pip/blob/ae5fff36b0aad6e5e0037884927eaa29163c0611/src/pip/_internal/network/auth.py#L376C1-L379C14>
-        trace!("Checking keyring for URL `{url}`");
-        let mut credentials = match self.backend {
-            KeyringProviderBackend::Native => self.fetch_native(url.as_str(), username).await,
-            KeyringProviderBackend::Subprocess => {
-                self.fetch_subprocess(url.as_str(), username).await
-            }
-            #[cfg(test)]
-            KeyringProviderBackend::Dummy(ref store) => {
-                Self::fetch_dummy(store, url.as_str(), username)
-            }
-        };
+        trace!("Checking keyring for URL `{target}`");
+        let mut credentials = self.fetch_service(target, url.as_str(), username).await;
         // And fallback to a check for the host
         if credentials.is_none() {
             let host = if let Some(port) = url.port() {
@@ -225,14 +227,7 @@ impl KeyringProvider {
                 url.host_str()?.to_string()
             };
             trace!("Checking keyring for host {host}");
-            credentials = match self.backend {
-                KeyringProviderBackend::Native => self.fetch_native(&host, username).await,
-                KeyringProviderBackend::Subprocess => self.fetch_subprocess(&host, username).await,
-                #[cfg(test)]
-                KeyringProviderBackend::Dummy(ref store) => {
-                    Self::fetch_dummy(store, &host, username)
-                }
-            };
+            credentials = self.fetch_service(target, &host, username).await;
 
             // For non-HTTPS URLs, `store` includes the scheme in the service name
             // (e.g., `http://host:port`) to avoid leaking credentials across schemes.
@@ -240,27 +235,32 @@ impl KeyringProvider {
             if credentials.is_none() && url.scheme() != "https" {
                 let scheme_host = format!("{}://{host}", url.scheme());
                 trace!("Checking keyring for scheme+host {scheme_host}");
-                credentials = match self.backend {
-                    KeyringProviderBackend::Native => {
-                        self.fetch_native(&scheme_host, username).await
-                    }
-                    KeyringProviderBackend::Subprocess => {
-                        self.fetch_subprocess(&scheme_host, username).await
-                    }
-                    #[cfg(test)]
-                    KeyringProviderBackend::Dummy(ref store) => {
-                        Self::fetch_dummy(store, &scheme_host, username)
-                    }
-                };
+                credentials = self.fetch_service(target, &scheme_host, username).await;
             }
         }
 
         credentials.map(|(username, password)| Credentials::basic(Some(username), Some(password)))
     }
 
-    #[instrument(skip(self))]
+    async fn fetch_service(
+        &self,
+        target: AuthTarget<'_>,
+        service: &str,
+        username: Option<&str>,
+    ) -> Option<(String, String)> {
+        match &self.backend {
+            KeyringProviderBackend::Native => self.fetch_native(target, service, username).await,
+            KeyringProviderBackend::Subprocess => {
+                self.fetch_subprocess(target, service, username).await
+            }
+            #[cfg(test)]
+            KeyringProviderBackend::Dummy(store) => Self::fetch_dummy(store, service, username),
+        }
+    }
+
     async fn fetch_subprocess(
         &self,
+        target: AuthTarget<'_>,
         service_name: &str,
         username: Option<&str>,
     ) -> Option<(String, String)> {
@@ -280,7 +280,10 @@ impl KeyringProvider {
             // If we're using `--mode creds`, we need to capture the output in order to avoid
             // showing users an "unrecognized arguments: --mode" error; otherwise, we stream stderr
             // so the user has visibility into keyring's behavior if it's doing something slow
-            .stderr(if username.is_some() {
+            .stderr(if target.is_redirect() && username.is_some() {
+                // A helper can echo a signed URL even in a successful lookup.
+                Stdio::null()
+            } else if username.is_some() {
                 Stdio::inherit()
             } else {
                 Stdio::piped()
@@ -301,7 +304,9 @@ impl KeyringProvider {
             // existing behavior, but it might be a better UX to hide this on success? It also
             // might be problematic that we're not streaming it. We could change this given some
             // user feedback.
-            std::io::stderr().write_all(&output.stderr).ok();
+            if !target.is_redirect() {
+                std::io::stderr().write_all(&output.stderr).ok();
+            }
 
             // On success, parse the newline terminated credentials
             let output = String::from_utf8(output.stdout)
@@ -320,9 +325,7 @@ impl KeyringProvider {
                 let mut lines = output.lines();
                 let username = lines.next()?;
                 let Some(password) = lines.next() else {
-                    warn!(
-                        "Got username without password for `{service_name}` from `keyring` command"
-                    );
+                    warn!("Got username without password for `{target}` from `keyring` command");
                     return None;
                 };
                 (username, password)
@@ -332,7 +335,7 @@ impl KeyringProvider {
                 // We allow this for backwards compatibility, but it might be better to return
                 // `None` instead if there's confusion from users — we haven't seen this in practice
                 // yet.
-                warn!("Got empty password for `{username}@{service_name}` from `keyring` command");
+                warn!("Got empty password for `{target}` from `keyring` command");
             }
 
             Some((username.to_string(), password.to_string()))
@@ -346,7 +349,7 @@ impl KeyringProvider {
                     "Attempted to fetch credentials using the `keyring` command, but it does not support `--mode creds`";
                     hint: "Upgrade to `keyring>=v25.2.1` or provide a username",
                 );
-            } else if username.is_none() {
+            } else if username.is_none() && !target.is_redirect() {
                 // If we captured stderr, display it in case it's helpful to the user
                 std::io::stderr().write_all(&output.stderr).ok();
             }
@@ -354,9 +357,9 @@ impl KeyringProvider {
         }
     }
 
-    #[instrument(skip(self))]
     async fn fetch_native(
         &self,
+        target: AuthTarget<'_>,
         service: &str,
         username: Option<&str>,
     ) -> Option<(String, String)> {
@@ -368,13 +371,16 @@ impl KeyringProvider {
         match entry.get_password().await {
             Ok(password) => return Some((username.to_string(), password)),
             Err(uv_keyring::Error::NoEntry) => {
-                debug!("No entry found in system keyring for {service}");
+                debug!("No entry found in system keyring for {target}");
+            }
+            Err(_) if target.is_redirect() => {
+                warn_user_once!("Unable to fetch credentials for {target} from system keyring");
             }
             Err(err) => {
                 warn_user_once_with_chain!(
                     anyhow::Error::from(err)
                         .context(format!(
-                            "Unable to fetch credentials for {service} from system keyring"
+                            "Unable to fetch credentials for {target} from system keyring"
                         ))
                         .as_ref()
                 );

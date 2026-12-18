@@ -4,6 +4,7 @@ use anyhow::{anyhow, format_err};
 use http::{Extensions, StatusCode};
 use tokio::sync::Mutex;
 use tracing::{debug, trace, warn};
+use uv_reqwest::header::AUTHORIZATION;
 use uv_reqwest::{Request, Response};
 use uv_reqwest_middleware::{Error, Middleware, Next};
 
@@ -15,16 +16,19 @@ use uv_static::EnvVars;
 use crate::providers::{
     AzureEndpointProvider, GcsEndpointProvider, HuggingFaceProvider, S3EndpointProvider,
 };
+use crate::{ArtifactGrant, Index, TextCredentialStore};
 use crate::{
     CredentialsCache, CredentialsPrompt, KeyringProvider,
-    cache::FetchUrl,
+    cache::{AuthCache, RequestCache},
     credentials::{
         Authentication, AuthenticationError, Credentials, CredentialsFromUrlError, Username,
     },
     index::{AuthPolicy, Indexes},
+    index_session::IndexHop,
     realm::Realm,
+    store::LookupError,
+    target::AuthTarget,
 };
-use crate::{Index, TextCredentialStore};
 
 /// Cached check for whether we're running in Dependabot.
 static IS_DEPENDABOT: LazyLock<bool> =
@@ -170,14 +174,39 @@ enum AzureCredentialState {
 
 /// A middleware that adds basic authentication to requests.
 ///
-/// Uses a cache to propagate credentials from previously seen requests and
-/// fetches credentials from a netrc file, TOML file, and the keyring.
+/// Direct requests share cached credentials by URL and realm. Redirected
+/// requests can read matching URL credentials without updating those entries.
+/// External providers retain their configured scopes, including host-wide
+/// netrc entries and service prefixes in the plaintext store.
 pub struct AuthMiddleware {
+    cache: AuthCache,
+    config: AuthConfig,
+}
+
+struct RequestAuth<'a> {
+    cache: RequestCache<'a>,
+    index: Option<&'a Index>,
+    config: &'a AuthConfig,
+    hop: Option<Arc<IndexHop>>,
+}
+
+enum Applied {
+    Cached(Arc<Authentication>),
+    Discovered(Arc<Authentication>),
+}
+
+impl Applied {
+    fn authentication(&self) -> &Authentication {
+        match self {
+            Self::Cached(used) | Self::Discovered(used) => used,
+        }
+    }
+}
+
+struct AuthConfig {
     netrc: NetrcMode,
     text_store: TextStoreMode,
     keyring: Option<KeyringProvider>,
-    /// Global authentication cache for a uv invocation to share credentials across uv clients.
-    cache: Arc<CredentialsCache>,
     /// Auth policies for specific URLs.
     indexes: Indexes,
     /// Set all endpoints as needing authentication. We never try to send an
@@ -203,18 +232,19 @@ impl Default for AuthMiddleware {
 impl AuthMiddleware {
     pub fn new() -> Self {
         Self {
-            netrc: NetrcMode::default(),
-            text_store: TextStoreMode::default(),
-            keyring: None,
-            // TODO(konsti): There shouldn't be a credential cache without that in the initializer.
-            cache: Arc::new(CredentialsCache::default()),
-            indexes: Indexes::new(),
-            only_authenticated: false,
-            credentials_prompt: None,
-            s3_credential_state: Mutex::new(S3CredentialState::Uninitialized),
-            gcs_credential_state: Mutex::new(GcsCredentialState::Uninitialized),
-            azure_credential_state: Mutex::new(AzureCredentialState::Uninitialized),
-            preview: Preview::default(),
+            cache: AuthCache::default(),
+            config: AuthConfig {
+                netrc: NetrcMode::default(),
+                text_store: TextStoreMode::default(),
+                keyring: None,
+                indexes: Indexes::new(),
+                only_authenticated: false,
+                credentials_prompt: None,
+                s3_credential_state: Mutex::new(S3CredentialState::Uninitialized),
+                gcs_credential_state: Mutex::new(GcsCredentialState::Uninitialized),
+                azure_credential_state: Mutex::new(AzureCredentialState::Uninitialized),
+                preview: Preview::default(),
+            },
         }
     }
 
@@ -224,7 +254,7 @@ impl AuthMiddleware {
     #[must_use]
     #[cfg(test)]
     fn with_netrc(mut self, netrc: Option<Netrc>) -> Self {
-        self.netrc = if let Some(netrc) = netrc {
+        self.config.netrc = if let Some(netrc) = netrc {
             NetrcMode::Enabled(netrc)
         } else {
             NetrcMode::Disabled
@@ -238,7 +268,7 @@ impl AuthMiddleware {
     #[must_use]
     #[cfg(test)]
     fn with_text_store(mut self, store: Option<TextCredentialStore>) -> Self {
-        self.text_store = if let Some(store) = store {
+        self.config.text_store = if let Some(store) = store {
             TextStoreMode::Enabled(store)
         } else {
             TextStoreMode::Disabled
@@ -249,14 +279,14 @@ impl AuthMiddleware {
     /// Configure the [`KeyringProvider`] to use.
     #[must_use]
     pub fn with_keyring(mut self, keyring: Option<KeyringProvider>) -> Self {
-        self.keyring = keyring;
+        self.config.keyring = keyring;
         self
     }
 
     /// Configure the [`Preview`] features to use.
     #[must_use]
     pub fn with_preview(mut self, preview: Preview) -> Self {
-        self.preview = preview;
+        self.config.preview = preview;
         self
     }
 
@@ -264,21 +294,21 @@ impl AuthMiddleware {
     #[must_use]
     #[cfg(test)]
     fn with_cache(mut self, cache: CredentialsCache) -> Self {
-        self.cache = Arc::new(cache);
+        self.cache.shared = Arc::new(cache);
         self
     }
 
     /// Configure the [`CredentialsCache`] to use from an existing [`Arc`].
     #[must_use]
     pub fn with_cache_arc(mut self, cache: Arc<CredentialsCache>) -> Self {
-        self.cache = cache;
+        self.cache.shared = cache;
         self
     }
 
     /// Configure the [`AuthPolicy`]s to use for URLs.
     #[must_use]
     pub fn with_indexes(mut self, indexes: Indexes) -> Self {
-        self.indexes = indexes;
+        self.config.indexes = indexes;
         self
     }
 
@@ -286,25 +316,47 @@ impl AuthMiddleware {
     /// unauthenticated request, avoiding cloning an uncloneable request.
     #[must_use]
     pub fn with_only_authenticated(mut self, only_authenticated: bool) -> Self {
-        self.only_authenticated = only_authenticated;
+        self.config.only_authenticated = only_authenticated;
         self
     }
 
     /// Configure an optional prompt for missing credentials on requests that require authentication.
     #[must_use]
     pub fn with_credentials_prompt(mut self, prompt: Option<CredentialsPrompt>) -> Self {
-        self.credentials_prompt = prompt;
+        self.config.credentials_prompt = prompt;
         self
-    }
-
-    /// Global authentication cache for a uv invocation to share credentials across uv clients.
-    fn cache(&self) -> &CredentialsCache {
-        &self.cache
     }
 }
 
 #[async_trait::async_trait]
 impl Middleware for AuthMiddleware {
+    async fn handle(
+        &self,
+        request: Request,
+        extensions: &mut Extensions,
+        next: Next<'_>,
+    ) -> uv_reqwest_middleware::Result<Response> {
+        let index = self
+            .config
+            .indexes
+            .index_for(SafeUrl::ref_cast(request.url()));
+        RequestAuth {
+            hop: IndexHop::for_request(extensions, &request),
+            index,
+            config: &self.config,
+            cache: self.cache.for_request(&request, index),
+        }
+        .handle(request, extensions, next)
+        .await
+    }
+}
+
+impl RequestAuth<'_> {
+    fn auth_policy(&self) -> AuthPolicy {
+        self.index
+            .map_or(AuthPolicy::Auto, |index| index.auth_policy)
+    }
+
     /// Handle authentication for a request.
     ///
     /// ## If the request has a username and password
@@ -312,7 +364,7 @@ impl Middleware for AuthMiddleware {
     /// We already have a fully authenticated request and we don't need to perform a look-up.
     ///
     /// - Perform the request
-    /// - Add the username and password to the cache if successful
+    /// - On success, cache credentials eligible for reuse
     ///
     /// ## If the request only has a username
     ///
@@ -324,7 +376,7 @@ impl Middleware for AuthMiddleware {
     /// - Check the netrc for a password
     /// - Check the keyring for a password
     /// - Perform the request
-    /// - Add the username and password to the cache if successful
+    /// - On success, cache credentials eligible for reuse
     ///
     /// ## If the request has no authentication
     ///
@@ -340,7 +392,7 @@ impl Middleware for AuthMiddleware {
     ///     - Check the cache (index URL or realm key) for the username and password
     ///     - Check the netrc for a username and password
     ///     - Perform the request again if found
-    ///     - Add the username and password to the cache if successful
+    ///     - On success, cache credentials eligible for reuse
     async fn handle(
         &self,
         mut request: Request,
@@ -353,10 +405,20 @@ impl Middleware for AuthMiddleware {
         // In the middleware, existing credentials are already moved from the URL
         // to the headers so for display purposes we restore some information
         let url = tracing_url(&request, request_credentials.as_ref());
-        let request_url = SafeUrl::ref_cast(request.url());
-        let index = self.indexes.index_for(request_url);
-        let auth_policy = index.map_or(AuthPolicy::Auto, |index| index.auth_policy);
+        let index = self.index;
+        let auth_policy = self.auth_policy();
         trace!("Handling request for `{url}` with authentication policy {auth_policy}");
+
+        if matches!(auth_policy, AuthPolicy::Never) && request.redirect_count() > 0 {
+            // A redirect cannot opt an index back into authentication.
+            if self.config.only_authenticated {
+                return Err(Error::Middleware(format_err!(
+                    "Missing credentials for: {url}"
+                )));
+            }
+            request.headers_mut().remove(AUTHORIZATION);
+            return next.run(request, extensions).await;
+        }
 
         let credentials: Option<Arc<Authentication>> = if matches!(auth_policy, AuthPolicy::Never) {
             None
@@ -369,8 +431,6 @@ impl Middleware for AuthMiddleware {
                         extensions,
                         next,
                         &url,
-                        index,
-                        auth_policy,
                     )
                     .await;
             }
@@ -381,7 +441,7 @@ impl Middleware for AuthMiddleware {
             // Check the cache for a URL match first. This can save us from
             // making a failing request
             let credentials = self
-                .cache()
+                .cache
                 .get_url(SafeUrl::ref_cast(request.url()), &Username::none());
             if let Some(credentials) = credentials.as_ref() {
                 request = credentials.authenticate(request).await?;
@@ -390,7 +450,12 @@ impl Middleware for AuthMiddleware {
                 if credentials.is_authenticated() {
                     trace!("Request for `{url}` is fully authenticated");
                     return self
-                        .complete_request(None, request, extensions, next, auth_policy)
+                        .complete_request(
+                            Applied::Cached(credentials.clone()),
+                            request,
+                            extensions,
+                            next,
+                        )
                         .await;
                 }
 
@@ -404,7 +469,7 @@ impl Middleware for AuthMiddleware {
             .as_ref()
             .is_some_and(|credentials| credentials.username().is_some());
 
-        let must_authenticate = self.only_authenticated
+        let must_authenticate = self.config.only_authenticated
             || (matches!(auth_policy, AuthPolicy::Always)
                 // Dependabot intercepts HTTP requests and injects credentials, which means that we
                 // cannot eagerly enforce an `AuthPolicy` as we don't know whether credentials will be
@@ -437,6 +502,11 @@ impl Middleware for AuthMiddleware {
                 StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED
             ) || matches!(auth_policy, AuthPolicy::Never)
             {
+                if response.status().is_redirection()
+                    && let (Some(hop), Some(credentials)) = (&self.hop, &credentials)
+                {
+                    hop.record(self.index, credentials);
+                }
                 return Ok(response);
             }
 
@@ -460,24 +530,28 @@ impl Middleware for AuthMiddleware {
             .map(|credentials| credentials.to_username())
             .unwrap_or(Username::none());
         let credentials = if let Some(index) = index {
-            self.cache().get_url(&index.url, &username).or_else(|| {
-                self.cache()
+            self.cache.get_url(&index.url, &username).or_else(|| {
+                self.cache
                     .get_realm(Realm::from(retry_request_url), username)
             })
         } else {
-            // Since there is no known index for this URL, check if there are credentials in
-            // the realm-level cache.
-            self.cache()
+            // A direct request outside a configured index can use its realm's account.
+            self.cache
                 .get_realm(Realm::from(retry_request_url), username)
         }
         .or(credentials);
 
         if let Some(credentials) = credentials.as_ref() {
             if credentials.is_authenticated() {
-                trace!("Retrying request for `{url}` with credentials from cache {credentials:?}");
+                trace!("Retrying request for `{url}` with credentials from cache");
                 retry_request = credentials.authenticate(retry_request).await?;
                 return self
-                    .complete_request(None, retry_request, extensions, next, auth_policy)
+                    .complete_request(
+                        Applied::Cached(credentials.clone()),
+                        retry_request,
+                        extensions,
+                        next,
+                    )
                     .await;
             }
         }
@@ -485,12 +559,7 @@ impl Middleware for AuthMiddleware {
         // Then, fetch from external services.
         // Here, we use the username from the cache if present.
         let mut fetched_credentials = self
-            .fetch_credentials(
-                credentials.as_deref(),
-                retry_request_url,
-                index,
-                auth_policy,
-            )
+            .fetch_credentials(credentials.as_deref(), AuthTarget::from(&retry_request))
             .await?;
 
         // If no complete credentials were found, prompt before sending the request.
@@ -499,7 +568,7 @@ impl Middleware for AuthMiddleware {
             && !fetched_credentials
                 .as_ref()
                 .is_some_and(|credentials| credentials.is_authenticated())
-            && let Some(prompt) = &self.credentials_prompt
+            && let Some(prompt) = &self.config.credentials_prompt
             && let Some(credentials) = prompt.prompt().await.map_err(Error::middleware)?
         {
             fetched_credentials = Some(Arc::new(Authentication::from(credentials)));
@@ -507,29 +576,45 @@ impl Middleware for AuthMiddleware {
 
         if let Some(credentials) = fetched_credentials {
             retry_request = credentials.authenticate(retry_request).await?;
-            trace!("Retrying request for `{url}` with {credentials:?}");
+            trace!("Retrying request for `{url}` with discovered credentials");
             return self
                 .complete_request(
-                    Some(credentials),
+                    Applied::Discovered(credentials),
                     retry_request,
                     extensions,
                     next,
-                    auth_policy,
                 )
                 .await;
         }
 
         if let Some(credentials) = credentials.as_ref() {
             if !attempt_has_username {
-                trace!("Retrying request for `{url}` with username from cache {credentials:?}");
+                trace!("Retrying request for `{url}` with username from cache");
                 retry_request = credentials.authenticate(retry_request).await?;
                 return self
-                    .complete_request(None, retry_request, extensions, next, auth_policy)
+                    .complete_request(
+                        Applied::Cached(credentials.clone()),
+                        retry_request,
+                        extensions,
+                        next,
+                    )
                     .await;
             }
         }
 
         if let Some(response) = response {
+            if credentials.is_none() && !retry_request.headers().contains_key(AUTHORIZATION) {
+                if index.is_none()
+                    && let Some(alias) = self.hop.as_ref().and_then(|hop| hop.after_challenge())
+                {
+                    retry_request = Authentication::from(alias)
+                        .authenticate(retry_request)
+                        .await?;
+                } else if !ArtifactGrant::apply(extensions, &mut retry_request) {
+                    return Ok(response);
+                }
+                return next.run(retry_request, extensions).await;
+            }
             Ok(response)
         } else {
             Err(Error::Middleware(format_err!(
@@ -537,43 +622,38 @@ impl Middleware for AuthMiddleware {
             )))
         }
     }
-}
 
-impl AuthMiddleware {
-    /// Run a request to completion.
-    ///
-    /// If credentials are present, insert them into the cache on success.
     async fn complete_request(
         &self,
-        credentials: Option<Arc<Authentication>>,
+        applied: Applied,
         request: Request,
         extensions: &mut Extensions,
         next: Next<'_>,
-        auth_policy: AuthPolicy,
     ) -> uv_reqwest_middleware::Result<Response> {
-        let Some(credentials) = credentials else {
-            // Nothing to insert into the cache if we don't have credentials
-            return next.run(request, extensions).await;
-        };
-        let url = SafeUrl::from_url(request.url().clone());
-        if matches!(auth_policy, AuthPolicy::Always) && !credentials.is_authenticated() {
+        if let Applied::Discovered(credentials) = &applied
+            && matches!(self.auth_policy(), AuthPolicy::Always)
+            && !credentials.is_authenticated()
+        {
+            let url = AuthTarget::from(&request);
             return Err(Error::Middleware(format_err!(
                 "Incomplete credentials for `{url}`"
             )));
         }
-        let result = next.run(request, extensions).await;
 
-        // Update the cache with new credentials on a successful request
-        if result
-            .as_ref()
-            .is_ok_and(|response| response.error_for_status_ref().is_ok())
+        let cache_url = matches!(applied, Applied::Discovered(_))
+            .then(|| SafeUrl::from_url(request.url().clone()));
+        let response = next.run(request, extensions).await?;
+        if response.status().is_redirection()
+            && let Some(hop) = &self.hop
         {
-            // TODO(zanieb): Consider also updating the system keyring after successful use
-            trace!("Updating cached credentials for `{url}` to {credentials:?}");
-            self.cache().insert(&url, credentials);
+            hop.record(self.index, applied.authentication());
         }
-
-        result
+        if let (Some(url), Applied::Discovered(credentials)) = (cache_url, applied)
+            && response.error_for_status_ref().is_ok()
+        {
+            self.cache.remember(&url, credentials);
+        }
+        Ok(response)
     }
 
     /// Use known request credentials to complete the request.
@@ -584,81 +664,71 @@ impl AuthMiddleware {
         extensions: &mut Extensions,
         next: Next<'_>,
         url: &SafeUrl,
-        index: Option<&Index>,
-        auth_policy: AuthPolicy,
     ) -> uv_reqwest_middleware::Result<Response> {
         let credentials = Arc::new(credentials);
 
-        // If the request already contains complete authentication, send it and cache it.
+        // If the request already contains complete authentication, send it as is.
         if credentials.is_authenticated() {
             trace!("Request for `{url}` already contains complete authentication");
             return self
-                .complete_request(Some(credentials), request, extensions, next, auth_policy)
+                .complete_request(Applied::Discovered(credentials), request, extensions, next)
                 .await;
         }
 
         trace!("Request for `{url}` is missing a password, looking for credentials");
 
         // There's just a username, try to find a password.
-        // If we have an index, check the cache for that URL. Otherwise,
-        // check for the realm.
-        let maybe_cached_credentials = if let Some(index) = index {
-            self.cache()
+        // Try the configured index. Direct requests can also use the realm cache.
+        let maybe_cached_credentials = if let Some(index) = self.index {
+            self.cache
                 .get_url(&index.url, credentials.as_username().as_ref())
                 .or_else(|| {
-                    self.cache()
+                    self.cache
                         .get_url(&index.root_url, credentials.as_username().as_ref())
                 })
         } else {
-            self.cache().get_realm(
+            self.cache.get_realm(
                 Realm::from(SafeUrl::ref_cast(request.url())),
                 credentials.to_username(),
             )
         };
         if let Some(credentials) = maybe_cached_credentials {
             request = credentials.authenticate(request).await?;
-            // Do not insert already-cached credentials
-            let credentials = None;
+            let credentials = Applied::Cached(credentials);
             return self
-                .complete_request(credentials, request, extensions, next, auth_policy)
+                .complete_request(credentials, request, extensions, next)
                 .await;
         }
 
-        let credentials = if let Some(credentials) = self.cache().get_url(
+        let credentials = if let Some(credentials) = self.cache.get_url(
             SafeUrl::ref_cast(request.url()),
             credentials.as_username().as_ref(),
         ) {
             request = credentials.authenticate(request).await?;
-            // Do not insert already-cached credentials
-            None
+            Applied::Cached(credentials)
         } else if let Some(credentials) = self
-            .fetch_credentials(
-                Some(&credentials),
-                SafeUrl::ref_cast(request.url()),
-                index,
-                auth_policy,
-            )
+            .fetch_credentials(Some(&credentials), AuthTarget::from(&request))
             .await?
         {
             request = credentials.authenticate(request).await?;
-            Some(credentials)
-        } else if index.is_some() {
-            // If this is a known index, we fall back to checking for the realm.
-            if let Some(credentials) = self.cache().get_realm(
+            Applied::Discovered(credentials)
+        } else if self.index.is_some() {
+            // Direct requests can fall back from the index URL to its realm.
+            if let Some(credentials) = self.cache.get_realm(
                 Realm::from(SafeUrl::ref_cast(request.url())),
                 credentials.to_username(),
             ) {
                 request = credentials.authenticate(request).await?;
-                Some(credentials)
+                Applied::Discovered(credentials)
             } else {
-                Some(credentials)
+                Applied::Discovered(credentials)
             }
         } else {
             // If we don't find a password, we'll still attempt the request with the existing credentials
-            Some(credentials)
+            Applied::Discovered(credentials)
         };
 
-        self.complete_request(credentials, request, extensions, next, auth_policy)
+        self.complete_request(credentials, request, extensions, next)
             .await
     }
 
@@ -668,47 +738,50 @@ impl AuthMiddleware {
     async fn fetch_credentials(
         &self,
         credentials: Option<&Authentication>,
-        url: &SafeUrl,
+        target: AuthTarget<'_>,
+    ) -> uv_reqwest_middleware::Result<Option<Arc<Authentication>>> {
+        let username = Username::from(
+            credentials.map(|credentials| credentials.username().unwrap_or_default().to_string()),
+        );
+
+        self.cache
+            .provider_lookup(
+                target.service(),
+                self.index.map(|index| &index.url),
+                username,
+            )
+            .get_or_try_init(|| {
+                self.config
+                    .lookup_credentials(credentials, target, self.index, self.auth_policy())
+            })
+            .await
+            .cloned()
+    }
+}
+
+impl AuthConfig {
+    async fn lookup_credentials(
+        &self,
+        credentials: Option<&Authentication>,
+        target: AuthTarget<'_>,
         index: Option<&Index>,
         auth_policy: AuthPolicy,
     ) -> uv_reqwest_middleware::Result<Option<Arc<Authentication>>> {
+        let url = target.service();
+        let username = credentials.and_then(Authentication::username);
         let is_s3_endpoint =
             S3EndpointProvider::is_s3_endpoint(url, self.preview).map_err(Error::Middleware)?;
         let is_gcs_endpoint =
             GcsEndpointProvider::is_gcs_endpoint(url, self.preview).map_err(Error::Middleware)?;
         let is_azure_endpoint = AzureEndpointProvider::is_azure_endpoint(url, self.preview)
             .map_err(Error::Middleware)?;
-        let username = Username::from(
-            credentials.map(|credentials| credentials.username().unwrap_or_default().to_string()),
-        );
-
-        // Fetches can be expensive, so we will only run them _once_ per realm or index URL and username combination
-        // All other requests for the same realm or index URL will wait until the first one completes
-        let key = if let Some(index) = index {
-            (FetchUrl::Index(index.url.clone()), username)
-        } else {
-            (FetchUrl::Realm(Realm::from(url)), username)
-        };
-        if let Some(credentials) = self.cache().fetches.register_or_wait(&key).await {
-            if credentials.is_some() {
-                trace!("Using credentials from previous fetch for {}", key.0);
-            } else {
-                trace!(
-                    "Skipping fetch of credentials for {}, previous attempt failed",
-                    key.0
-                );
-            }
-
-            return Ok(credentials);
-        }
 
         // Support for known providers, like Hugging Face and S3.
         if let Some(credentials) = HuggingFaceProvider::credentials_for(url)
             .map(Authentication::from)
             .map(Arc::new)
         {
-            debug!("Found Hugging Face credentials for `{url}`");
-            self.cache().fetches.done(key, Some(credentials.clone()));
+            debug!("Found Hugging Face credentials for `{target}`");
             return Ok(Some(credentials));
         }
 
@@ -718,7 +791,7 @@ impl AuthMiddleware {
             // If the S3 credential state is uninitialized, initialize it.
             let credentials = match &*s3_state {
                 S3CredentialState::Uninitialized => {
-                    trace!("Initializing S3 credentials for `{url}`");
+                    trace!("Initializing S3 credentials for `{target}`");
                     let signer = S3EndpointProvider::create_signer();
                     let credentials = Arc::new(Authentication::from(signer));
                     *s3_state = S3CredentialState::Initialized(Some(credentials.clone()));
@@ -728,8 +801,7 @@ impl AuthMiddleware {
             };
 
             if let Some(credentials) = credentials {
-                debug!("Found S3 credentials for `{url}`");
-                self.cache().fetches.done(key, Some(credentials.clone()));
+                debug!("Found S3 credentials for `{target}`");
                 return Ok(Some(credentials));
             }
         }
@@ -740,7 +812,7 @@ impl AuthMiddleware {
             // If the GCS credential state is uninitialized, initialize it.
             let credentials = match &*gcs_state {
                 GcsCredentialState::Uninitialized => {
-                    trace!("Initializing GCS credentials for `{url}`");
+                    trace!("Initializing GCS credentials for `{target}`");
                     let signer = GcsEndpointProvider::create_signer();
                     let credentials = Arc::new(Authentication::from(signer));
                     *gcs_state = GcsCredentialState::Initialized(Some(credentials.clone()));
@@ -750,8 +822,7 @@ impl AuthMiddleware {
             };
 
             if let Some(credentials) = credentials {
-                debug!("Found GCS credentials for `{url}`");
-                self.cache().fetches.done(key, Some(credentials.clone()));
+                debug!("Found GCS credentials for `{target}`");
                 return Ok(Some(credentials));
             }
         }
@@ -762,7 +833,7 @@ impl AuthMiddleware {
             // If the Azure credential state is uninitialized, initialize it.
             let credentials = match &*azure_state {
                 AzureCredentialState::Uninitialized => {
-                    trace!("Initializing Azure credentials for `{url}`");
+                    trace!("Initializing Azure credentials for `{target}`");
                     let signer = AzureEndpointProvider::create_signer();
                     let credentials = Arc::new(Authentication::from(signer));
                     *azure_state = AzureCredentialState::Initialized(Some(credentials.clone()));
@@ -772,134 +843,71 @@ impl AuthMiddleware {
             };
 
             if let Some(credentials) = credentials {
-                debug!("Found Azure credentials for `{url}`");
-                self.cache().fetches.done(key, Some(credentials.clone()));
+                debug!("Found Azure credentials for `{target}`");
                 return Ok(Some(credentials));
             }
         }
 
         // Netrc support based on: <https://github.com/gribouille/netrc>.
         let credentials = if let Some(credentials) = self.netrc.get().and_then(|netrc| {
-            debug!("Checking netrc for credentials for `{url}`");
+            debug!("Checking netrc for credentials for `{target}`");
             Credentials::from_netrc(
                 netrc,
                 url,
-                credentials
-                    .as_ref()
-                    .and_then(|credentials| credentials.username()),
+                username,
             )
         }) {
-            debug!("Found credentials in netrc file for `{url}`");
+            debug!("Found credentials in netrc file for `{target}`");
             Some(credentials)
 
         // Text credential store support.
         } else if let Some(credentials) = self.text_store.get().await.and_then(|text_store| {
-            debug!("Checking text store for credentials for `{url}`");
+            debug!("Checking text store for credentials for `{target}`");
             match text_store.get_credentials(
                 url,
-                credentials
-                    .as_ref()
-                    .and_then(|credentials| credentials.username()),
+                username,
             ) {
                 Ok(credentials) => credentials.cloned(),
-                Err(err) => {
-                    debug!("Failed to get credentials from text store: {err}");
+                Err(LookupError::AmbiguousUsername(_)) => {
+                    debug!("Multiple credentials found for `{target}` in text store, specify a username");
                     None
                 }
             }
         }) {
-            debug!("Found credentials in plaintext store for `{url}`");
+            debug!("Found credentials in plaintext store for `{target}`");
             Some(credentials)
-        } else if let Some(credentials) = {
-            if self.preview.is_enabled(PreviewFeature::NativeAuth) {
-                let native_store = KeyringProvider::native();
-                let username = credentials.and_then(|credentials| credentials.username());
-                let display_username = if let Some(username) = username {
-                    format!("{username}@")
-                } else {
-                    String::new()
-                };
-                if let Some(index) = index {
-                    // N.B. The native store performs an exact look up right now, so we use the root
-                    // URL of the index instead of relying on prefix-matching.
-                    debug!(
-                        "Checking native store for credentials for index URL {}{}",
-                        display_username, index.root_url
-                    );
-                    native_store.fetch(&index.root_url, username).await
-                } else {
-                    debug!(
-                        "Checking native store for credentials for URL `{}{}`",
-                        display_username, url
-                    );
-                    native_store.fetch(url, username).await
-                }
-                // TODO(zanieb): We should have a realm fallback here too
-            } else {
-                None
-            }
-        } {
-            debug!("Found credentials in native store for `{url}`");
+        } else if self.preview.is_enabled(PreviewFeature::NativeAuth)
+            // The native store uses an exact service key. For a configured
+            // index, credentials are stored under its root.
+            && let Some(credentials) = KeyringProvider::native()
+                .fetch_for_target(index.map_or(target, |index| target.with_service(&index.root_url)), username)
+                .await
+        {
+            debug!("Found credentials in native store for `{target}`");
             Some(credentials)
-        // N.B. The keyring provider performs lookups for the exact URL then falls back to the host.
-        //      But, in the absence of an index URL, we cache the result per realm. So in that case,
-        //      if a keyring implementation returns different credentials for different URLs in the
-        //      same realm we will use the wrong credentials.
-        } else if let Some(credentials) = match self.keyring {
-            Some(ref keyring) => {
-                // The subprocess keyring provider is _slow_ so we do not perform fetches for all
-                // URLs; instead, we fetch if there's a username or if the user has requested to
-                // always authenticate.
-                if let Some(username) = credentials.and_then(|credentials| credentials.username()) {
-                    if let Some(index) = index {
-                        debug!(
-                            "Checking keyring for credentials for index URL `{}@{}`",
-                            username, index.url
-                        );
-                        keyring.fetch(&index.url, Some(username)).await
-                    } else {
-                        debug!(
-                            "Checking keyring for credentials for full URL `{}@{}`",
-                            username, url
-                        );
-                        keyring.fetch(url, Some(username)).await
-                    }
-                } else if matches!(auth_policy, AuthPolicy::Always) {
-                    if let Some(index) = index {
-                        debug!(
-                            "Checking keyring for credentials for index URL `{}` without username due to `authenticate = always`",
-                            index.url
-                        );
-                        keyring.fetch(&index.url, None).await
-                    } else {
-                        None
-                    }
-                } else {
-                    debug!(
-                        "Skipping keyring fetch for `{url}` without username; use `authenticate = always` to force"
-                    );
-                    None
-                }
-            }
-            None => None,
-        } {
-            debug!("Found credentials in keyring for `{url}`");
+        } else if let Some(keyring) = &self.keyring
+            // Starting a keyring subprocess is expensive. Without a username,
+            // only query indexes that require authentication.
+            && (username.is_some() || (index.is_some() && matches!(auth_policy, AuthPolicy::Always)))
+            && let Some(credentials) = keyring
+                .fetch_for_target(index.map_or(target, |index| target.with_service(&index.url)), username)
+                .await
+        {
+            debug!("Found credentials in keyring for `{target}`");
             Some(credentials)
         } else {
             None
         };
 
-        let credentials = credentials.map(Authentication::from).map(Arc::new);
-
-        // Register the fetch for this key
-        self.cache().fetches.done(key, credentials.clone());
-
-        Ok(credentials)
+        Ok(credentials.map(Authentication::from).map(Arc::new))
     }
 }
 
 fn tracing_url(request: &Request, credentials: Option<&Authentication>) -> SafeUrl {
-    let mut url = SafeUrl::from_url(request.url().clone());
+    let mut url = SafeUrl::from_url(request.diagnostic_url().clone());
+    if request.redirect_count() > 0 {
+        return url;
+    }
     if let Some(Authentication::Credentials(creds)) = credentials {
         if let Some(username) = creds.username() {
             let _ = url.set_username(username);
@@ -918,10 +926,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use http::Method;
+    use http::header::LOCATION;
     use tempfile::NamedTempFile;
+    use test_case::test_case;
     use test_log::test;
-    use uv_reqwest::Client;
-    use wiremock::matchers::{basic_auth, method, path_regex};
+    use uv_reqwest::{Client, redirect};
+    use wiremock::matchers::{basic_auth, method, path, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use crate::credentials::Password;
@@ -1519,6 +1529,54 @@ mod tests {
             "The netrc password should be used for a matching user"
         );
 
+        Ok(())
+    }
+
+    /// The keyring may have several service entries for one username.
+    #[test_case(Some("download-token"); "successful download lookup")]
+    #[test_case(None; "negative download lookup")]
+    #[tokio::test]
+    async fn redirected_username_uses_destination_keyring_service(
+        download_password: Option<&'static str>,
+    ) -> Result<(), Error> {
+        let artifacts = MockServer::start().await;
+        let host = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(302).insert_header(
+                LOCATION,
+                format!("http://reader@{}/download", host.address()),
+            ))
+            .mount(&artifacts)
+            .await;
+        Mock::given(path("/download"))
+            .and(basic_auth("reader", download_password.unwrap_or_default()))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&host)
+            .await;
+        let mut keyring = vec![(
+            format!("{}/metadata", host.uri()),
+            "reader",
+            "metadata-token",
+        )];
+        if let Some(password) = download_password {
+            keyring.push((format!("{}/download", host.uri()), "reader", password));
+        }
+        let client = test_client_builder()
+            .with(
+                AuthMiddleware::new()
+                    .with_netrc(None)
+                    .with_text_store(None)
+                    .with_keyring(Some(KeyringProvider::dummy(keyring))),
+            )
+            .build();
+
+        let http = Client::new();
+        http.execution(http.get(artifacts.uri()).build()?)
+            .redirect(redirect::Policy::registry())
+            .send_with(|request| client.execute(request))
+            .await?
+            .error_for_status()?;
         Ok(())
     }
 
@@ -2823,6 +2881,41 @@ mod tests {
             "Credentials should be pulled from the text store"
         );
 
+        Ok(())
+    }
+
+    /// A failed lookup for a redirected URL must not suppress credential
+    /// discovery on a subsequent request to another path in the same realm.
+    #[tokio::test]
+    async fn anonymous_redirect_miss_does_not_hide_stored_credentials() -> Result<(), Error> {
+        let downloads = MockServer::start().await;
+        let host = start_test_server("member", "password").await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(302).insert_header(LOCATION, host.uri()))
+            .mount(&downloads)
+            .await;
+
+        let private = format!("{}/private/", host.uri());
+        let mut store = TextCredentialStore::default();
+        store.insert(
+            private.parse()?,
+            Credentials::basic(Some("member".into()), Some("password".into())),
+        );
+        let client = test_client_builder()
+            .with(
+                AuthMiddleware::new()
+                    .with_netrc(None)
+                    .with_text_store(Some(store)),
+            )
+            .build();
+        let http = Client::new();
+        let response = http
+            .execution(http.get(downloads.uri()).build()?)
+            .redirect(redirect::Policy::registry())
+            .send_with(|request| client.execute(request))
+            .await?;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        client.get(private).send().await?.error_for_status()?;
         Ok(())
     }
 
