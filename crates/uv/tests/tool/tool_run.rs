@@ -1899,6 +1899,13 @@ fn tool_run_upgrade_warn() {
      + pluggy==1.4.0
      + pytest==8.1.1
     ");
+}
+
+#[test]
+fn tool_run_upgrade_with() {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_counts()
+        .with_tool_dirs();
 
     uv_snapshot!(context.filters(), context.tool_run()
         .arg("--upgrade")
@@ -1912,7 +1919,7 @@ fn tool_run_upgrade_warn() {
 
     ----- stderr -----
     warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
-      hint: Use `--refresh` to refresh cached data for this run
+      hint: Use `uv tool run --with typing-extensions pytest@latest` to run the latest version of `pytest`
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Installed [N] packages in [TIME]
@@ -1971,8 +1978,36 @@ fn tool_run_upgrade_installed() {
     warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
       hint: Use `uv tool upgrade pytest` to upgrade the installed tool
     ");
+}
 
-    // Upgrading the installed tool could break the pin, even though it satisfies it now.
+/// An additional dependency can already be part of the installed tool.
+#[test]
+fn tool_run_upgrade_installed_with() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context
+        .tool_install()
+        .args(["--with", "typing-extensions", "pytest"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--upgrade", "--with", "typing-extensions", "pytest", "--version"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    pytest 8.1.1
+
+    ----- stderr -----
+    warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
+      hint: Use `uv tool upgrade pytest` to upgrade the installed tool
+    ");
+}
+
+/// Upgrading the installed tool could break the pin, even though it satisfies it now.
+#[test]
+fn tool_run_upgrade_pinned() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.tool_install().arg("pytest").assert().success();
+
     uv_snapshot!(context.filters(), context.tool_run()
         .args(["--upgrade", "pytest@8.1.1", "--version"]), @"
     exit_code: 0 (success)
@@ -1981,7 +2016,6 @@ fn tool_run_upgrade_installed() {
 
     ----- stderr -----
     warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
-      hint: Use `--refresh` to refresh cached data for this run
     ");
 }
 
@@ -2060,8 +2094,9 @@ fn tool_run_package_flags() {
 
     ----- stderr -----
     warning: Packages cannot be upgraded via `uv tool run`. Use of `--upgrade-package` in `uv tool run` will become an error in a future release
-      hint: Use `--refresh-package simple-launcher` to refresh cached package data for this run
+      hint: Use `uv tool run simple_launcher@latest` to run the latest version of `simple-launcher`
     warning: Packages cannot be reinstalled via `uv tool run`. Use of `--reinstall-package` in `uv tool run` will become an error in a future release
+      hint: Use `--isolated --no-cache` to run the tool in a fresh environment
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Installed [N] packages in [TIME]

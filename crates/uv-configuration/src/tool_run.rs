@@ -56,13 +56,15 @@ pub enum ToolRunTarget {
     Package {
         name: PackageName,
         executable: String,
+        with: Vec<Requirement<VerbatimParsedUrl>>,
     },
     /// A package supplying a different command via `--from`.
     From {
         name: PackageName,
         executable: String,
+        with: Vec<Requirement<VerbatimParsedUrl>>,
     },
-    /// An explicit version, source, or extra requirement must be respected.
+    /// The requested version, source, or environment precludes a simple `@latest` command.
     Constrained,
     /// Installed tools are explicitly excluded from this run.
     Isolated,
@@ -99,36 +101,22 @@ impl Hinted for ToolRunFlagError {
         let command = self.command;
         match (&self.flag, &self.target) {
             (_, ToolRunTarget::Python | ToolRunTarget::Latest) => Hints::none(),
-            (ToolRunFlag::Upgrade, ToolRunTarget::Installed(name)) => Hints::from(format!(
-                "Use `uv tool upgrade {name}` to upgrade the installed tool"
-            )),
-            (ToolRunFlag::Upgrade, ToolRunTarget::Package { name, executable }) => {
-                Hints::from(format!(
-                    "Use `{command} {executable}@latest` to run the latest version of `{name}`"
-                ))
-            }
-            (ToolRunFlag::Upgrade, ToolRunTarget::From { name, executable }) => {
-                Hints::from(format!(
-                    "Use `{command} --from {name}@latest {executable}` to run the latest version of `{name}`"
-                ))
-            }
-            (ToolRunFlag::Upgrade, ToolRunTarget::Constrained | ToolRunTarget::Isolated) => {
-                Hints::from("Use `--refresh` to refresh cached data for this run")
-            }
+            (ToolRunFlag::Upgrade, target) => target.upgrade_hint(command),
             (ToolRunFlag::Reinstall, ToolRunTarget::Installed(name)) => Hints::from(format!(
                 "Use `uv tool upgrade {name} --reinstall` to reinstall the tool"
             )),
-            (ToolRunFlag::Reinstall, ToolRunTarget::Isolated) => {
-                Hints::from("Use `--no-cache` to run the tool in a fresh environment")
-            }
             (
-                ToolRunFlag::Reinstall,
+                ToolRunFlag::Reinstall | ToolRunFlag::ReinstallPackage(_),
+                ToolRunTarget::Isolated,
+            ) => Hints::from("Use `--no-cache` to run the tool in a fresh environment"),
+            (
+                ToolRunFlag::Reinstall | ToolRunFlag::ReinstallPackage(_),
                 ToolRunTarget::Package { .. }
                 | ToolRunTarget::From { .. }
                 | ToolRunTarget::Constrained,
             ) => Hints::from("Use `--isolated --no-cache` to run the tool in a fresh environment"),
             (ToolRunFlag::UpgradePackage(packages), target) => {
-                upgrade_package_hints(packages, target)
+                upgrade_package_hints(command, packages, target)
             }
             (ToolRunFlag::ReinstallPackage(packages), ToolRunTarget::Installed(name)) => {
                 let packages = packages.iter().format(" --reinstall-package ");
@@ -136,7 +124,6 @@ impl Hinted for ToolRunFlagError {
                     "To reinstall packages in `{name}`, use `uv tool upgrade {name} --reinstall-package {packages}`"
                 ))
             }
-            (ToolRunFlag::ReinstallPackage(packages), _) => refresh_hints(packages.iter()),
             (ToolRunFlag::UpgradeGroup(groups), _) => {
                 let groups = groups.iter().format(" --upgrade-group ");
                 Hints::from(format!(
@@ -147,48 +134,112 @@ impl Hinted for ToolRunFlagError {
     }
 }
 
+impl ToolRunTarget {
+    fn upgrade_hint(&self, command: ToolRunCommand) -> Hints<'static> {
+        match self {
+            Self::Installed(name) => Hints::from(format!(
+                "Use `uv tool upgrade {name}` to upgrade the installed tool"
+            )),
+            Self::Package {
+                name,
+                executable,
+                with,
+            } => latest_hint(command, name, with, format_args!("{executable}@latest")),
+            Self::From {
+                name,
+                executable,
+                with,
+            } => latest_hint(
+                command,
+                name,
+                with,
+                format_args!("--from {name}@latest {executable}"),
+            ),
+            Self::Constrained | Self::Isolated | Self::Python | Self::Latest => Hints::none(),
+        }
+    }
+}
+
+/// Suggest a one-off run of the latest tool without dropping additional dependencies.
+fn latest_hint(
+    command: ToolRunCommand,
+    name: &PackageName,
+    with: &[Requirement<VerbatimParsedUrl>],
+    target: impl Display,
+) -> Hints<'static> {
+    let mut invocation = command.to_string();
+    for requirement in with {
+        let Some(argument) = requirement_argument(requirement) else {
+            return Hints::none();
+        };
+        invocation.push_str(" --with ");
+        invocation.push_str(&argument);
+    }
+    Hints::from(format!(
+        "Use `{invocation} {target}` to run the latest version of `{name}`"
+    ))
+}
+
+/// Render a parsed registry requirement as one shell argument. URLs can contain
+/// credentials and markers can contain arbitrary strings, so omit those hints.
+fn requirement_argument(requirement: &Requirement<VerbatimParsedUrl>) -> Option<String> {
+    if !requirement.marker.is_true()
+        || matches!(requirement.version_or_url, Some(VersionOrUrl::Url(_)))
+    {
+        return None;
+    }
+    if is_package_name(requirement) {
+        Some(requirement.name.to_string())
+    } else {
+        // Double quotes protect version operators in both POSIX shells and cmd.exe.
+        Some(format!(r#""{requirement}""#))
+    }
+}
+
+fn is_package_name(requirement: &Requirement<VerbatimParsedUrl>) -> bool {
+    requirement.extras.is_empty()
+        && match &requirement.version_or_url {
+            None => true,
+            Some(VersionOrUrl::VersionSpecifier(specifiers)) => specifiers.is_empty(),
+            Some(VersionOrUrl::Url(_)) => false,
+        }
+}
+
 /// A cache refresh takes package names only. Use `--with` for a one-off run
 /// when dropping a version constraint or extra would change the request.
 fn upgrade_package_hints(
+    command: ToolRunCommand,
     packages: &[Requirement<VerbatimParsedUrl>],
     target: &ToolRunTarget,
 ) -> Hints<'static> {
-    // Never echo URLs or arbitrary marker expressions into a shell command.
-    if packages.iter().any(|package| {
-        matches!(package.version_or_url, Some(VersionOrUrl::Url(_))) || !package.marker.is_true()
-    }) {
+    let Some(requirements) = packages
+        .iter()
+        .map(requirement_argument)
+        .collect::<Option<Vec<_>>>()
+    else {
         return Hints::none();
-    }
-
-    let is_plain = |package: &Requirement<VerbatimParsedUrl>| {
-        package.version_or_url.is_none() && package.extras.is_empty()
     };
-    let requirements = packages.iter().map(|package| {
-        if is_plain(package) {
-            package.name.to_string()
-        } else {
-            format!("'{package}'")
-        }
-    });
 
     if let ToolRunTarget::Installed(name) = target {
-        let packages = requirements.format(" --upgrade-package ");
+        let packages = requirements.iter().format(" --upgrade-package ");
         Hints::from(format!(
             "To upgrade packages in `{name}`, use `uv tool upgrade {name} --upgrade-package {packages}`"
         ))
-    } else if packages.iter().all(is_plain) {
-        refresh_hints(packages.iter().map(|package| &package.name))
+    } else if packages.iter().all(is_package_name) {
+        if let [package] = packages
+            && let ToolRunTarget::Package { name, .. } | ToolRunTarget::From { name, .. } = target
+            && package.name == *name
+        {
+            return target.upgrade_hint(command);
+        }
+        let packages = requirements.iter().format(" --refresh-package ");
+        Hints::from(format!(
+            "Use `--refresh-package {packages}` to check for newer versions when resolving dependencies"
+        ))
     } else {
-        let packages = requirements.format(" --with ");
+        let packages = requirements.iter().format(" --with ");
         Hints::from(format!(
             "Use `--with {packages}` to specify requirements for this run"
         ))
     }
-}
-
-fn refresh_hints<'a>(packages: impl Iterator<Item = &'a PackageName>) -> Hints<'static> {
-    let packages = packages.format(" --refresh-package ");
-    Hints::from(format!(
-        "Use `--refresh-package {packages}` to refresh cached package data for this run"
-    ))
 }

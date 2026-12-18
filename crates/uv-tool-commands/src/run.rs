@@ -764,12 +764,13 @@ enum ToolRequirement {
 
 impl ToolRequirement {
     /// Choose which alternatives to suggest for a deprecated tool run flag.
-    /// A version pin or extra requirement can be satisfied by an installed tool today
-    /// but cease to be satisfied after an upgrade.
+    /// An extra package supplied by `--with` can accompany `@latest`. A pin on the
+    /// tool itself would conflict with it, even if the installed version satisfies the pin.
     fn maintenance_target(
         &self,
         request: &ToolRequest<'_>,
         isolated: bool,
+        with: &[RequirementsSource],
         spec: &RequirementsSpecification,
     ) -> ToolRunTarget {
         let Self::Package {
@@ -790,7 +791,10 @@ impl ToolRequirement {
         };
         if !specifier.is_empty()
             || !requirement.extras.is_empty()
-            || !spec.requirements.is_empty()
+            || !requirement.marker.is_true()
+            || with
+                .iter()
+                .any(|source| !matches!(source, RequirementsSource::Package(_)))
             || !spec.constraints.is_empty()
             || !spec.overrides.is_empty()
             || !spec.excludes.is_empty()
@@ -798,6 +802,16 @@ impl ToolRequirement {
             return ToolRunTarget::Constrained;
         }
         let name = requirement.name.clone();
+        let mut with = Vec::with_capacity(spec.requirements.len());
+        for extra in &spec.requirements {
+            let UnresolvedRequirement::Named(package) = &extra.requirement else {
+                return ToolRunTarget::Constrained;
+            };
+            if package.name == name {
+                return ToolRunTarget::Constrained;
+            }
+            with.push(package.clone().into());
+        }
         if let ToolRequest::Package {
             executable: Some(_),
             ..
@@ -810,11 +824,13 @@ impl ToolRequirement {
             ToolRunTarget::From {
                 name,
                 executable: executable.clone(),
+                with,
             }
         } else {
             ToolRunTarget::Package {
                 name,
                 executable: executable.clone(),
+                with,
             }
         }
     }
@@ -1187,7 +1203,7 @@ async fn get_or_create_environment(
         if warnings.flags.is_empty() {
             return;
         }
-        let mut target = from.maintenance_target(request, isolated, &spec);
+        let mut target = from.maintenance_target(request, isolated, with, &spec);
         if let Some(name) = installed
             && matches!(
                 target,
