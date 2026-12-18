@@ -2707,7 +2707,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
     fn convert_no_solution_err(
         &self,
-        mut err: pubgrub::NoSolutionError<UvDependencyProvider>,
+        err: pubgrub::NoSolutionError<UvDependencyProvider>,
         fork_urls: ForkUrls,
         fork_indexes: ForkIndexes,
         known_versions: &FxHashMap<PackageName, Arc<[Version]>>,
@@ -2715,10 +2715,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         current_environment: MarkerEnvironment,
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
-        err = NoSolutionError::collapse_local_version_segments(NoSolutionError::collapse_proxies(
-            err,
-        ));
-        err = NoSolutionError::narrow_widened_sets(err, known_versions);
+        let (err, requested_exclusions) = NoSolutionError::collapse_local_version_segments(
+            NoSolutionError::collapse_proxies(err),
+        );
+        let err = NoSolutionError::narrow_widened_sets(err, known_versions);
 
         let mut unavailable_packages = FxHashMap::default();
         for package in derivation_tree_packages(&err) {
@@ -2848,6 +2848,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             self.index.clone(),
             included_versions,
             available_versions,
+            requested_exclusions,
             available_indexes,
             self.selector.clone(),
             self.python_requirement.clone(),
