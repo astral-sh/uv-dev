@@ -440,14 +440,26 @@ pub struct ToolUv {
     pub sources: Option<BTreeMap<PackageName, Sources>>,
 }
 
+impl uv_errors::Hinted for Pep723Error {
+    fn hints(&self) -> uv_errors::Hints<'_> {
+        match self {
+            Self::UnclosedBlock => uv_errors::Hints::from(
+                "Start every line between the tags, including empty lines, with `#`",
+            ),
+            Self::UnclosedBlockTrailingContent => {
+                uv_errors::Hints::from("Remove the trailing content so the line is exactly `# ///`")
+            }
+            _ => uv_errors::Hints::none(),
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum Pep723Error {
-    #[error(
-        "An opening tag (`# /// script`) was found without a closing tag (`# ///`). Ensure that every line between the opening and closing tags (including empty lines) starts with a leading `#`."
-    )]
+    #[error("An opening tag (`# /// script`) was found without a closing tag (`# ///`)")]
     UnclosedBlock,
     #[error(
-        "An opening tag (`# /// script`) was found, but the closing tag (`# ///`) has trailing content. Remove the trailing content so the line is exactly `# ///`."
+        "An opening tag (`# /// script`) was found, but the closing tag (`# ///`) has trailing content"
     )]
     UnclosedBlockTrailingContent,
     #[error("The script contains multiple PEP 723 metadata blocks")]

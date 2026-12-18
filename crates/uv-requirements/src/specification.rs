@@ -319,6 +319,9 @@ impl RequirementsSpecification {
                 let metadata = match Pep723Metadata::parse(content.as_bytes()) {
                     Ok(Some(script)) => script,
                     Ok(None) => {
+                        if let RequirementsInput::Local(path) = input {
+                            return Err(ScriptMetadataMissing(path.clone()).into());
+                        }
                         return Err(anyhow::anyhow!(
                             "`{}` does not contain inline script metadata",
                             input.user_display(),
@@ -734,6 +737,22 @@ pub struct GroupsSpecification {
     pub root: PathBuf,
     /// The enabled groups.
     pub groups: Vec<PipGroupName>,
+}
+
+/// A local script passed as a requirements source without inline metadata.
+#[derive(Debug, thiserror::Error)]
+#[error("`{}` does not contain inline script metadata", .0.user_display())]
+pub struct ScriptMetadataMissing(PathBuf);
+
+impl uv_errors::Hinted for ScriptMetadataMissing {
+    fn hints(&self) -> uv_errors::Hints<'_> {
+        let Some(path) = uv_shell::suggestion::uv_command_path(&self.0) else {
+            return uv_errors::Hints::none();
+        };
+        uv_errors::Hints::from(uv_errors::Hint::new(format!(
+            "Run `uv init --script {path}` to add a metadata block, then `uv add --script {path} <package>` to add dependencies"
+        )).with_wrapping(!path.contains('`')))
+    }
 }
 
 /// Read the contents of a requirements input.

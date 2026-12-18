@@ -6,6 +6,7 @@ use owo_colors::OwoColorize;
 
 use uv_cache::Cache;
 use uv_command_support::{ExitStatus, Printer};
+use uv_errors::Hinted;
 use uv_fs::Simplified;
 use uv_preview::{Preview, PreviewFeature};
 use uv_scripts::{ScriptDiscoveryError, find_scripts};
@@ -42,10 +43,13 @@ pub async fn list(
             .filter_map(|script| match script {
                 Ok(script) => Some(Ok(script)),
                 Err(ScriptDiscoveryError::Parse { path, source }) => {
-                    warn_user!(
-                        "Skipping invalid PEP 723 script `{}`: {source}",
-                        path.simplified_display()
-                    );
+                    let path = path.simplified_display();
+                    let hints = source.hints();
+                    if hints.iter().next().is_none() {
+                        warn_user!("Skipping invalid PEP 723 script `{path}`: {source}");
+                    } else {
+                        warn_user!("Skipping invalid PEP 723 script `{path}`: {source}"; hint: hints);
+                    }
                     None
                 }
                 Err(
