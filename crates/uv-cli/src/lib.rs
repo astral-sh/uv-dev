@@ -5176,8 +5176,12 @@ pub enum ToolCommand {
 
 #[derive(Args)]
 #[command(
+    // Parse unsupported flags so we can suggest alternatives specific to `uv tool run` and `uvx`.
     mut_arg("upgrade", |arg| arg.hide(true)),
-    mut_arg("reinstall", |arg| arg.hide(true))
+    mut_arg("upgrade_package", |arg| arg.hide(true)),
+    mut_arg("upgrade_group", |arg| arg.hide(true)),
+    mut_arg("reinstall", |arg| arg.hide(true)),
+    mut_arg("reinstall_package", |arg| arg.hide(true))
 )]
 pub struct ToolRunArgs {
     /// The command to run.

@@ -892,16 +892,51 @@ impl RunSettings {
     }
 }
 
-/// Operations on installed tools that `uv tool run` cannot perform.
+/// Upgrade and reinstall flags shared with commands that manage persistent environments.
 #[derive(Debug, Clone, Copy)]
 enum ToolOperation {
     Upgrade,
+    UpgradePackage,
+    UpgradeGroup,
     Reinstall,
+    ReinstallPackage,
 }
 
 impl ToolOperation {
+    fn requested(args: &ResolverInstallerArgs) -> impl Iterator<Item = Self> {
+        [
+            args.upgrade.then_some(Self::Upgrade),
+            (!args.upgrade_package.is_empty()).then_some(Self::UpgradePackage),
+            (!args.upgrade_group.is_empty()).then_some(Self::UpgradeGroup),
+            args.reinstall.reinstall.then_some(Self::Reinstall),
+            (!args.reinstall.reinstall_package.is_empty()).then_some(Self::ReinstallPackage),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Upgrade => "--upgrade",
+            Self::UpgradePackage => "--upgrade-package",
+            Self::UpgradeGroup => "--upgrade-group",
+            Self::Reinstall => "--reinstall",
+            Self::ReinstallPackage => "--reinstall-package",
+        }
+    }
+
     fn hints(self, command: ToolRunCommand, has_requirements: bool) -> Hints<'static> {
         let mut hints = Hints::from(match self {
+            Self::UpgradePackage | Self::ReinstallPackage => {
+                return Hints::from(format!(
+                    "Use `{command} --refresh-package <package> <tool>` to refresh cached data for a package"
+                ));
+            }
+            Self::UpgradeGroup => {
+                return Hints::from(
+                    "Use `uv lock --upgrade-group <group>` to upgrade a dependency group in a project",
+                );
+            }
             Self::Upgrade => "Use `uv tool upgrade --all` to upgrade all installed tools",
             Self::Reinstall => {
                 "Use `uv tool upgrade --all --reinstall` to reinstall all installed tools"
@@ -922,7 +957,7 @@ impl ToolOperation {
     }
 }
 
-/// An attempt to modify installed tools while running a command.
+/// An upgrade or reinstall flag passed to `uv tool run` or `uvx`.
 #[derive(Debug)]
 pub struct ToolRunFlagError {
     operation: ToolOperation,
@@ -932,11 +967,12 @@ pub struct ToolRunFlagError {
 
 impl fmt::Display for ToolRunFlagError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let flag = match self.operation {
-            ToolOperation::Upgrade => "--upgrade",
-            ToolOperation::Reinstall => "--reinstall",
-        };
-        write!(f, "`{flag}` is not supported by `{}`", self.command)
+        write!(
+            f,
+            "`{}` is not supported by `{}`",
+            self.operation.flag(),
+            self.command
+        )
     }
 }
 
@@ -1005,33 +1041,12 @@ impl ToolRunSettings {
 
         // Check the CLI before merging configuration so a shared setting like
         // `upgrade = true` does not prevent tools from running.
-        let has_requirements = !with.is_empty() || !with_requirements.is_empty();
-        let operation = if installer.upgrade {
-            Some(ToolOperation::Upgrade)
-        } else if installer.reinstall.reinstall {
-            Some(ToolOperation::Reinstall)
-        } else {
-            None
-        };
-        if let Some(operation) = operation {
+        if let Some(operation) = ToolOperation::requested(&installer).next() {
             bail!(ToolRunFlagError {
                 operation,
                 command: invocation_source,
-                has_requirements,
+                has_requirements: !with.is_empty() || !with_requirements.is_empty(),
             });
-        }
-
-        if !installer.upgrade_package.is_empty() {
-            warn_user_once!(
-                "Tools cannot be upgraded via `{invocation_source}`";
-                hint: ToolOperation::Upgrade.hints(invocation_source, has_requirements)
-            );
-        }
-        if !installer.reinstall.reinstall_package.is_empty() {
-            warn_user_once!(
-                "Tools cannot be reinstalled via `{invocation_source}`";
-                hint: ToolOperation::Reinstall.hints(invocation_source, has_requirements)
-            );
         }
 
         let filesystem_install_mirrors = filesystem

@@ -1907,35 +1907,45 @@ fn tool_run_reinstall_error() {
     ");
 }
 
-/// Package-specific flags can request a cache refresh for a single package.
 #[test]
-fn tool_run_package_flags() {
-    let context = uv_test::test_context!("3.12")
-        .with_filtered_counts()
-        .with_tool_dirs();
+fn tool_run_upgrade_package_error() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
 
     uv_snapshot!(context.filters(), context.tool_run()
-        .args(["--no-index", "--find-links"])
-        .arg(context.workspace_root.join("test/links"))
-        .args(["--upgrade-package", "simple-launcher"])
-        .args(["--reinstall-package", "simple-launcher"])
-        .arg("simple_launcher"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    Hi from the simple launcher!
-
+        .args(["--upgrade-package", "pluggy==1.4.0", "pytest"]), @"
+    exit_code: 2 (failure)
     ----- stderr -----
-    warning: Tools cannot be upgraded via `uv tool run`
-      hint: Use `uv tool upgrade --all` to upgrade all installed tools
-      hint: Use `uv tool run package@latest` to run the latest version of a tool
-    warning: Tools cannot be reinstalled via `uv tool run`
-      hint: Use `uv tool upgrade --all --reinstall` to reinstall all installed tools
-      hint: Use `uv tool run package@latest` to run the latest version of a tool
-      hint: Use `uv cache prune` to clear cached tool environments
-    Resolved [N] packages in [TIME]
-    Prepared [N] packages in [TIME]
-    Installed [N] packages in [TIME]
-     + simple-launcher==0.1.0
+    error: `--upgrade-package` is not supported by `uv tool run`
+
+    hint: Use `uv tool run --refresh-package <package> <tool>` to refresh cached data for a package
+    ");
+}
+
+#[test]
+fn tool_run_reinstall_package_error() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+
+    uv_snapshot!(context.filters(), context.command()
+        .args(["tool", "uvx", "--reinstall-package", "pluggy", "pytest"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--reinstall-package` is not supported by `uvx`
+
+    hint: Use `uvx --refresh-package <package> <tool>` to refresh cached data for a package
+    ");
+}
+
+#[test]
+fn tool_run_upgrade_group_error() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--upgrade-group", "dev", "python", "--version"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--upgrade-group` is not supported by `uv tool run`
+
+    hint: Use `uv lock --upgrade-group <group>` to upgrade a dependency group in a project
     ");
 }
 
