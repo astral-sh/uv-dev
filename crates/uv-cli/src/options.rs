@@ -12,10 +12,7 @@ use uv_configuration::{
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
 use uv_normalize::PackageName;
 use uv_python_types::SystemPythonRequest;
-use uv_settings::{
-    BuildPackageList, CliFormatBan, EnvFlag, IndexOptions, PipBuildDirectives, PipOptions,
-    ResolverInstallerOptions,
-};
+use uv_settings::{BuildPackageList, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions};
 use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_warnings::owo_colors::OwoColorize;
 use uv_warnings::warn_user_once;
@@ -23,8 +20,8 @@ use uv_warnings::warn_user_once;
 use crate::{
     BuildIsolationArgs, BuildOptionsArgs, CompileBytecodeArgs, ExcludeNewerArgs, FetchArgs,
     IndexArgs, InstallerArgs, Maybe, PackageBuildIsolationArgs, PackageExcludeNewerArgs,
-    PipBuildOptionsArgs, RefreshArgs, RegistryClientArgs, ReinstallArgs, ResolverArgs,
-    ResolverInstallerArgs, SourcesArgs, UpgradeArgs, VersionSelectionArgs,
+    RefreshArgs, RegistryClientArgs, ReinstallArgs, ResolverArgs, ResolverInstallerArgs,
+    SourcesArgs, UpgradeArgs, VersionSelectionArgs,
 };
 
 /// An error caused by an invalid combination of command-line arguments.
@@ -267,30 +264,6 @@ impl TryFrom<RefreshArgs> for Refresh {
             flag(refresh, no_refresh, "refresh")?,
             refresh_package,
         ))
-    }
-}
-
-impl TryFrom<PipBuildOptionsArgs> for PipBuildDirectives {
-    type Error = anyhow::Error;
-
-    fn try_from(args: PipBuildOptionsArgs) -> anyhow::Result<Self> {
-        let PipBuildOptionsArgs {
-            no_build,
-            build,
-            no_binary,
-            only_binary,
-        } = args;
-
-        Ok(Self {
-            wheels: CliFormatBan {
-                all: None,
-                packages: no_binary,
-            },
-            builds: CliFormatBan {
-                all: flag(no_build, build, "build")?,
-                packages: only_binary,
-            },
-        })
     }
 }
 

@@ -9,7 +9,7 @@ use std::process;
 use std::str::FromStr;
 use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use rustc_hash::FxHashSet;
 
 use uv_audit::{VulnerabilityID, VulnerabilityServiceFormat};
@@ -43,8 +43,8 @@ use uv_redacted::SafeUrl;
 use uv_settings::{
     AuditOptions, Combine, EnvFlag, EnvironmentOptions, FilesystemOptions, FrozenFlag,
     FrozenSource, IndexOptions, LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options,
-    PipConfiguration, PipOptions, PipSettings, PreviewFeaturesOption, PreviewOption,
-    PublishOptions, PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions,
+    PipBuildEnvironment, PipConfiguration, PipOptions, PipSettings, PreviewFeaturesOption,
+    PreviewOption, PublishOptions, PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions,
     ResolverInstallerSchema, ResolverInstallerSettings, ResolverSettings, TlsCaStore,
     resolve_insecure_hosts,
 };
@@ -57,13 +57,13 @@ use crate::comma::CommaSeparatedRequirements;
 use crate::{
     AddArgs, AuditArgs, AuditCommonArgs, AuditOutputFormat, AuthLoginArgs, AuthLogoutArgs,
     AuthTokenArgs, ColorChoice, CompileBytecodeArgs, DependencyConstraintsArgs, ExternalCommand,
-    GlobalArgs, InitArgs, ListFormat, LockArgs, Maybe, MetadataArgs, PipCheckArgs, PipCompileArgs,
-    PipFreezeArgs, PipInstallArgs, PipInstallFormat, PipListArgs, PipShowArgs, PipSyncArgs,
-    PipTreeArgs, PipUninstallArgs, ProjectDependencyGroupsArgs, PythonFindArgs, PythonInstallArgs,
-    PythonListArgs, PythonListFormat, PythonPinArgs, PythonUninstallArgs, PythonUpgradeArgs,
-    RemoveArgs, RunArgs, SyncArgs, SyncFormat, ToolAuditArgs, ToolDirArgs, ToolInstallArgs,
-    ToolListArgs, ToolRunArgs, ToolUninstallArgs, TreeArgs, TreeFormat, UpgradeArgs, VenvArgs,
-    VersionArgs, VersionBumpSpec, VersionFormat,
+    GlobalArgs, InitArgs, ListFormat, LockArgs, Maybe, MetadataArgs, PipBuildOptionsArgs,
+    PipCheckArgs, PipCompileArgs, PipFreezeArgs, PipInstallArgs, PipInstallFormat, PipListArgs,
+    PipShowArgs, PipSyncArgs, PipTreeArgs, PipUninstallArgs, ProjectDependencyGroupsArgs,
+    PythonFindArgs, PythonInstallArgs, PythonListArgs, PythonListFormat, PythonPinArgs,
+    PythonUninstallArgs, PythonUpgradeArgs, RemoveArgs, RunArgs, SyncArgs, SyncFormat,
+    ToolAuditArgs, ToolDirArgs, ToolInstallArgs, ToolListArgs, ToolRunArgs, ToolUninstallArgs,
+    TreeArgs, TreeFormat, UpgradeArgs, VenvArgs, VersionArgs, VersionBumpSpec, VersionFormat,
 };
 use crate::{
     AuthorFrom, BreakSystemPackagesArgs, BuildArgs, BuildOptionsArgs, CheckArgs, ExcludeNewerArgs,
@@ -3282,6 +3282,34 @@ fn requirement_files(
     }
 }
 
+impl PipBuildOptionsArgs {
+    /// Commands with this argument group also use its environment defaults.
+    fn resolve(
+        self,
+        config: PipConfiguration,
+        args: PipOptions,
+        environment: EnvironmentOptions,
+    ) -> Result<PipSettings> {
+        let Self {
+            no_build,
+            build,
+            no_binary,
+            only_binary,
+        } = self;
+        ensure!(
+            args.no_build.is_none() && args.no_binary.is_none() && args.only_binary.is_none(),
+            "Internal error assembling pip arguments. The CLI build restrictions were already set."
+        );
+        let args = PipOptions {
+            no_build: flag(no_build, build, "build")?,
+            no_binary: Some(no_binary),
+            only_binary: Some(only_binary),
+            ..args
+        };
+        config.resolve(args, PipBuildEnvironment::Apply, environment)
+    }
+}
+
 /// The resolved settings to use for a `pip compile` invocation.
 #[derive(Debug, Clone)]
 pub struct PipCompileSettings {
@@ -3497,7 +3525,7 @@ impl PipCompileSettings {
                     torch_backend,
                     ..resolver.into_pip_options(config.shared_indexes())?
                 };
-                config.resolve(args, Some(build.try_into()?), environment)?
+                build.resolve(config, args, environment)?
             },
         })
     }
@@ -3602,7 +3630,7 @@ impl PipSyncSettings {
                     torch_backend,
                     ..installer.into_pip_options(config.shared_indexes())?
                 };
-                config.resolve(args, Some(build.try_into()?), environment)?
+                build.resolve(config, args, environment)?
             },
         })
     }
@@ -3790,7 +3818,7 @@ impl PipInstallSettings {
                     torch_backend,
                     ..installer.into_pip_options(config.shared_indexes())?
                 };
-                config.resolve(args, Some(build.try_into()?), environment)?
+                build.resolve(config, args, environment)?
             },
         })
     }
@@ -3830,7 +3858,7 @@ impl PipUninstallSettings {
             package,
             requirements,
             dry_run: DryRun::from_args(dry_run),
-            settings: PipSettings::combine(
+            settings: PipConfiguration::new(filesystem).resolve(
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: SystemPythonArgs { system, no_system }.resolve()?,
@@ -3840,7 +3868,7 @@ impl PipUninstallSettings {
                     keyring_provider,
                     ..PipOptions::default()
                 },
-                filesystem,
+                PipBuildEnvironment::Ignore,
                 environment,
             )?,
         })
@@ -3881,7 +3909,7 @@ impl PipFreezeSettings {
             exclude_editable,
             exclude: exclude.into_iter().collect(),
             paths,
-            settings: PipSettings::combine(
+            settings: PipConfiguration::new(filesystem).resolve(
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: SystemPythonArgs { system, no_system }.resolve()?,
@@ -3890,7 +3918,7 @@ impl PipFreezeSettings {
                     prefix,
                     ..PipOptions::default()
                 },
-                filesystem,
+                PipBuildEnvironment::Ignore,
                 environment,
             )?,
         })
@@ -3937,18 +3965,18 @@ impl PipListSettings {
             exclude: exclude.into_iter().collect(),
             format,
             outdated: flag(outdated, no_outdated, "outdated")?.unwrap_or(false),
-            settings: PipSettings::combine(
-                PipOptions {
+            settings: {
+                let config = PipConfiguration::new(filesystem);
+                let args = PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: SystemPythonArgs { system, no_system }.resolve()?,
                     strict: flag(strict, no_strict, "strict")?,
                     target,
                     prefix,
-                    ..fetch.into_pip_options(configured_indexes(filesystem.as_ref()))?
-                },
-                filesystem,
-                environment,
-            )?,
+                    ..fetch.into_pip_options(config.shared_indexes())?
+                };
+                config.resolve(args, PipBuildEnvironment::Ignore, environment)?
+            },
         })
     }
 }
@@ -3984,7 +4012,7 @@ impl PipShowSettings {
         Ok(Self {
             package,
             files,
-            settings: PipSettings::combine(
+            settings: PipConfiguration::new(filesystem).resolve(
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: SystemPythonArgs { system, no_system }.resolve()?,
@@ -3993,7 +4021,7 @@ impl PipShowSettings {
                     prefix,
                     ..PipOptions::default()
                 },
-                filesystem,
+                PipBuildEnvironment::Ignore,
                 environment,
             )?,
         })
@@ -4040,16 +4068,16 @@ impl PipTreeSettings {
             invert: tree.invert,
             package: tree.package,
             outdated: tree.outdated,
-            settings: PipSettings::combine(
-                PipOptions {
+            settings: {
+                let config = PipConfiguration::new(filesystem);
+                let args = PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: SystemPythonArgs { system, no_system }.resolve()?,
                     strict: flag(strict, no_strict, "strict")?,
-                    ..fetch.into_pip_options(configured_indexes(filesystem.as_ref()))?
-                },
-                filesystem,
-                environment,
-            )?,
+                    ..fetch.into_pip_options(config.shared_indexes())?
+                };
+                config.resolve(args, PipBuildEnvironment::Ignore, environment)?
+            },
         })
     }
 }
@@ -4076,7 +4104,7 @@ impl PipCheckSettings {
         } = args;
 
         Ok(Self {
-            settings: PipSettings::combine(
+            settings: PipConfiguration::new(filesystem).resolve(
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: SystemPythonArgs { system, no_system }.resolve()?,
@@ -4084,7 +4112,7 @@ impl PipCheckSettings {
                     python_platform,
                     ..PipOptions::default()
                 },
-                filesystem,
+                PipBuildEnvironment::Ignore,
                 environment,
             )?,
         })
@@ -4287,8 +4315,9 @@ impl VenvSettings {
             relocatable: relocatable.into(),
             no_relocatable: no_relocatable.into(),
             refresh: Refresh::try_from(refresh)?,
-            settings: PipSettings::combine(
-                PipOptions {
+            settings: {
+                let config = PipConfiguration::new(filesystem);
+                let args = PipOptions {
                     python: python.and_then(Maybe::into_option),
                     index_strategy,
                     keyring_provider,
@@ -4296,11 +4325,10 @@ impl VenvSettings {
                     exclude_newer_package: exclude_newer_package
                         .map(ExcludeNewerPackage::from_iter),
                     link_mode,
-                    ..index_args.into_pip_options(configured_indexes(filesystem.as_ref()))?
-                },
-                filesystem,
-                environment,
-            )?,
+                    ..index_args.into_pip_options(config.shared_indexes())?
+                };
+                config.resolve(args, PipBuildEnvironment::Ignore, environment)?
+            },
         })
     }
 }

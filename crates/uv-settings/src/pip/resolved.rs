@@ -21,8 +21,8 @@ use uv_workspace::pyproject::ExtraBuildDependencies;
 
 use super::{PipConfiguration, PipOptionLayer};
 use crate::{
-    Combine, EnvironmentOptions, FilesystemOptions, IndexOptions, PipBuildDirectives,
-    PipBuildInputs, PipIndexOptions, PipOptions, PythonInstallMirrors, resolve_prerelease,
+    Combine, EnvironmentOptions, IndexOptions, PipBuildEnvironment, PipBuildInputs,
+    PipIndexOptions, PipOptions, PythonInstallMirrors, resolve_prerelease,
 };
 
 /// The resolved settings to use for an invocation of the `pip` CLI.
@@ -85,24 +85,12 @@ pub struct PipSettings {
     pub reinstall: Reinstall,
 }
 
-impl PipSettings {
-    /// Resolve the [`PipSettings`] from the CLI, environment, and filesystem configuration.
-    pub fn combine(
-        args: PipOptions,
-        filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
-    ) -> Result<Self> {
-        PipConfiguration::new(filesystem).resolve(args, None, environment)
-    }
-}
-
 impl PipConfiguration {
-    /// Apply the invocation over these file defaults. Only commands that declare
-    /// build arguments pass directives and select the build environment defaults.
+    /// Apply the invocation over these file defaults, including any explicit build restrictions.
     pub fn resolve(
         self,
         mut args: PipOptions,
-        directives: Option<PipBuildDirectives>,
+        build_environment: PipBuildEnvironment,
         environment: EnvironmentOptions,
     ) -> Result<PipSettings> {
         let Self {
@@ -115,7 +103,7 @@ impl PipConfiguration {
         // configured pip indexes once the CLI names have been resolved.
         layer.options.index = PipOptions::merge_index(layer.options.index.take(), shared_indexes);
         args.no_sources_package = environment.no_sources_package(args.no_sources_package);
-        let command_line = PipOptionLayer::command_line(args);
+        let (command_line, directives) = PipOptionLayer::command_line(args);
         let PipOptionLayer {
             options,
             build_isolation,
@@ -180,7 +168,7 @@ impl PipConfiguration {
             no_sources,
             no_sources_package,
             exclude_newer_package,
-            // File declarations belong to configured_bans. CLI build flags bypass PipOptions.
+            // Build restrictions were taken from each source before combining ordinary keys.
             no_binary: _,
             no_build: _,
             only_binary: _,
@@ -277,7 +265,11 @@ impl PipConfiguration {
             strict: strict.unwrap_or_default(),
             upgrade: upgrade.unwrap_or_default(),
             reinstall: reinstall.unwrap_or_default(),
-            build_options: configured_bans.select(directives, *environment.build)?,
+            build_options: configured_bans.select(
+                directives,
+                build_environment,
+                *environment.build,
+            )?,
             install_mirrors: environment
                 .install_mirrors
                 .combine(filesystem_install_mirrors),

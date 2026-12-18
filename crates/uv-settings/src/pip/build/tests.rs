@@ -12,19 +12,20 @@ use uv_configuration::{
 };
 use uv_normalize::PackageName;
 
-use super::PipBuildDirectives;
-use crate::{BuildEnvironment, Options, PipConfiguration};
+use super::PipBuildEnvironment;
+use crate::pip::PipOptionLayer;
+use crate::{BuildEnvironment, Options, PipConfiguration, PipOptions};
 
 #[derive(Clone, Copy, Debug)]
 enum Input<'a> {
     CliNoBinary(&'a [PackageNameSpecifier]),
     CliOnlyBinary(&'a [PackageNameSpecifier]),
-    CliBuild,
+    CliNoBuild(bool),
     UvNoBuild(bool),
     Config(&'a str),
     Requirements(&'a [RequirementsBuildDirective]),
 }
-use Input::{CliBuild, CliNoBinary, CliOnlyBinary, Config, Requirements, UvNoBuild};
+use Input::{CliNoBinary, CliNoBuild, CliOnlyBinary, Config, Requirements, UvNoBuild};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Format {
@@ -86,17 +87,31 @@ fn which_formats_can_resolve() -> Result<(), Box<dyn Error>> {
         (&[pip_ban_with_shared_false], &[Wheel]),
         // The environment and CLI can each clear the configured ban.
         (&[shared_bans_builds, UvNoBuild(false)], &[Wheel, Source]),
-        (&[shared_bans_builds, CliBuild], &[Wheel, Source]),
+        (&[shared_bans_builds, CliNoBuild(false)], &[Wheel, Source]),
     ];
 
     for &(inputs, expected) in cases {
-        let options = resolve(inputs)?;
+        let options = resolve(inputs, PipBuildEnvironment::Apply)?;
         assert_eq!(permitted(&options, &name), expected, "inputs {inputs:?}");
     }
 
     // The named exception leaves the build ban in force for other packages.
     let unrelated = "unrelated".parse()?;
-    assert_eq!(permitted(&resolve(with_env)?, &unrelated), [Wheel]);
+    assert_eq!(
+        permitted(&resolve(with_env, PipBuildEnvironment::Apply)?, &unrelated),
+        [Wheel]
+    );
+    Ok(())
+}
+
+#[test]
+fn ignoring_build_environment_still_honors_invocation_bans() -> Result<(), Box<dyn Error>> {
+    let name = "basic-package".parse()?;
+    let options = resolve(&[UvNoBuild(true)], PipBuildEnvironment::Ignore)?;
+    assert_eq!(permitted(&options, &name), [Wheel, Source]);
+
+    let options = resolve(&[CliNoBuild(true)], PipBuildEnvironment::Ignore)?;
+    assert_eq!(permitted(&options, &name), [Wheel]);
     Ok(())
 }
 
@@ -111,8 +126,11 @@ fn permitted(options: &BuildOptions, name: &PackageName) -> Vec<Format> {
     formats
 }
 
-fn resolve(inputs: &[Input<'_>]) -> Result<BuildOptions, Box<dyn Error>> {
-    let mut cli = PipBuildDirectives::default();
+fn resolve(
+    inputs: &[Input<'_>],
+    build_environment: PipBuildEnvironment,
+) -> Result<BuildOptions, Box<dyn Error>> {
+    let mut cli = PipOptions::default();
     let mut env = BuildEnvironment {
         no_binary: Ok(None),
         no_build: Ok(None),
@@ -123,9 +141,15 @@ fn resolve(inputs: &[Input<'_>]) -> Result<BuildOptions, Box<dyn Error>> {
     let mut requirements = RequirementsBuildDirectives::default();
     for &input in inputs {
         match input {
-            CliNoBinary(names) => cli.wheels.packages.extend_from_slice(names),
-            CliOnlyBinary(names) => cli.builds.packages.extend_from_slice(names),
-            CliBuild => cli.builds.all = Some(false),
+            CliNoBinary(names) => cli
+                .no_binary
+                .get_or_insert_default()
+                .extend_from_slice(names),
+            CliOnlyBinary(names) => cli
+                .only_binary
+                .get_or_insert_default()
+                .extend_from_slice(names),
+            CliNoBuild(value) => cli.no_build = Some(value),
             UvNoBuild(value) => env.no_build = Ok(Some(value)),
             Config(file) => filesystem = Some(toml::from_str::<Options>(file)?.into()),
             Requirements(directives) => {
@@ -136,6 +160,9 @@ fn resolve(inputs: &[Input<'_>]) -> Result<BuildOptions, Box<dyn Error>> {
         }
     }
     let config = PipConfiguration::new(filesystem);
-    let invocation = config.configured_bans.select(Some(cli), env)?;
+    let (_, directives) = PipOptionLayer::command_line(cli);
+    let invocation = config
+        .configured_bans
+        .select(directives, build_environment, env)?;
     Ok(invocation.resolve(requirements).options)
 }

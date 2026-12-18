@@ -9,8 +9,8 @@ use crate::{
     Combine, EnvironmentOptions, FilesystemOptions, PipOptions, PythonInstallMirrors,
     ResolverInstallerOptions, ResolverInstallerSchema, resolve_build_hash_checking,
 };
-use build::ConfiguredBans;
-pub use build::{CliFormatBan, PipBuildDirectives, PipBuildInputs, PipBuildResolution};
+use build::{ConfiguredBans, PipBuildDirectives};
+pub use build::{PipBuildEnvironment, PipBuildInputs, PipBuildResolution};
 pub use resolved::PipSettings;
 
 /// Configured pip settings after applying the pip namespace over shared keys.
@@ -111,8 +111,10 @@ impl PipOptionLayer {
         }
     }
 
-    /// Place every CLI index, including legacy URL options, ahead of file indexes.
-    fn command_line(mut args: PipOptions) -> Self {
+    /// Separate build restrictions before merging ordinary keys.
+    fn command_line(mut args: PipOptions) -> (Self, PipBuildDirectives) {
+        let directives = PipBuildDirectives::take(&mut args);
+        // Place every CLI index, including legacy URL options, ahead of file indexes.
         if args.extra_index_url.is_some() || args.index_url.is_some() {
             let indexes = args.index.get_or_insert_default();
             indexes.extend(
@@ -124,7 +126,7 @@ impl PipOptionLayer {
             );
             indexes.extend(args.index_url.take().map(Index::from));
         }
-        Self::normalize(args)
+        (Self::normalize(args), directives)
     }
 
     /// For ordinary keys, file discovery combines each namespace separately. For a given key,

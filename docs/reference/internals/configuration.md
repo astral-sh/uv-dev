@@ -55,7 +55,7 @@ fail a sync before the command reads its settings. See the
 Build restrictions are an exception to that namespace precedence.
 **Each namespace contributes its own ban.** In a file with `no-build = true` and
 `pip.no-build = false`, pip commands still prohibit builds. An explicit `--build` skips both
-defaults. Review those decisions together in `CliFormatBan::select`,
+defaults. Review those decisions together in `PipFormatBan::select`,
 `FormatRestrictions::resolve_legacy` and `bans_package_legacy`.
 
 ## Would another spelling give the same answer?

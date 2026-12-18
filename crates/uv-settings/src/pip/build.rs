@@ -11,6 +11,14 @@ use uv_static::InvalidEnvironmentVariable;
 
 use crate::{BuildEnvironment, PipOptions, ResolverInstallerSchema};
 
+/// Commands with pip build flags consult the corresponding environment defaults.
+/// Explicit invocation and file restrictions apply in either case.
+#[derive(Clone, Copy, Debug)]
+pub enum PipBuildEnvironment {
+    Apply,
+    Ignore,
+}
+
 /// Both namespaces contribute bans. The command must select which of these
 /// defaults apply before it can resolve against requirements.
 pub(super) struct ConfiguredBans(PipBuildInputs);
@@ -18,12 +26,10 @@ pub(super) struct ConfiguredBans(PipBuildInputs);
 impl ConfiguredBans {
     /// For example, `pip.no-build = false` leaves a shared `no-build = true` in effect.
     pub(super) fn take(pip: &mut PipOptions, shared: &mut ResolverInstallerSchema) -> Self {
+        let pip = PipBuildDirectives::take(pip);
         Self(PipBuildInputs {
             wheels: FormatRestrictions {
-                pip: PackageSelector::from_pip_args(
-                    pip.no_binary.take().unwrap_or_default(),
-                    false,
-                ),
+                pip: pip.wheels.into_selector(),
                 shared: PackageSelector::from_args(
                     shared.no_binary.take(),
                     shared.no_binary_package.take().unwrap_or_default(),
@@ -31,10 +37,7 @@ impl ConfiguredBans {
                 ..FormatRestrictions::default()
             },
             builds: FormatRestrictions {
-                pip: PackageSelector::from_pip_args(
-                    pip.only_binary.take().unwrap_or_default(),
-                    pip.no_build.take().unwrap_or_default(),
-                ),
+                pip: pip.builds.into_selector(),
                 shared: PackageSelector::from_args(
                     shared.no_build.take(),
                     shared.no_build_package.take().unwrap_or_default(),
@@ -47,12 +50,19 @@ impl ConfiguredBans {
     /// Only commands with build arguments apply the corresponding environment defaults.
     pub(super) fn select(
         self,
-        cli: Option<PipBuildDirectives>,
+        cli: PipBuildDirectives,
+        build_environment: PipBuildEnvironment,
         env: BuildEnvironment,
     ) -> Result<PipBuildInputs, InvalidEnvironmentVariable> {
         let files = self.0;
-        let Some(cli) = cli else {
-            return Ok(files);
+        let env = match build_environment {
+            PipBuildEnvironment::Apply => env,
+            PipBuildEnvironment::Ignore => BuildEnvironment {
+                no_binary: Ok(None),
+                no_build: Ok(None),
+                no_binary_package: None,
+                no_build_package: None,
+            },
         };
         Ok(PipBuildInputs {
             wheels: cli
@@ -65,20 +75,36 @@ impl ConfiguredBans {
     }
 }
 
-/// Values parsed from the pip CLI's build argument group.
-#[derive(Default)]
-pub struct PipBuildDirectives {
-    pub wheels: CliFormatBan,
-    pub builds: CliFormatBan,
+pub(super) struct PipBuildDirectives {
+    wheels: PipFormatBan,
+    builds: PipFormatBan,
 }
 
-#[derive(Default)]
-pub struct CliFormatBan {
-    pub all: Option<bool>,
-    pub packages: Vec<PackageNameSpecifier>,
+impl PipBuildDirectives {
+    pub(super) fn take(options: &mut PipOptions) -> Self {
+        Self {
+            wheels: PipFormatBan {
+                all: None,
+                packages: options.no_binary.take().unwrap_or_default(),
+            },
+            builds: PipFormatBan {
+                all: options.no_build.take(),
+                packages: options.only_binary.take().unwrap_or_default(),
+            },
+        }
+    }
 }
 
-impl CliFormatBan {
+struct PipFormatBan {
+    all: Option<bool>,
+    packages: Vec<PackageNameSpecifier>,
+}
+
+impl PipFormatBan {
+    fn into_selector(self) -> PackageSelector {
+        PackageSelector::from_pip_args(self.packages, self.all.unwrap_or_default())
+    }
+
     /// A CLI boolean or sentinel skips both environment and file defaults.
     /// An environment boolean skips file defaults. Listed names extend them.
     fn select(
@@ -92,7 +118,7 @@ impl CliFormatBan {
                 PackageNameSpecifier::All | PackageNameSpecifier::None => true,
                 PackageNameSpecifier::Package(_) => false,
             });
-        let cli = PackageSelector::from_pip_args(self.packages, self.all.unwrap_or_default());
+        let cli = self.into_selector();
         if replaces_defaults {
             return Ok(FormatRestrictions {
                 cli,
