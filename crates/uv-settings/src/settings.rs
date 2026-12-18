@@ -1883,7 +1883,7 @@ pub struct PipOptions {
             no-build = true
         "#
     )]
-    #[combine(ResolverInstallerSchema::merge_no_build)]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_build: Option<bool>,
     /// Don't install pre-built wheels.
     ///
