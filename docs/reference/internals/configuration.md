@@ -20,7 +20,8 @@ To explain the second row, you need to see two decisions together.
 2. A named ban on one format overrides an all-package ban on the other. The requirements file
    names `idna` in a wheel ban, so uv can run its build backend.
 
-The [0.14 wheel requirement change][wheels] exposed this interaction. Start with
+In 0.14, [pip commands began consulting `UV_NO_BUILD`][build-env]. The
+[proposal to keep named restrictions alongside global defaults][wheels] was deferred. Start with
 `conflicting_named_bans` in `crates/uv-settings/tests/pip_resolution.rs`. Changing a rule
 should change the permissions in the affected rows. To see whether the backend actually
 runs, read `pip_build_default_absorbs_named_cli_ban` in
@@ -96,6 +97,7 @@ arguments together. Use those properties to judge a new abstraction. If you have
 discarded inputs at an installer call site to explain why a value won, find the earlier decision
 that discarded them.
 
+[build-env]: https://github.com/astral-sh/uv/pull/23794
 [wheels]: https://github.com/astral-sh/uv/pull/23798
 [indexes]: https://github.com/astral-sh/uv/issues/3541
 [pip]: https://github.com/astral-sh/uv/issues/4250#issuecomment-2163340884
