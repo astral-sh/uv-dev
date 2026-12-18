@@ -499,7 +499,8 @@ pub fn update_project_environment_link(
                 return false;
             }
         } else {
-            // On Windows, copying a junction can produce an empty directory.
+            // Copying a Windows junction can leave an empty directory at `.venv`. Use
+            // `remove_dir` so this step fails if the directory contains unrelated files.
             #[cfg(windows)]
             if let Err(err) = fs_err::remove_dir(&link) {
                 report_error(format_args!(
