@@ -1,11 +1,12 @@
 use std::ops::Deref;
 use std::sync::Arc;
 
-use uv_distribution_types::RequiresPython;
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep508::MarkerTree;
 use uv_pypi_types::ConflictItemRef;
 use uv_resolver_types::PackageNodeKind;
+
+use crate::python_requirement::PythonRequirement;
 
 /// [`Arc`] wrapper around [`PubGrubPackageInner`] to make cloning (inside PubGrub) cheap.
 #[derive(Debug, Clone, Eq, Hash, PartialEq, PartialOrd, Ord)]
@@ -306,11 +307,7 @@ impl PubGrubPackage {
     /// "printable" `PubGrubPackage` coupled with a `Requires-Python`. But at
     /// time of writing, this was a larger refactor, particularly in the error
     /// reporting where this routine is used.
-    pub(crate) fn simplify_markers(&mut self, python_requirement: &RequiresPython) {
-        // Keep sharing the package if there is no marker to simplify.
-        if self.marker().is_true() {
-            return;
-        }
+    pub(crate) fn simplify_markers(&mut self, python_requirement: &PythonRequirement) {
         match *Arc::make_mut(&mut self.0) {
             PubGrubPackageInner::Root(_)
             | PubGrubPackageInner::Python(_)
