@@ -81,38 +81,20 @@ impl RootExclusions {
     /// Quote the original exclusions only when they explain every gap in the reduced request.
     fn display(&self, dependency: &PackageRange<'_>) -> Option<String> {
         let original = self.0.get(dependency.package.name_no_root()?)?.as_ref()?;
+        let reduced = dependency.range.encoded_versions().complement();
+        if reduced.is_empty() {
+            return None;
+        }
+
         let gaps = original.complement();
         let exclusions = gaps
             .iter()
             .map(displayed_exclusion)
             .collect::<Option<IndexMap<_, _>>>()?;
-
-        let reduced = dependency.range.encoded_versions().complement();
-        if reduced.is_empty() {
-            return None;
-        }
-        let retained = reduced
+        reduced
             .iter()
-            .map(|gap| exclusions.get(&gap))
-            .collect::<Option<Vec<_>>>()?;
-
-        let full = exclusions.values().join(", ");
-        let omitted = exclusions.len() - retained.len();
-        if omitted > 0 {
-            let noun = if omitted == 1 {
-                "exclusion"
-            } else {
-                "exclusions"
-            };
-            let short = format!(
-                "{} ({omitted} further {noun} omitted)",
-                retained.iter().format(", ")
-            );
-            if short.len() < full.len() {
-                return Some(short);
-            }
-        }
-        Some(full)
+            .all(|gap| exclusions.contains_key(&gap))
+            .then(|| exclusions.values().join(", "))
     }
 }
 
