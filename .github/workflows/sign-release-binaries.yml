@@ -69,6 +69,7 @@ jobs:
         id: targets
         uses: astral-sh/github-actions/plan-release-signing@672453c871ea2430f8d250a92f90aecae9a88d24 # 2026.11.30.0
         with:
+          workspace: release.toml
           archive-package: uv
           packages: >-
             {
