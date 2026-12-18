@@ -55,7 +55,7 @@ impl Iterator for SocketAddrs {
 /// to work with "happy eyeballs" algorithm.
 fn new_resolver() -> Result<TokioResolver, NetError> {
     let mut builder = TokioResolver::builder_tokio().unwrap_or_else(|err| {
-        log::debug!(
+        transport_log!(debug,
             "hickory-dns: failed to load system DNS configuration; falling back to Google DNS: {:?}",
             err
         );

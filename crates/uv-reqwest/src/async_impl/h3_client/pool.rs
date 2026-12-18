@@ -17,7 +17,6 @@ use h3::client::SendRequest;
 use h3_quinn::{Connection, OpenStreams};
 use http::uri::{Authority, Scheme};
 use http::{Request, Response, Uri};
-use log::{error, trace};
 
 pub(super) type Key = (Scheme, Authority);
 
@@ -69,7 +68,7 @@ impl Drop for ConnectingLock {
         if let Some(ConnectingLockInner { key, pool }) = self.0.take() {
             let mut pool = pool.lock().unwrap();
             pool.connecting.remove(&key);
-            trace!("HTTP/3 connecting lock for {:?} is dropped", key);
+            transport_log!(trace, "HTTP/3 connecting lock for {:?} is dropped", key);
         }
     }
 }
@@ -118,14 +117,14 @@ impl Pool {
             // We check first if the connection still valid
             // and if not, we remove it from the pool.
             if conn.is_invalid() {
-                trace!("pooled HTTP/3 connection is invalid so removing it...");
+                transport_log!(trace, "pooled HTTP/3 connection is invalid so removing it...");
                 inner.idle_conns.remove(key);
                 return None;
             }
 
             if let Some(duration) = timeout {
                 if Instant::now().saturating_duration_since(conn.idle_timeout) > duration {
-                    trace!("pooled connection expired");
+                    transport_log!(trace, "pooled connection expired");
                     inner.idle_conns.remove(key);
                     return None;
                 }
@@ -144,7 +143,7 @@ impl Pool {
         let (close_tx, close_rx) = std::sync::mpsc::channel();
         tokio::spawn(async move {
             let e = future::poll_fn(|cx| driver.poll_close(cx)).await;
-            trace!("poll_close returned error {e:?}");
+            transport_log!(trace, "poll_close returned error {e:?}");
             close_tx.send(e).ok();
         });
 
@@ -184,7 +183,7 @@ struct PoolInner {
 impl PoolInner {
     fn insert(&mut self, key: Key, conn: PoolConnection) {
         if self.idle_conns.contains_key(&key) {
-            trace!("connection already exists for key {key:?}");
+            transport_log!(trace, "connection already exists for key {key:?}");
         }
 
         self.idle_conns.insert(key, conn);
@@ -232,7 +231,7 @@ impl PoolClient {
                                     return;
                                 }
                                 if let Err(e) = tx.send(Err(e.into())) {
-                                    error!("Failed to communicate send.send_data() error: {e:?}");
+                                    transport_log!(error, "Failed to communicate send.send_data() error: {e:?}");
                                 }
                                 return;
                             }
@@ -240,7 +239,7 @@ impl PoolClient {
                     }
                     Some(Err(e)) => {
                         if let Err(e) = tx.send(Err(e.into())) {
-                            error!("Failed to communicate req_body read error: {e:?}");
+                            transport_log!(error, "Failed to communicate req_body read error: {e:?}");
                         }
                         return;
                     }
@@ -252,7 +251,7 @@ impl PoolClient {
             if let Err(e) = send.finish().await {
                 if !is_stop_sending(&e) {
                     if let Err(e) = tx.send(Err(e.into())) {
-                        error!("Failed to communicate send.finish read error: {e:?}");
+                        transport_log!(error, "Failed to communicate send.finish read error: {e:?}");
                     }
                     return;
                 }

@@ -10,7 +10,6 @@ use crate::error::{BoxError, Error, Kind};
 use crate::{error, Body};
 use connect::H3Connector;
 use http::{Request, Response};
-use log::trace;
 use std::future::{self, Future};
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -34,17 +33,17 @@ impl H3Client {
 
     async fn get_pooled_client(&mut self, key: Key) -> Result<PoolClient, BoxError> {
         if let Some(client) = self.pool.try_pool(&key) {
-            trace!("getting client from pool with key {key:?}");
+            transport_log!(trace, "getting client from pool with key {key:?}");
             return Ok(client);
         }
 
-        trace!("did not find connection {key:?} in pool so connecting...");
+        transport_log!(trace, "did not find connection {key:?} in pool so connecting...");
 
         let dest = pool::domain_as_uri(key.clone());
 
         let lock = match self.pool.connecting(&key) {
             pool::Connecting::InProgress(waiter) => {
-                trace!("connecting to {key:?} is already in progress, subscribing...");
+                transport_log!(trace, "connecting to {key:?} is already in progress, subscribing...");
 
                 match waiter.receive().await {
                     Some(client) => return Ok(client),
@@ -53,9 +52,9 @@ impl H3Client {
             }
             pool::Connecting::Acquired(lock) => lock,
         };
-        trace!("connecting to {key:?}...");
+        transport_log!(trace, "connecting to {key:?}...");
         let (driver, tx) = self.connector.connect(dest).await?;
-        trace!("saving new pooled connection to {key:?}");
+        transport_log!(trace, "saving new pooled connection to {key:?}");
         Ok(self.pool.new_connection(lock, driver, tx))
     }
 
