@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 22497,
+        "title": "Bug: `uv tool upgrade --all` reports `Nothing to upgrade` despite outdated tools",
+        "url": "https://github.com/astral-sh/uv/issues/22497",
+        "state": "closed",
+        "reason": "The same command reported a successful no-op while an unpinned tool had an update. This uv 0.13.0 report used the tool-install-locks preview on macOS and was closed by astral-sh/uv#22498. The Windows report leaves its preview settings unspecified."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22498,
+        "title": "Respect upgrades for installed-package preferences in tool upgrades",
+        "url": "https://github.com/astral-sh/uv/pull/22498",
+        "state": "merged",
+        "reason": "Fixed astral-sh/uv#22497 by dropping installed-version resolver preferences for packages selected for upgrade. The fix merged on October 12, 2026, and the resolver code is present in uv 0.14.0."
+      },
+      {
+        "kind": "issue",
+        "number": 19704,
+        "title": "Issue with tool versioning",
+        "url": "https://github.com/astral-sh/uv/issues/19704",
+        "state": "closed",
+        "reason": "On Windows with uv 0.11.19, `uv tool update` for two named tools reported `Nothing to upgrade` after `uv tool list --outdated` showed newer versions. An `@latest` reinstall updated one tool. The thread established no cause or shared mechanism with the current report."
+      },
+      {
+        "kind": "issue",
+        "number": 22468,
+        "title": "Bug: `uv tool upgrade` doesn't respect changes to the global `exclude-newer` setting",
+        "url": "https://github.com/astral-sh/uv/issues/22468",
+        "state": "open",
+        "reason": "A saved `exclude-newer` cooldown can leave recent releases ineligible after a global config change. A maintainer confirmed that upgrades intentionally retain install-time settings. The Windows report leaves its cutoff settings unspecified."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22493,
+        "title": "Re-resolve exclude-newer from config on tool upgrade",
+        "url": "https://github.com/astral-sh/uv/pull/22493",
+        "state": "open",
+        "reason": "This proposal for astral-sh/uv#22468 reproduces the same message with a saved cooldown after a global configuration change, which is a specific prerequisite still unverified here."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests with authenticated gh for `Nothing to upgrade`, `uv tool upgrade --all`, Windows, both package/version pairs, and `5fa93ac02`. Broader searches covered tool upgrades that leave versions unchanged and missing pin hints. Separate fix searches covered receipts, `exclude-newer`, indexes, executable locks, and preview resolver preferences. PR keyword searches returned no hits, so I checked the all-state PR listing, followed closing and cross-reference links, and checked the 0.14.0 source. The report in astral-sh/uv#18522 led to a fix for `tool list --outdated`, astral-sh/uv#21058 involved tool directory enumeration, and astral-sh/uv#17548 involved a failed replacement of a running executable before a retry. Those triggers differ from the reported sequence."
+  },
+  "type": "bug",
+  "type_reason": "The report describes a silent no-op in existing upgrade behavior where two installed tools stayed unchanged after newer releases became available. The closest historical fix is present in uv 0.14.0, and the closest open reports cover different triggers. The effective Windows settings, release eligibility, and any recurrence of the earlier mechanism still need verification.",
+  "summary": "The closest prior report was a tool-lock resolver bug whose fix is present in uv 0.14.0. A separate Windows report had the same no-op with named tools, and a saved release cutoff can produce the same message. The cause of this report remains open.",
+  "draft_response": "uv 0.14.0 includes the fix for the earlier tool-lock upgrade issue, astral-sh/uv#22498. Could you share the redacted output of `uv tool upgrade --all -v` and `uv tool list --show-version-specifiers` from the affected Windows machine, along with any `exclude-newer`, `exclude-newer-package`, or preview settings you use? Upgrades respect the requirements and settings saved at install time. The verbose output will help us see which tools uv considered and which versions it could use."
+}
