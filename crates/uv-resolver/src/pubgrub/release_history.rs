@@ -1,27 +1,22 @@
 //! Explain a release history by grouping the routes that reach the same rejected requirement.
 
 use std::ops::{Bound, Range as Span};
-use std::ptr;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, map::Entry};
 use itertools::Itertools;
 use pubgrub::{DerivationTree, External, Ranges};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use uv_normalize::PackageName;
-use uv_pep440::{
-    Version, VersionSpecifier, VersionSpecifiers, display_version_ranges,
-    strip_local_version_sentinels,
-};
+use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers, strip_local_version_sentinels};
 use uv_pep508::MarkerEnvironment;
 use uv_platform_tags::{IncompatibleTag, Tags};
 
 use crate::error::ErrorTree;
 use crate::prioritized_distribution::{IncompatibleDist, IncompatibleWheel};
-use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner};
+use crate::pubgrub::report::display_dependency_range;
+use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
 use crate::resolver::{UnavailableReason, UnavailableVersion};
-
-const MAX_DEFAULT_ROWS: usize = 8;
 
 type Versions = Ranges<Version>;
 
@@ -29,12 +24,14 @@ type Versions = Ranges<Version>;
 pub(crate) struct ReleaseHistory {
     request: String,
     package: PackageName,
+    platform: String,
     /// Each group has its own terminal requirement, including the version specifier.
-    groups: IndexMap<String, Group>,
+    groups: Vec<Group>,
 }
 
 #[derive(Debug)]
 struct Group {
+    requirement: String,
     target: String,
     rows: Vec<Row>,
 }
@@ -48,7 +45,7 @@ struct Row {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Fact<'a> {
-    Requires(&'a PackageName, &'a Versions),
+    Requires(&'a PackageName, &'a Range<Version>),
     Rejected(IncompatibleTag),
     Missing,
 }
@@ -148,7 +145,8 @@ fn specifiers(range: &Versions) -> Option<VersionSpecifiers> {
     if *range == Versions::full() {
         return Some(VersionSpecifiers::empty());
     }
-    let display = display_version_ranges(&strip_local_version_sentinels(range)).to_string();
+    let public = strip_local_version_sentinels(range);
+    let display = display_dependency_range(&public).to_string();
     let parsed = display.parse::<VersionSpecifiers>().ok()?;
     (Versions::from(parsed.clone()) == *range).then_some(parsed)
 }
@@ -163,13 +161,9 @@ impl ReleaseHistory {
         inventory: impl Fn(&PackageName) -> Option<&'a [Version]>,
     ) -> Option<Self> {
         let mut pending = vec![tree];
-        let mut seen = FxHashSet::default();
         let mut root: Option<(&PackageName, &Versions)> = None;
         let mut facts: FxHashMap<_, Vec<_>> = FxHashMap::default();
         while let Some(node) = pending.pop() {
-            if !seen.insert(ptr::from_ref(node)) {
-                continue;
-            }
             let (package, versions, fact) = match node {
                 DerivationTree::Derived(step) => {
                     pending.extend([step.cause1.as_ref(), step.cause2.as_ref()]);
@@ -177,9 +171,8 @@ impl ReleaseHistory {
                 }
                 DerivationTree::External(External::FromDependencyOf(p, versions, d, required)) => {
                     let dep = name(d)?;
-                    let required = required.encoded_versions();
                     if matches!(&**p, PubGrubPackageInner::Root(None)) {
-                        let request = (dep, required);
+                        let request = (dep, required.encoded_versions());
                         if root.is_some_and(|other| other != request) {
                             return None;
                         }
@@ -230,23 +223,28 @@ impl ReleaseHistory {
             let [actual] = &middle.versions[pinned.clone()] else {
                 return None;
             };
-            if Versions::from(VersionSpecifier::equals_version(actual.clone())) != *pin {
+            if Versions::from(VersionSpecifier::equals_version(actual.clone()))
+                != *pin.encoded_versions()
+            {
                 return None;
             }
             let Fact::Requires(package, required) = middle.uniform(&pinned)? else {
                 return None;
             };
-            let leaf = listings.get(package)?;
-            let Fact::Rejected(reason) = leaf.uniform(&leaf.select(required)?)? else {
-                return None;
+            let group = match groups.entry((package, required)) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let leaf = listings.get(package)?;
+                    let Fact::Rejected(reason) = leaf.uniform(&leaf.select(required)?)? else {
+                        return None;
+                    };
+                    entry.insert(Group {
+                        requirement: format!("{package}{}", specifiers(required)?),
+                        target: wheel_target(reason, tags)?,
+                        rows: vec![],
+                    })
+                }
             };
-            let target = wheel_target(reason, tags)?;
-            let group = groups
-                .entry(format!("{package}{}", specifiers(required)?))
-                .or_insert_with(|| Group {
-                    target,
-                    rows: vec![],
-                });
 
             let end = run.span.end.min(matching.end);
             let first = &releases.versions[matching.start];
@@ -268,21 +266,18 @@ impl ReleaseHistory {
         Some(Self {
             request: format!("{app}{}", specifiers(requested)?),
             package: app.clone(),
-            groups,
+            platform: tags.python_platform().pretty(),
+            groups: groups.into_values().collect(),
         })
     }
 
     pub(crate) fn render(&self, env: &MarkerEnvironment) -> String {
-        let system = match env.platform_system() {
-            "Darwin" => "macOS",
-            other => other,
-        };
         let mut lines = vec![format!(
-            "You require {} for {} {} on {system} ({}).",
+            "You require {} for {} {} on {}.",
             self.request,
             env.platform_python_implementation(),
             env.python_version(),
-            env.platform_machine()
+            self.platform
         )];
         if self.groups.len() > 1 {
             lines.push(format!(
@@ -290,7 +285,8 @@ impl ReleaseHistory {
                 self.package
             ));
         }
-        for (required, group) in &self.groups {
+        for group in &self.groups {
+            let required = &group.requirement;
             if self.groups.len() > 1 {
                 lines.push(String::new());
             }
@@ -317,20 +313,8 @@ impl ReleaseHistory {
                 group.target
             ));
 
-            // Abbreviate mappings only when every row follows the same route to the failure.
-            // The full table still lets users locate the pin for an individual release.
-            let abbreviated = self.groups.len() == 1
-                && via.is_some()
-                && group.rows.len() > MAX_DEFAULT_ROWS
-                && !tracing::enabled!(tracing::Level::DEBUG);
             lines.push(String::new());
-            group.write_table(&mut lines, &self.package, via, column, abbreviated);
-            if abbreviated {
-                lines.push(format!(
-                    "\nRun with `-v` to see which version each {} release pins.",
-                    self.package
-                ));
-            }
+            group.write_table(&mut lines, &self.package, via, column);
         }
         lines.join("\n")
     }
@@ -343,7 +327,6 @@ impl Group {
         app: &PackageName,
         via: Option<&PackageName>,
         column: &str,
-        abbreviated: bool,
     ) {
         let header = format!("{app} releases");
         let width = self
@@ -354,13 +337,7 @@ impl Group {
             // Keep a single long version from forcing extra padding on every row.
             .min(32);
         lines.push(format!("  {header:width$}  {column}"));
-        for (index, row) in self.rows.iter().enumerate() {
-            if abbreviated && index > 0 && index + 1 < self.rows.len() {
-                if index == 1 {
-                    lines.push(format!("  {:width$}  …", "…"));
-                }
-                continue;
-            }
+        for row in &self.rows {
             let releases = &row.releases;
             let pin = if via.is_some() {
                 row.pin.to_string()
