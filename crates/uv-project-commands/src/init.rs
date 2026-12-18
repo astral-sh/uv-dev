@@ -1041,6 +1041,7 @@ impl<'a> InitModuleName<'a> {
     fn from_package(package: &'a PackageName) -> Self {
         let inferred = package.as_dist_info_name();
         // Distribution names can start with a digit, but Python identifiers cannot.
+        // Prefix only the module name with `_` so `3d-print` is importable as `_3d_print`.
         let explicit = inferred
             .starts_with(|c: char| c.is_ascii_digit())
             .then(|| format!("_{inferred}"));
