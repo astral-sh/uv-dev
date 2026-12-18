@@ -13,8 +13,8 @@ use uv_cache::{Cache, CacheBucket};
 use uv_cache_key::cache_digest;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
-    ActiveEnvironment, BuildOptions, Concurrency, Constraints, DependencyGroupsWithDefaults,
-    DryRun, ExtrasSpecification, Modifications, Reinstall, TargetTriple, Upgrade,
+    ActiveEnvironment, Concurrency, Constraints, DependencyGroupsWithDefaults, DryRun,
+    ExtrasSpecification, Modifications, Reinstall, TargetTriple, Upgrade,
 };
 use uv_dispatch::{BuildDispatch, PlatformState, SharedState};
 use uv_distribution::LoweredExtraBuildDependencies;
@@ -1453,7 +1453,7 @@ pub enum EnvironmentResolution {
 
 /// Run dependency resolution for an interpreter, returning the [`ResolverOutput`].
 pub async fn resolve_environment(
-    mut spec: EnvironmentSpecification<'_>,
+    spec: EnvironmentSpecification<'_>,
     resolution_scope: EnvironmentResolution,
     interpreter: &Interpreter,
     python_platform: Option<&TargetTriple>,
@@ -1469,7 +1469,7 @@ pub async fn resolve_environment(
     printer: Printer,
     preview: Preview,
 ) -> Result<ResolverOutput, EnvironmentError> {
-    warn_and_discard_build_directives(&mut spec.requirements, settings);
+    warn_on_requirements_txt_setting(&spec.requirements, settings);
 
     let ResolverSettings {
         index_locations,
@@ -1893,7 +1893,7 @@ pub struct EnvironmentUpdate {
 /// Update a [`PythonEnvironment`] to satisfy a [`RequirementsSpecification`].
 pub async fn update_environment(
     venv: PythonEnvironment,
-    mut spec: RequirementsSpecification,
+    spec: RequirementsSpecification,
     modifications: Modifications,
     python_platform: Option<&TargetTriple>,
     source_tree_editable_policy: SourceTreeEditablePolicy,
@@ -1912,7 +1912,7 @@ pub async fn update_environment(
     printer: Printer,
     preview: Preview,
 ) -> Result<EnvironmentUpdate, EnvironmentError> {
-    warn_and_discard_build_directives(&mut spec, &settings.resolver);
+    warn_on_requirements_txt_setting(&spec, &settings.resolver);
 
     let ResolverInstallerSettings {
         resolver:
@@ -2239,18 +2239,15 @@ fn requirements_setting_hint(setting: &str) -> String {
 }
 
 /// Warn if the user provides (e.g.) an `--index-url` in a requirements file.
-fn warn_and_discard_build_directives(
-    spec: &mut RequirementsSpecification,
-    settings: &ResolverSettings,
-) {
-    let build_directives = std::mem::take(&mut spec.build_directives);
+fn warn_on_requirements_txt_setting(spec: &RequirementsSpecification, settings: &ResolverSettings) {
     let RequirementsSpecification {
         index_url,
         extra_index_urls,
         no_index,
         find_links,
+        build_directives,
         ..
-    } = &*spec;
+    } = spec;
 
     if settings.index_locations.no_index() {
         // Nothing to do, we're ignoring the URLs anyway.
@@ -2294,18 +2291,16 @@ fn warn_and_discard_build_directives(
         }
     }
 
-    let BuildOptions {
-        no_binary,
-        no_build,
-    } = build_directives.into_bans();
-    if !no_binary.is_none() && settings.build_options.no_binary != no_binary {
+    let no_binary = build_directives.no_binary();
+    if !no_binary.is_none() && no_binary != &settings.build_options.no_binary {
         warn_user_once!(
             "Ignoring `--no-binary` setting from requirements file";
             hint: requirements_setting_hint("no-binary"),
         );
     }
 
-    if !no_build.is_none() && settings.build_options.no_build != no_build {
+    let no_build = build_directives.no_build();
+    if !no_build.is_none() && no_build != &settings.build_options.no_build {
         warn_user_once!(
             "Ignoring `--only-binary` setting from requirements file";
             hint: requirements_setting_hint("no-build"),

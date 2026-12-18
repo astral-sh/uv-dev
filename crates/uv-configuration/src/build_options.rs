@@ -64,6 +64,16 @@ impl RequirementsBuildDirectives {
         self.builds.extend(later.builds);
     }
 
+    /// Packages for which the requirements forbid wheels.
+    pub fn no_binary(&self) -> &PackageSelector {
+        &self.wheels
+    }
+
+    /// Packages for which the requirements forbid source builds.
+    pub fn no_build(&self) -> &PackageSelector {
+        &self.builds
+    }
+
     pub fn into_bans(self) -> BuildOptions {
         BuildOptions {
             no_binary: self.wheels,
