@@ -20,6 +20,73 @@ env:
   UV_LOCKED: 1
 
 jobs:
+  github-assets:
+    name: prepare GitHub release
+    runs-on: depot-ubuntu-24.04-4
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the release archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.assembled-artifacts && fromJSON(inputs.assembled-artifacts).github-archives || '' }}
+          pattern: ${{ !inputs.assembled-artifacts && 'build-github-archives-*' || '' }}
+          path: archives
+          merge-multiple: true
+      - name: Build installers, source archive, checksums and manifest
+        run: |
+          mkdir prepared
+          python3 scripts/build-github-release.py archives prepared/globals > prepared/dist-manifest.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: prepared-github-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: prepared/
+          if-no-files-found: error
+
+  installer:
+    name: test ${{ matrix.target }} installer
+    needs: github-assets
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: depot-ubuntu-24.04-4
+          - target: aarch64-apple-darwin
+            runner: namespace-profile-macos-15
+          - target: x86_64-pc-windows-msvc
+            runner: namespace-profile-windows-2022-x86-64-16x32
+          - target: aarch64-pc-windows-msvc
+            runner: github-windows-11-aarch64-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: ""
+      - name: Download generated installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.github-assets.outputs.artifact }}
+          path: prepared
+          merge-multiple: true
+      - name: Download the matching archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.assembled-artifacts && fromJSON(inputs.assembled-artifacts).github-archives || '' }}
+          name: ${{ !inputs.assembled-artifacts && format('build-github-archives-{0}', matrix.target) || '' }}
+          path: archives
+          merge-multiple: true
+      - name: Install from the generated scripts
+        run: python scripts/test-standalone-installer.py prepared archives ${{ matrix.target }}
+
   # Assembly copies source distributions and Linux wheels unchanged. Test their
   # build artifacts in both CI and releases; release callers wait for assembly.
   sdist:
