@@ -123,7 +123,8 @@ impl PubGrubReportFormatter<'_> {
     }
 
     /// A listing can trim the endpoints, and explicit pre-release eligibility depends on
-    /// the spelling. Check PEP 440 membership so `<=1` admits a wheel at `1+cpu`.
+    /// the spelling. Without a listing, check the printed specifier against both
+    /// the projected proof bounds and the wheel. For example, `<=1` admits `1+cpu`.
     fn can_quote_wheel_request(
         &self,
         name: &PackageName,
@@ -136,7 +137,11 @@ impl PubGrubReportFormatter<'_> {
             && required
                 .to_string()
                 .parse::<VersionSpecifiers>()
-                .is_ok_and(|specifiers| specifiers.contains(version))
+                .is_ok_and(|specifiers| {
+                    let printed = Range::from(specifiers);
+                    printed.contains(version)
+                        && printed.without_local_version_sentinels() == *required
+                })
     }
 }
 
