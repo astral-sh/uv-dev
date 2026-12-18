@@ -1556,6 +1556,11 @@ fn requested_ranges(derivation_tree: &ErrorTree) -> FxHashMap<&PackageName, Vec<
 
 /// Return `true` if a requested range includes a pre-release version explicitly.
 pub(crate) fn requests_prerelease(range: &Range<Version>) -> bool {
+    // The `.dev0` bounds on either side of a wildcard exclusion are implicit.
+    if excluded_prefix(range).is_some() {
+        return false;
+    }
+
     range.iter().any(|(start, end)| {
         // Ignore, e.g., `>=2.4.dev0,<2.5.dev0`, which is the desugared form of `==2.4.*`.
         if PrefixMatch::from_range(start, end).is_some() {
@@ -1579,6 +1584,20 @@ pub(crate) fn requests_prerelease(range: &Range<Version>) -> bool {
             Bound::Unbounded => false,
         }
     })
+}
+
+/// Recognize a single excluded prefix, e.g., `<1.4.dev0` or `>=1.5.dev0` for `!=1.4.*`.
+fn excluded_prefix(range: &Range<Version>) -> Option<&Version> {
+    let ((Bound::Unbounded, Bound::Excluded(lower)), (Bound::Included(upper), Bound::Unbounded)) =
+        range.iter().collect_tuple()?
+    else {
+        return None;
+    };
+    if lower.epoch() != upper.epoch() {
+        return None;
+    }
+    PrefixMatch::from_range(Bound::Included(lower), Bound::Excluded(upper))?;
+    Some(lower)
 }
 
 /// Return `true` for the excluded `.dev0` upper bounds used to desugar compatible releases.
@@ -2794,7 +2813,21 @@ impl std::fmt::Display for PackageRange<'_> {
             return write!(f, "{package} ∅");
         }
 
+        if self.kind == PackageRangeKind::Dependency
+            && let Some(prefix) = excluded_prefix(self.range)
+            && let Some(version) = prefix.only_release_at_precision(prefix.release().len())
+        {
+            return write!(f, "{package}!={version}.*");
+        }
+
         let segments: Vec<_> = self.range.iter().collect();
+        if segments.len() == 2
+            && self.kind == PackageRangeKind::Dependency
+            && let Some(version) = self.range.complement().as_singleton()
+        {
+            return write!(f, "{package}!={version}");
+        }
+
         if segments.len() > 1 {
             match self.kind {
                 PackageRangeKind::Dependency => write!(f, "one of:")?,
@@ -3365,6 +3398,25 @@ mod tests {
     #[test]
     fn shared_sole_candidate_keeps_its_numbered_reference() {
         assert_full_sole_candidate_report(&Range::full(), Some(1));
+    }
+
+    #[test]
+    fn excluded_prefix_requires_a_single_wildcard_gap() -> Result<(), Box<dyn std::error::Error>> {
+        let package = PubGrubPackage::base("example".parse()?);
+        let range = Range::from("!=2!1.4.*".parse::<VersionSpecifiers>()?);
+        assert_eq!(
+            PackageRange::dependency(&package, &range, None).to_string(),
+            "example!=2!1.4.*"
+        );
+        assert!(!requests_prerelease(&range));
+
+        let range = Range::from("!=1.4.*,>=1.0a1".parse::<VersionSpecifiers>()?);
+        assert!(excluded_prefix(&range).is_none());
+        assert!(requests_prerelease(&range));
+
+        let range = Range::from("!=1.4.*,!=1.5.*".parse::<VersionSpecifiers>()?);
+        assert!(excluded_prefix(&range).is_none());
+        Ok(())
     }
 
     #[test]
