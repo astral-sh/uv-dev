@@ -1,0 +1,242 @@
+//! Find the conflict when one package's dependency changes across releases.
+
+use std::ops::Bound::{self, Unbounded};
+
+use itertools::Itertools;
+use pubgrub::{DerivationTree, External, VersionSet};
+
+use uv_distribution_types::RequirementSource;
+use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
+use uv_types::InstalledPackagesProvider;
+
+use super::ResolverState;
+use crate::VersionsResponse;
+use crate::error::ErrorTree;
+use crate::fork_indexes::ForkIndexes;
+use crate::fork_urls::ForkUrls;
+use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
+
+type Versions<'a> = &'a Range<Version>;
+type Request<'a> = (&'a PubGrubPackage, Versions<'a>);
+
+/// A failed proof made up entirely of two direct requests and dependencies
+/// of one package on the other. Gaps in the parent's listing are allowed.
+struct History<'a> {
+    parent: Request<'a>,
+    child: Request<'a>,
+    edges: Vec<(Versions<'a>, Versions<'a>)>,
+}
+
+impl<'a> History<'a> {
+    fn from_proof(proof: &'a ErrorTree) -> Option<Self> {
+        let mut pending = vec![proof];
+        let mut requests = Vec::new();
+        let mut pair = None;
+        let mut edges = Vec::new();
+        let mut unlisted = None;
+        while let Some(step) = pending.pop() {
+            match step {
+                DerivationTree::Derived(step) => {
+                    if step.shared_id.is_some() {
+                        return None;
+                    }
+                    pending.extend([step.cause2.as_ref(), step.cause1.as_ref()]);
+                }
+                DerivationTree::External(External::FromDependencyOf(
+                    parent,
+                    releases,
+                    child,
+                    required,
+                )) => {
+                    if matches!(&**parent, PubGrubPackageInner::Root(None)) {
+                        if requests.len() == 2 {
+                            return None;
+                        }
+                        requests.push((child, required));
+                    } else {
+                        if *pair.get_or_insert((parent, child)) != (parent, child) {
+                            return None;
+                        }
+                        edges.push((releases, required));
+                    }
+                }
+                DerivationTree::External(External::NoVersions(package, _)) => {
+                    if *unlisted.get_or_insert(package) != package {
+                        return None;
+                    }
+                }
+                DerivationTree::External(External::NotRoot(..) | External::Custom(..)) => {
+                    return None;
+                }
+            }
+        }
+        let (parent, child) = pair?;
+        if parent == child || unlisted.is_some_and(|package| package != parent) {
+            return None;
+        }
+        Some(Self {
+            parent: *requests.iter().find(|(package, _)| *package == parent)?,
+            child: *requests.iter().find(|(package, _)| *package == child)?,
+            edges,
+        })
+    }
+
+    fn ranges(&self) -> Option<Range<Version>> {
+        let (_, requested) = self.parent;
+        let dependencies = self
+            .edges
+            .iter()
+            .filter(|(releases, _)| !requested.is_disjoint(releases))
+            .map(|(_, required)| *required);
+        // A single dependency range already has a concise explanation.
+        if dependencies.clone().all_equal() {
+            return None;
+        }
+        Some(
+            dependencies
+                .flat_map(|required| required.encoded_versions().iter())
+                .map(|(start, end)| (start.cloned(), end.cloned()))
+                .collect(),
+        )
+    }
+
+    fn explain(&self, parent_request: &str, child_request: &str) -> Option<String> {
+        let ranges = self.ranges()?;
+        let (child, requested) = self.child;
+        let (start, end) = requested.encoded_versions().bounding_range()?;
+        if !ranges.is_disjoint(&Range::from_range_bounds((start, end))) {
+            return None;
+        }
+
+        if let Ok(interval) = ranges.encoded_versions().iter().exactly_one() {
+            let bound = quote(interval)?;
+            return Some(format!(
+                "The eligible releases matching {parent_request} require {child}{bound}, which rules out the requested {child_request}."
+            ));
+        }
+
+        // Show the nearest intervals with both endpoints. Reporting only the
+        // lowest bound could suggest a version that none of these ranges admit.
+        let below = ranges.intersection(&Range::from_range_bounds((Unbounded, end)));
+        let above = ranges.intersection(&Range::from_range_bounds((start, Unbounded)));
+        let explanation = match (
+            below.encoded_versions().iter().next_back(),
+            above.encoded_versions().iter().next(),
+        ) {
+            (Some(lower), Some(upper)) => format!(
+                "That requirement falls between {child}{} and {child}{}.",
+                quote(lower)?,
+                quote(upper)?
+            ),
+            (None, Some(lowest)) => format!(
+                "It's below even the lowest dependency range, {child}{}.",
+                quote(lowest)?
+            ),
+            (Some(highest), None) => format!(
+                "It's above even the highest dependency range, {child}{}.",
+                quote(highest)?
+            ),
+            (None, None) => return None,
+        };
+        Some(format!(
+            "No eligible release matching {parent_request} can use the requested {child_request}. {explanation}"
+        ))
+    }
+}
+
+impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackages> {
+    /// Read the proof before projecting ranges onto the published versions.
+    /// Disjoint lists of releases need not mean the requirements themselves conflict.
+    pub(super) fn conflicting_bound(
+        &self,
+        proof: &ErrorTree,
+        urls: &ForkUrls,
+        indexes: &ForkIndexes,
+    ) -> Option<String> {
+        let history = History::from_proof(proof)?;
+        let parent_request = self.direct_request(history.parent, urls, indexes)?;
+        let child_request = self.direct_request(history.child, urls, indexes)?;
+        let summary = history.explain(&parent_request, &child_request)?;
+        if let Some(note) = self.registry_note(history.parent.0) {
+            Some(format!("{summary}\n{note}"))
+        } else {
+            Some(summary)
+        }
+    }
+
+    /// With multiple indexes, identify the listing by name without inferring a
+    /// search policy. A backend can route a package to its own indexes.
+    fn registry_note(&self, package: &PubGrubPackage) -> Option<String> {
+        self.locations.fetch_indexes().nth(1)?;
+        let response = self.index.implicit().get(package.name_no_root()?)?;
+        let VersionsResponse::Found(maps) = response.as_ref() else {
+            return None;
+        };
+        let [listing] = maps.as_slice() else {
+            return None;
+        };
+        let url = listing.index()?;
+        let index = self
+            .locations
+            .indexes()
+            .filter(|index| index.url() == url)
+            .exactly_one()
+            .ok()?;
+        let name = index.name.as_ref()?;
+        Some(format!(
+            "The {package} listing came from the `{name}` index."
+        ))
+    }
+
+    /// Quote the specifiers from the input. Converting an inclusive lower and
+    /// upper bound to a pin, for example, could opt into a yanked release.
+    fn direct_request(
+        &self,
+        (package, required): Request<'_>,
+        urls: &ForkUrls,
+        indexes: &ForkIndexes,
+    ) -> Option<String> {
+        let name = package.name_no_root()?;
+        if *package != PubGrubPackage::base(name.clone())
+            || self.constraints.get(name).is_some()
+            || self.modifiers.has_scoped_package(name)
+            || self
+                .modifiers
+                .global_overrides()
+                .any(|entry| entry.name == *name)
+            || urls.contains_key(name)
+            || indexes.get(name).is_some()
+        {
+            return None;
+        }
+        let request = self
+            .requirements
+            .iter()
+            .filter(|entry| entry.name == *name)
+            .exactly_one()
+            .ok()?;
+        if !request.marker.is_true() || !request.extras.is_empty() || !request.groups.is_empty() {
+            return None;
+        }
+        let RequirementSource::Registry { specifier, .. } = &request.source else {
+            return None;
+        };
+        (*required == Range::from(specifier.clone()))
+            .then(|| format!("{name}{}", specifier.iter().format(",")))
+    }
+}
+
+/// Only show a range if its spelling is faithful, including for local builds.
+/// Don't introduce a pin or an explicit pre-release that could change eligibility.
+fn quote(interval: (Bound<&Version>, Bound<&Version>)) -> Option<String> {
+    let range = Range::from_range_bounds(interval);
+    let display = range.without_local_version_sentinels();
+    let specs = display.to_string().parse::<VersionSpecifiers>().ok()?;
+    if display.is_singleton_constraint()
+        || specs.iter().any(VersionSpecifier::any_prerelease)
+        || Range::from(specs.clone()) != range
+    {
+        return None;
+    }
+    Some(specs.iter().format(",").to_string())
+}

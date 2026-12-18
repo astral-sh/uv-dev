@@ -21,32 +21,7 @@ fn starlette_below_all_supported_versions() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because fastapi>=0.100.0,<=0.106.0 depends on starlette>=0.27.0,<0.28.0 and fastapi==0.107.0 depends on starlette>=0.28.0,<0.29.0, we can conclude that fastapi>=0.100.0,<=0.107.0 depends on starlette>=0.27.0,<0.29.0.
-             And because fastapi==0.108.0 depends on starlette>=0.29.0,<0.33.0, we can conclude that fastapi>=0.100.0,<=0.108.0 depends on starlette>=0.27.0,<0.33.0.
-             And because fastapi>=0.109.0,<=0.109.1 depends on starlette>=0.35.0,<0.36.0 and fastapi>=0.109.2,<=0.110.0 depends on starlette>=0.36.3,<0.37.0, we can conclude that fastapi>=0.100.0,<=0.110.0 depends on one of:
-                 starlette>=0.27.0,<0.33.0
-                 starlette>=0.35.0,<0.36.0
-                 starlette>=0.36.3,<0.37.0
-
-             And because fastapi>=0.110.1,<=0.112.0 depends on starlette>=0.37.2,<0.38.0 and fastapi>=0.112.1,<=0.115.1 depends on starlette>=0.37.2,<0.39.0, we can conclude that fastapi>=0.100.0,<=0.115.1 depends on one of:
-                 starlette>=0.27.0,<0.33.0
-                 starlette>=0.35.0,<0.36.0
-                 starlette>=0.36.3,<0.37.0
-                 starlette>=0.37.2,<0.39.0
-
-             And because fastapi==0.115.2 depends on starlette>=0.37.2,<0.41.0 and fastapi>=0.115.3,<=0.115.6 depends on starlette>=0.40.0,<0.42.0, we can conclude that fastapi>=0.100.0,<=0.115.6 depends on one of:
-                 starlette>=0.27.0,<0.33.0
-                 starlette>=0.35.0,<0.36.0
-                 starlette>=0.36.3,<0.37.0
-                 starlette>=0.37.2,<0.42.0
-
-             And because fastapi>=0.115.7,<=0.115.9 depends on starlette>=0.40.0,<0.46.0 and fastapi>=0.115.10 depends on starlette>=0.40.0,<0.47.0, we can conclude that fastapi>=0.100.0 depends on one of:
-                 starlette>=0.27.0,<0.33.0
-                 starlette>=0.35.0,<0.36.0
-                 starlette>=0.36.3,<0.37.0
-                 starlette>=0.37.2,<0.47.0
-
-             And because you require fastapi>=0.100 and starlette==0.20.4, we can conclude that your requirements are unsatisfiable.
+      cause: No eligible release matching fastapi>=0.100,<0.116 can use the requested starlette==0.20.4. It's below even the lowest dependency range, starlette>=0.27.0,<0.28.0.
     ");
     Ok(())
 }
@@ -67,32 +42,7 @@ fn starlette_between_supported_versions() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because fastapi>=0.100.0,<=0.106.0 depends on starlette>=0.27.0,<0.28.0 and fastapi==0.107.0 depends on starlette>=0.28.0,<0.29.0, we can conclude that fastapi>=0.100.0,<=0.107.0 depends on starlette>=0.27.0,<0.29.0.
-             And because fastapi==0.108.0 depends on starlette>=0.29.0,<0.33.0, we can conclude that fastapi>=0.100.0,<=0.108.0 depends on starlette>=0.27.0,<0.33.0.
-             And because fastapi>=0.109.0,<=0.109.1 depends on starlette>=0.35.0,<0.36.0 and fastapi>=0.109.2,<=0.110.0 depends on starlette>=0.36.3,<0.37.0, we can conclude that fastapi>=0.100.0,<=0.110.0 depends on one of:
-                 starlette>=0.27.0,<0.33.0
-                 starlette>=0.35.0,<0.36.0
-                 starlette>=0.36.3,<0.37.0
-
-             And because fastapi>=0.110.1,<=0.112.0 depends on starlette>=0.37.2,<0.38.0 and fastapi>=0.112.1,<=0.115.1 depends on starlette>=0.37.2,<0.39.0, we can conclude that fastapi>=0.100.0,<=0.115.1 depends on one of:
-                 starlette>=0.27.0,<0.33.0
-                 starlette>=0.35.0,<0.36.0
-                 starlette>=0.36.3,<0.37.0
-                 starlette>=0.37.2,<0.39.0
-
-             And because fastapi==0.115.2 depends on starlette>=0.37.2,<0.41.0 and fastapi>=0.115.3,<=0.115.6 depends on starlette>=0.40.0,<0.42.0, we can conclude that fastapi>=0.100.0,<=0.115.6 depends on one of:
-                 starlette>=0.27.0,<0.33.0
-                 starlette>=0.35.0,<0.36.0
-                 starlette>=0.36.3,<0.37.0
-                 starlette>=0.37.2,<0.42.0
-
-             And because fastapi>=0.115.7,<=0.115.9 depends on starlette>=0.40.0,<0.46.0 and fastapi>=0.115.10 depends on starlette>=0.40.0,<0.47.0, we can conclude that fastapi>=0.100.0 depends on one of:
-                 starlette>=0.27.0,<0.33.0
-                 starlette>=0.35.0,<0.36.0
-                 starlette>=0.36.3,<0.37.0
-                 starlette>=0.37.2,<0.47.0
-
-             And because you require fastapi>=0.100 and starlette==0.34.0, we can conclude that your requirements are unsatisfiable.
+      cause: No eligible release matching fastapi>=0.100,<0.116 can use the requested starlette==0.34.0. That requirement falls between starlette>=0.29.0,<0.33.0 and starlette>=0.35.0,<0.36.0.
     ");
     Ok(())
 }
@@ -157,9 +107,8 @@ fn compatible_release_on_a_later_index() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because fastapi>=0.100.0,<=0.106.0 depends on starlette>=0.27.0,<0.28.0 and fastapi==0.107.0 depends on starlette>=0.28.0,<0.29.0, we can conclude that fastapi>=0.100.0,<=0.107.0 depends on starlette>=0.27.0,<0.29.0.
-             And because fastapi>=0.108.0 depends on starlette>=0.29.0,<0.33.0, we can conclude that fastapi>=0.100.0 depends on starlette>=0.27.0,<0.33.0.
-             And because you require fastapi>=0.100 and starlette==0.35.0, we can conclude that your requirements are unsatisfiable.
+      cause: No eligible release matching fastapi>=0.100,<0.116 can use the requested starlette==0.35.0. It's above even the highest dependency range, starlette>=0.29.0,<0.33.0.
+             The fastapi listing came from the `mirror` index.
     ");
 
     uv_snapshot!(context.filters(), compile.args(["--index-strategy", "unsafe-best-match"]), @"

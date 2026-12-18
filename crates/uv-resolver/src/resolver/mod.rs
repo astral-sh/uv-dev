@@ -102,6 +102,7 @@ use uv_configuration::ForkStrategy;
 
 mod availability;
 mod batch_prefetch;
+mod conflicting_bound;
 mod derivation;
 mod environment;
 mod fork_map;
@@ -2715,6 +2716,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         current_environment: MarkerEnvironment,
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
+        let bound = self.conflicting_bound(&err, &fork_urls, &fork_indexes);
         err = NoSolutionError::collapse_local_version_segments(NoSolutionError::collapse_proxies(
             err,
         ));
@@ -2845,6 +2847,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
         ResolveError::NoSolution(Box::new(NoSolutionError::new(
             err,
+            bound,
             self.index.clone(),
             included_versions,
             available_versions,
