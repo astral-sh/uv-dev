@@ -12,7 +12,10 @@ use uv_configuration::{
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
 use uv_normalize::PackageName;
 use uv_python_types::SystemPythonRequest;
-use uv_settings::{BuildPackageList, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions};
+use uv_settings::{
+    BuildPackageList, CliFormatBan, EnvFlag, IndexOptions, PipBuildDirectives, PipOptions,
+    ResolverInstallerOptions,
+};
 use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_warnings::owo_colors::OwoColorize;
 use uv_warnings::warn_user_once;
@@ -267,7 +270,7 @@ impl TryFrom<RefreshArgs> for Refresh {
     }
 }
 
-impl TryFrom<PipBuildOptionsArgs> for PipOptions {
+impl TryFrom<PipBuildOptionsArgs> for PipBuildDirectives {
     type Error = anyhow::Error;
 
     fn try_from(args: PipBuildOptionsArgs) -> anyhow::Result<Self> {
@@ -279,13 +282,14 @@ impl TryFrom<PipBuildOptionsArgs> for PipOptions {
         } = args;
 
         Ok(Self {
-            no_build: flag(no_build, build, "build")?,
-            // An empty list lets the environment supply defaults when the user omits the flags.
-            // Commands without build flags leave both fields unset, so e.g. `UV_NO_BUILD=invalid`
-            // doesn't prevent `uv pip tree` from reading installed package metadata.
-            no_binary: Some(no_binary),
-            only_binary: Some(only_binary),
-            ..Self::default()
+            wheels: CliFormatBan {
+                all: None,
+                packages: no_binary,
+            },
+            builds: CliFormatBan {
+                all: flag(no_build, build, "build")?,
+                packages: only_binary,
+            },
         })
     }
 }

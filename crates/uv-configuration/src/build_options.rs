@@ -72,6 +72,34 @@ impl RequirementsBuildDirectives {
     }
 }
 
+/// Each source's effective restriction on one format. Keep the CLI's named
+/// bans separate from broader defaults through requirements collection.
+#[derive(Clone, Default)]
+pub struct FormatRestrictions {
+    pub cli: PackageSelector,
+    pub environment: PackageSelector,
+    pub pip: PackageSelector,
+    pub shared: PackageSelector,
+}
+
+impl FormatRestrictions {
+    /// An all-package ban absorbs named bans, including names selected on the CLI.
+    /// This can grant permission at the per-package check in [`BuildOptions`].
+    pub fn resolve_legacy(self, requirements: PackageSelector) -> PackageSelector {
+        let Self {
+            cli: mut denied,
+            environment,
+            pip,
+            shared,
+        } = self;
+        denied.extend(environment);
+        denied.extend(pip);
+        denied.extend(shared);
+        denied.extend(requirements);
+        denied
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct BuildOptions {
@@ -80,13 +108,6 @@ pub struct BuildOptions {
 }
 
 impl BuildOptions {
-    #[must_use]
-    pub fn combine(mut self, other: Self) -> Self {
-        self.no_binary.extend(other.no_binary);
-        self.no_build.extend(other.no_build);
-        self
-    }
-
     pub fn no_binary_package(&self, package_name: &PackageName) -> bool {
         bans_package_legacy(&self.no_binary, &self.no_build, package_name)
     }
@@ -108,7 +129,8 @@ impl BuildOptions {
 }
 
 /// A named ban overrides a global ban on the opposite format. For example,
-/// `no_binary = [a]` with `no_build = All` permits a build of `a`.
+/// `no_binary = [a]` with `no_build = All` permits a build of `a`. It matters
+/// whether `All` absorbed a named CLI ban in [`FormatRestrictions::resolve_legacy`].
 fn bans_package_legacy(
     ban: &PackageSelector,
     opposite: &PackageSelector,
@@ -171,7 +193,6 @@ mod tests {
     use anyhow::Error;
 
     use super::*;
-    use crate::PackageNameSpecifier;
 
     #[test]
     fn no_build_from_args() -> Result<(), Error> {

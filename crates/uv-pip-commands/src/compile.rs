@@ -12,7 +12,7 @@ use tracing::debug;
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
-    BuildIsolation, BuildOptions, Concurrency, Constraints, ExcludeDependency, ExtrasSpecification,
+    BuildIsolation, Concurrency, Constraints, ExcludeDependency, ExtrasSpecification,
     HashCheckingMode, IndexStrategy, NoSources, Override, PackageSelector, PipCompileFormat,
     Reinstall, Upgrade,
 };
@@ -46,7 +46,7 @@ use uv_resolver::{
     InMemoryIndex, OptionsBuilder, Prerelease, PythonRequirement, ResolutionMode,
     ResolverEnvironment,
 };
-use uv_settings::{PipIndexOptions, PythonInstallMirrors};
+use uv_settings::{PipBuildInputs, PipBuildResolution, PipIndexOptions, PythonInstallMirrors};
 use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode, TorchStrategy};
 use uv_types::{HashStrategy, SourceTreeEditablePolicy};
@@ -115,7 +115,7 @@ pub async fn pip_compile(
     build_isolation: BuildIsolation,
     extra_build_dependencies: &ExtraBuildDependencies,
     extra_build_variables: &ExtraBuildVariables,
-    build_options: BuildOptions,
+    build_inputs: PipBuildInputs,
     install_mirrors: PythonInstallMirrors,
     mut python_version: Option<PythonVersion>,
     python_platform: Option<TargetTriple>,
@@ -236,8 +236,11 @@ pub async fn pip_compile(
     .await
     .map_err(ResolveError::Requirements)
     .map_err(UvError::from)?;
-    let requirements_bans = build_directives.into_bans();
 
+    let PipBuildResolution {
+        options: build_options,
+        requirements_restrict_builds,
+    } = build_inputs.resolve(build_directives);
     override_dependencies.extend(overrides_from_workspace);
 
     // Reject `pylock.toml` files, which are valid outputs but not inputs.
@@ -348,7 +351,7 @@ pub async fn pip_compile(
             python_version.major() == interpreter.python_major()
                 && python_version.minor() == interpreter.python_minor()
         };
-        if requirements_bans.no_build.is_none()
+        if !requirements_restrict_builds
             && python.is_none()
             && python_version.version() != interpreter.python_version()
             && (python_version.patch().is_some() || !matches_without_patch)
@@ -477,9 +480,6 @@ pub async fn pip_compile(
         debug!("Inserting Git reference into resolver: `{reference:?}` at `{sha}`");
         state.git().insert(reference, sha);
     }
-
-    // Combine the `--no-binary` and `--no-build` flags from the requirements files.
-    let build_options = build_options.combine(requirements_bans);
 
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, &cache, &index_locations).await?;

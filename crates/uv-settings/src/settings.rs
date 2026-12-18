@@ -806,6 +806,7 @@ impl Combine for Option<BuildPackageList> {
 
 /// Shared options for resolving and installing dependencies.
 #[derive(Debug, Clone, Default, CombineOptions)]
+#[combine(share)]
 pub struct ResolverInstallerOptions {
     #[combine(Option::or)]
     pub variants_target: Option<SupportedVariantProperties>,
@@ -1676,6 +1677,7 @@ impl PythonInstallMirrors {
 /// These values will be ignored when running commands outside the `uv pip` namespace (e.g.,
 /// `uv lock`, `uvx`).
 #[derive(Debug, Clone, Default, Deserialize, CombineOptions, OptionsMetadata)]
+#[combine(share)]
 #[serde(rename_all = "kebab-case")]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(deny_unknown_fields))]
@@ -1892,7 +1894,7 @@ pub struct PipOptions {
             no-binary = ["ruff"]
         "#
     )]
-    #[combine(append)]
+    #[combine(append_before_resets_legacy)]
     pub no_binary: Option<Vec<PackageNameSpecifier>>,
     /// Only use pre-built wheels; don't build source distributions.
     ///
@@ -1910,7 +1912,7 @@ pub struct PipOptions {
             only-binary = ["ruff"]
         "#
     )]
-    #[combine(append)]
+    #[combine(append_before_resets_legacy)]
     pub only_binary: Option<Vec<PackageNameSpecifier>>,
     /// Disable isolation when building source distributions.
     ///
@@ -2574,6 +2576,15 @@ pub struct PipOptions {
     )]
     #[combine(policy_from = ResolverInstallerSchema)]
     pub torch_backend: Option<TorchMode>,
+}
+
+/// A lower-priority list can clear higher-priority bans because uv interprets
+/// its `:none:` after appending. Requirements files use a separate per-line rule.
+fn append_before_resets_legacy(
+    higher: Option<Vec<PackageNameSpecifier>>,
+    lower: Option<Vec<PackageNameSpecifier>>,
+) -> Option<Vec<PackageNameSpecifier>> {
+    append(higher, lower)
 }
 
 impl PipOptions {

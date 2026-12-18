@@ -293,7 +293,7 @@ impl<'a> From<&'a ResolverInstallerSettings> for InstallerSettingsRef<'a> {
 }
 
 /// Resolve whether hashes are required for build dependencies, warning if the feature is experimental.
-pub fn resolve_build_hash_checking(require_build_hashes: Option<bool>) -> HashCheckingMode {
+pub(crate) fn resolve_build_hash_checking(require_build_hashes: Option<bool>) -> HashCheckingMode {
     if !require_build_hashes.unwrap_or_default() {
         return HashCheckingMode::Verify;
     }

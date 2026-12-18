@@ -974,6 +974,16 @@ impl EnvFlag {
     }
 }
 
+/// Capture parse results separately from selecting defaults. A pip flag can
+/// make an invalid boolean irrelevant to this invocation.
+#[derive(Debug, Clone)]
+pub struct BuildEnvironment {
+    no_binary: Result<Option<bool>, InvalidEnvironmentVariable>,
+    no_build: Result<Option<bool>, InvalidEnvironmentVariable>,
+    pub no_binary_package: Option<Vec<PackageName>>,
+    pub no_build_package: Option<Vec<PackageName>>,
+}
+
 /// A CA store used to verify TLS certificates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -1062,8 +1072,8 @@ pub struct EnvironmentOptions {
     pub overrides: Option<Vec<RequirementsInput>>,
     pub excludes: Option<Vec<RequirementsInput>>,
     pub build_constraints: Option<Vec<RequirementsInput>>,
-    pub no_binary_package: Option<Vec<PackageName>>,
-    pub no_build_package: Option<Vec<PackageName>>,
+    // Keep deferred errors off the stack of async commands that carry these options.
+    pub build: Box<BuildEnvironment>,
     pub no_sources_package: Option<Vec<PackageName>>,
     pub venv_seed: EnvFlag,
     pub venv_clear: EnvFlag,
@@ -1219,8 +1229,16 @@ impl EnvironmentOptions {
             overrides: parse_path_list_environment_variable(EnvVars::UV_OVERRIDE)?,
             excludes: parse_path_list_environment_variable(EnvVars::UV_EXCLUDE)?,
             build_constraints: parse_path_list_environment_variable(EnvVars::UV_BUILD_CONSTRAINT)?,
-            no_binary_package: parse_name_list_environment_variable(EnvVars::UV_NO_BINARY_PACKAGE)?,
-            no_build_package: parse_name_list_environment_variable(EnvVars::UV_NO_BUILD_PACKAGE)?,
+            build: Box::new(BuildEnvironment {
+                no_binary: parse_boolish_environment_variable(EnvVars::UV_NO_BINARY),
+                no_build: parse_boolish_environment_variable(EnvVars::UV_NO_BUILD),
+                no_binary_package: parse_name_list_environment_variable(
+                    EnvVars::UV_NO_BINARY_PACKAGE,
+                )?,
+                no_build_package: parse_name_list_environment_variable(
+                    EnvVars::UV_NO_BUILD_PACKAGE,
+                )?,
+            }),
             no_sources_package: parse_name_list_environment_variable(
                 EnvVars::UV_NO_SOURCES_PACKAGE,
             )?,

@@ -8,8 +8,8 @@ use tracing::{debug, warn};
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
-    BreakSystemPackagesRequest, BuildIsolation, BuildOptions, CompileBytecodeRequest, Concurrency,
-    Constraints, DryRun, ExtrasSpecification, HashCheckingMode, IndexStrategy, KeyringProviderType,
+    BreakSystemPackagesRequest, BuildIsolation, CompileBytecodeRequest, Concurrency, Constraints,
+    DryRun, ExtrasSpecification, HashCheckingMode, IndexStrategy, KeyringProviderType,
     Modifications, NoSources, PipInstallFormat, Reinstall, TargetTriple, Upgrade,
 };
 use uv_dispatch::{BuildDispatch, SharedState};
@@ -37,7 +37,7 @@ use uv_resolver::{
     DependencyMode, ExcludeNewer, FlatIndex, OptionsBuilder, Prerelease, PythonRequirement,
     ResolutionMode, ResolverEnvironment,
 };
-use uv_settings::{PipIndexOptions, PythonInstallMirrors};
+use uv_settings::{PipBuildInputs, PipIndexOptions, PythonInstallMirrors};
 use uv_torch::{AmdGpuArchitecture, TorchMode, TorchStrategy};
 use uv_types::{HashStrategy, SourceTreeEditablePolicy};
 use uv_warnings::warn_user;
@@ -84,7 +84,7 @@ pub async fn pip_sync(
     build_isolation: BuildIsolation,
     extra_build_dependencies: &ExtraBuildDependencies,
     extra_build_variables: &ExtraBuildVariables,
-    build_options: BuildOptions,
+    build_inputs: PipBuildInputs,
     python_version: Option<PythonVersion>,
     python_platform: Option<TargetTriple>,
     python_downloads: PythonDownloads,
@@ -147,7 +147,6 @@ pub async fn pip_sync(
     )
     .await
     .map_err(UvError::from)?;
-    let requirements_bans = build_directives.into_bans();
 
     let hash_checking = HashCheckingMode::from_requirements_txt(hash_checking, require_hashes);
     let build_hash_checking = resolve_build_hash_checking(hash_checking, build_hash_checking);
@@ -331,7 +330,7 @@ pub async fn pip_sync(
         .map_err(UvError::from)?;
 
     // Combine the `--no-binary` and `--no-build` flags from the requirements files.
-    let build_options = build_options.combine(requirements_bans);
+    let build_options = build_inputs.resolve(build_directives).options;
 
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, &cache, &index_locations).await?;

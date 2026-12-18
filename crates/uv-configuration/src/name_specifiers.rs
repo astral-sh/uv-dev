@@ -127,14 +127,8 @@ impl PackageSelector {
         Self::from_args(None, names)
     }
 
-    #[must_use]
-    pub fn combine(mut self, other: Self) -> Self {
-        self.extend(other);
-        self
-    }
-
     /// Accumulate independent bans. Names retain their order for emission.
-    pub fn extend(&mut self, other: Self) {
+    pub(crate) fn extend(&mut self, other: Self) {
         match (&mut *self, other) {
             (Self::All, _) | (_, Self::None) => {}
             (_, Self::All) => *self = Self::All,

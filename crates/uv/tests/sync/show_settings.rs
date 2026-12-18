@@ -5763,6 +5763,20 @@ fn pip_tree_ignores_build_environment() {
         .success();
 }
 
+/// A command accepting build flags validates a selected default before opening requirements,
+/// even if no build flags were passed.
+#[test]
+fn pip_sync_validates_build_environment_without_build_flags() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.pip_sync()
+        .arg("missing.txt")
+        .env(EnvVars::UV_NO_BUILD, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_NO_BUILD` with invalid value `invalid`: expected a boolish value
+    ");
+}
+
 #[test]
 #[cfg_attr(
     windows,

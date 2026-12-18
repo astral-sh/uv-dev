@@ -18,14 +18,13 @@ use uv_cache::{CacheArgs, Refresh};
 use uv_client::{Certificates, Connectivity, MetadataRangeRequest, TlsCaStores};
 use uv_configuration::{
     ActiveEnvironment, AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackagesRequest,
-    BuildIsolation, BuildOptions, CompileBytecodeRequest, Concurrency, DependencyGroups,
-    DependencyMode, DevMode, DryRun, EditableMode, EnvFile, ExcludeDependency, ExcludeNewer,
-    ExcludeNewerPackage, ExportFormat, ExtrasSpecification, ForkStrategy, GitLfsSetting,
-    HashCheckingMode, IndexStrategy, InitKind, InitProjectKind, InstallOptions,
-    KeyringProviderType, MetadataOutputVersion, Modifications, NoSources, Override,
-    PackageNameSpecifier, PackageOverride, PackageSelector, PipCompileFormat, Prerelease,
-    ProjectBuildBackend, ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion,
-    RequirementsInput, ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost,
+    BuildIsolation, CompileBytecodeRequest, Concurrency, DependencyGroups, DependencyMode, DevMode,
+    DryRun, EditableMode, EnvFile, ExcludeDependency, ExcludeNewer, ExcludeNewerPackage,
+    ExportFormat, ExtrasSpecification, ForkStrategy, GitLfsSetting, HashCheckingMode,
+    IndexStrategy, InitKind, InitProjectKind, InstallOptions, KeyringProviderType,
+    MetadataOutputVersion, Modifications, NoSources, Override, PackageOverride, PipCompileFormat,
+    Prerelease, ProjectBuildBackend, ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall,
+    RequiredVersion, RequirementsInput, ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost,
     TrustedPublishing, Upgrade, VersionControlSystem,
 };
 use uv_distribution_types::{
@@ -47,12 +46,12 @@ use uv_redacted::SafeUrl;
 use uv_settings::{
     Combine, EnvFlag, EnvironmentOptions, FilesystemOptions, FrozenFlag, FrozenSource,
     IndexOptions, LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options,
-    PipIndexOptions, PipOptionLayer, PipOptions, PreviewFeaturesOption, PreviewOption,
-    PublishOptions, PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions,
-    ResolverInstallerSchema, ResolverInstallerSettings, ResolverSettings, TlsCaStore,
-    resolve_build_hash_checking, resolve_prerelease,
+    PipBuildDirectives, PipBuildInputs, PipConfiguration, PipIndexOptions, PipOptionLayer,
+    PipOptions, PreviewFeaturesOption, PreviewOption, PublishOptions, PythonInstallMirrors,
+    PythonListKinds, ResolverInstallerOptions, ResolverInstallerSchema, ResolverInstallerSettings,
+    ResolverSettings, TlsCaStore, resolve_prerelease,
 };
-use uv_static::{EnvVars, parse_boolish_environment_variable};
+use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode};
 use uv_warnings::warn_user_once;
 use uv_workspace::pyproject::{DependencyType, ExtraBuildDependencies, OverrideDependency};
@@ -61,13 +60,13 @@ use crate::comma::CommaSeparatedRequirements;
 use crate::{
     AddArgs, AuditArgs, AuditCommonArgs, AuditOutputFormat, AuthLoginArgs, AuthLogoutArgs,
     AuthTokenArgs, ColorChoice, CompileBytecodeArgs, DependencyConstraintsArgs, ExternalCommand,
-    GlobalArgs, InitArgs, ListFormat, LockArgs, Maybe, MetadataArgs, PipCheckArgs, PipCompileArgs,
-    PipFreezeArgs, PipInstallArgs, PipInstallFormat, PipListArgs, PipShowArgs, PipSyncArgs,
-    PipTreeArgs, PipUninstallArgs, ProjectDependencyGroupsArgs, PythonFindArgs, PythonInstallArgs,
-    PythonListArgs, PythonListFormat, PythonPinArgs, PythonUninstallArgs, PythonUpgradeArgs,
-    RemoveArgs, RunArgs, SyncArgs, SyncFormat, ToolAuditArgs, ToolDirArgs, ToolInstallArgs,
-    ToolListArgs, ToolRunArgs, ToolUninstallArgs, TreeArgs, TreeFormat, UpgradeArgs, VenvArgs,
-    VersionArgs, VersionBumpSpec, VersionFormat,
+    GlobalArgs, InitArgs, ListFormat, LockArgs, Maybe, MetadataArgs, PipBuildOptionsArgs,
+    PipCheckArgs, PipCompileArgs, PipFreezeArgs, PipInstallArgs, PipInstallFormat, PipListArgs,
+    PipShowArgs, PipSyncArgs, PipTreeArgs, PipUninstallArgs, ProjectDependencyGroupsArgs,
+    PythonFindArgs, PythonInstallArgs, PythonListArgs, PythonListFormat, PythonPinArgs,
+    PythonUninstallArgs, PythonUpgradeArgs, RemoveArgs, RunArgs, SyncArgs, SyncFormat,
+    ToolAuditArgs, ToolDirArgs, ToolInstallArgs, ToolListArgs, ToolRunArgs, ToolUninstallArgs,
+    TreeArgs, TreeFormat, UpgradeArgs, VenvArgs, VersionArgs, VersionBumpSpec, VersionFormat,
 };
 use crate::{
     AuthorFrom, BreakSystemPackagesArgs, BuildArgs, BuildOptionsArgs, CheckArgs, ExcludeNewerArgs,
@@ -3507,9 +3506,8 @@ impl PipCompileSettings {
                     annotation_style,
                     torch_backend,
                     ..resolver.into_pip_options(config.shared_indexes())?
-                }
-                .combine(PipOptions::try_from(build)?);
-                config.resolve(args, environment)?
+                };
+                PipSettings::configured(config, args, Some(build), environment)?
             },
         })
     }
@@ -3613,9 +3611,8 @@ impl PipSyncSettings {
                     group: Some(group),
                     torch_backend,
                     ..installer.into_pip_options(config.shared_indexes())?
-                }
-                .combine(PipOptions::try_from(build)?);
-                config.resolve(args, environment)?
+                };
+                PipSettings::configured(config, args, Some(build), environment)?
             },
         })
     }
@@ -3802,9 +3799,8 @@ impl PipInstallSettings {
                     verify_hashes: hash_checking.verify_hashes()?,
                     torch_backend,
                     ..installer.into_pip_options(config.shared_indexes())?
-                }
-                .combine(PipOptions::try_from(build)?);
-                config.resolve(args, environment)?
+                };
+                PipSettings::configured(config, args, Some(build), environment)?
             },
         })
     }
@@ -4344,69 +4340,6 @@ impl BreakSystemPackagesArgs {
     }
 }
 
-/// Return whether the CLI overrides the defaults for `--no-binary` or `--only-binary`.
-///
-/// `:all:` and `:none:` replace the defaults from the environment and configuration.
-/// Package names alone extend them.
-fn overrides_pip_build_defaults(specifiers: &[PackageNameSpecifier]) -> bool {
-    specifiers.iter().any(|specifier| match specifier {
-        PackageNameSpecifier::All | PackageNameSpecifier::None => true,
-        PackageNameSpecifier::Package(_) => false,
-    })
-}
-
-fn resolve_pip_no_binary(
-    no_binary: Option<Vec<PackageNameSpecifier>>,
-    environment_packages: Option<Vec<PackageName>>,
-    configured: PackageSelector,
-) -> Result<PackageSelector> {
-    let Some(specifiers) = no_binary else {
-        return Ok(configured);
-    };
-    // With `UV_NO_BINARY_PACKAGE=foo`, `--no-binary bar` keeps the wheel ban for `foo`,
-    // but `--no-binary :none:,bar` clears it. Check for the reset before
-    // `PackageSelector::from_pip_args` turns both arguments into the same list.
-    let defaults = if overrides_pip_build_defaults(&specifiers) {
-        PackageSelector::None
-    } else {
-        match parse_boolish_environment_variable(EnvVars::UV_NO_BINARY)? {
-            Some(true) => PackageSelector::All,
-            Some(false) => PackageSelector::None,
-            None => PackageSelector::from_args(None, environment_packages.unwrap_or_default())
-                .combine(configured),
-        }
-    };
-    Ok(PackageSelector::from_pip_args(specifiers, false).combine(defaults))
-}
-
-fn resolve_pip_no_build(
-    no_build: Option<bool>,
-    only_binary: Option<Vec<PackageNameSpecifier>>,
-    environment_packages: Option<Vec<PackageName>>,
-    configured: PackageSelector,
-) -> Result<PackageSelector> {
-    if let Some(no_build) = no_build {
-        return Ok(PackageSelector::from_pip_args(
-            only_binary.unwrap_or_default(),
-            no_build,
-        ));
-    }
-    let Some(specifiers) = only_binary else {
-        return Ok(configured);
-    };
-    let defaults = if overrides_pip_build_defaults(&specifiers) {
-        PackageSelector::None
-    } else {
-        match parse_boolish_environment_variable(EnvVars::UV_NO_BUILD)? {
-            Some(true) => PackageSelector::All,
-            Some(false) => PackageSelector::None,
-            None => PackageSelector::from_args(None, environment_packages.unwrap_or_default())
-                .combine(configured),
-        }
-    };
-    Ok(PackageSelector::from_pip_args(specifiers, false).combine(defaults))
-}
-
 /// Return the indexes from the effective filesystem configuration.
 fn configured_indexes(filesystem: Option<&FilesystemOptions>) -> &[Index] {
     filesystem
@@ -4491,10 +4424,10 @@ fn apply_resolver_installer_env_defaults(
     options.require_build_hashes = environment.require_build_hashes(options.require_build_hashes);
     options.no_binary_package = options
         .no_binary_package
-        .combine(environment.no_binary_package.clone().map(Into::into));
+        .combine(environment.build.no_binary_package.clone().map(Into::into));
     options.no_build_package = options
         .no_build_package
-        .combine(environment.no_build_package.clone().map(Into::into));
+        .combine(environment.build.no_build_package.clone().map(Into::into));
     options.no_sources_package = environment.no_sources_package(options.no_sources_package);
     options
 }
@@ -4522,7 +4455,7 @@ pub struct PipSettings {
     pub build_isolation: BuildIsolation,
     pub extra_build_dependencies: ExtraBuildDependencies,
     pub extra_build_variables: ExtraBuildVariables,
-    pub build_options: BuildOptions,
+    pub build_options: PipBuildInputs,
     pub allow_empty_requirements: bool,
     pub strict: bool,
     pub dependency_mode: DependencyMode,
@@ -4566,66 +4499,25 @@ impl PipSettings {
         filesystem: Option<FilesystemOptions>,
         environment: EnvironmentOptions,
     ) -> Result<Self> {
-        PipConfiguration::new(filesystem).resolve(args, environment)
-    }
-}
-
-/// Configured pip settings after applying the pip namespace over shared keys.
-struct PipConfiguration {
-    layer: PipOptionLayer,
-    build_options: BuildOptions,
-    install_mirrors: PythonInstallMirrors,
-    // CLI index names are looked up in the shared namespace only.
-    shared_indexes: Option<Vec<Index>>,
-}
-
-impl PipConfiguration {
-    fn new(filesystem: Option<FilesystemOptions>) -> Self {
-        let Options {
-            mut top_level,
-            pip,
-            install_mirrors,
-            ..
-        } = filesystem
-            .map(FilesystemOptions::into_options)
-            .unwrap_or_default();
-        let shared_indexes = top_level.index.take();
-        let (layer, build_options) = PipOptionLayer::configured(pip.unwrap_or_default(), top_level);
-        Self {
-            layer,
-            build_options,
-            install_mirrors,
-            shared_indexes,
-        }
+        Self::configured(PipConfiguration::new(filesystem), args, None, environment)
     }
 
-    fn shared_indexes(&self) -> &[Index] {
-        self.shared_indexes.as_deref().unwrap_or_default()
-    }
-
-    /// Build commands emit the preview warning before resolving interpreter arguments.
-    fn build_hash_checking(
-        &self,
-        cli: Option<bool>,
-        environment: &EnvironmentOptions,
-    ) -> HashCheckingMode {
-        resolve_build_hash_checking(
-            environment
-                .require_build_hashes(cli)
-                .or(self.layer.options.require_build_hashes),
-        )
-    }
-
-    fn resolve(self, mut args: PipOptions, environment: EnvironmentOptions) -> Result<PipSettings> {
-        let Self {
+    fn configured(
+        config: PipConfiguration,
+        mut args: PipOptions,
+        build: Option<PipBuildOptionsArgs>,
+        environment: EnvironmentOptions,
+    ) -> Result<Self> {
+        let directives = build.map(PipBuildDirectives::try_from).transpose()?;
+        let PipConfiguration {
             mut layer,
-            build_options,
+            configured_bans,
             shared_indexes,
             install_mirrors: filesystem_install_mirrors,
-        } = self;
+        } = config;
         layer.inherit_shared_indexes(shared_indexes);
         args.no_sources_package = environment.no_sources_package(args.no_sources_package);
-        let (command_line, directives) = PipOptionLayer::command_line(args);
+        let command_line = PipOptionLayer::command_line(args);
         let PipOptionLayer {
             options,
             build_isolation,
@@ -4690,12 +4582,13 @@ impl PipConfiguration {
             no_sources,
             no_sources_package,
             exclude_newer_package,
-            // Normalized by PipOptionLayer before merging the invocation.
+            // File declarations belong to configured_bans. CLI build flags bypass PipOptions.
             no_binary: _,
             no_build: _,
+            only_binary: _,
+            // Normalized by PipOptionLayer before merging the invocation.
             no_build_isolation: _,
             no_build_isolation_package: _,
-            only_binary: _,
             reinstall: _,
             reinstall_package: _,
             upgrade: _,
@@ -4710,7 +4603,7 @@ impl PipConfiguration {
             find_links,
         };
 
-        Ok(PipSettings {
+        Ok(Self {
             index_options: environment.pip_indexes(indexes)?,
             extras: ExtrasSpecification::from_args(
                 extra.unwrap_or_default(),
@@ -4786,19 +4679,7 @@ impl PipConfiguration {
             strict: strict.unwrap_or_default(),
             upgrade: upgrade.unwrap_or_default(),
             reinstall: reinstall.unwrap_or_default(),
-            build_options: BuildOptions {
-                no_binary: resolve_pip_no_binary(
-                    directives.no_binary,
-                    environment.no_binary_package,
-                    build_options.no_binary,
-                )?,
-                no_build: resolve_pip_no_build(
-                    directives.no_build,
-                    directives.only_binary,
-                    environment.no_build_package,
-                    build_options.no_build,
-                )?,
-            },
+            build_options: configured_bans.select(directives, *environment.build)?,
             install_mirrors: environment
                 .install_mirrors
                 .combine(filesystem_install_mirrors),

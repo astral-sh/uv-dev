@@ -1,17 +1,66 @@
-use uv_configuration::{
-    BuildIsolation, BuildOptions, PackageNameSpecifier, PackageSelector, Reinstall, Upgrade,
-};
+mod build;
+
+use uv_configuration::{BuildIsolation, HashCheckingMode, Reinstall, Upgrade};
 use uv_distribution_types::{Index, Requirement};
 use uv_macros::CombineOptions;
 
-use crate::{Combine, PipOptions, ResolverInstallerSchema, if_both};
+use crate::{
+    Combine, EnvironmentOptions, FilesystemOptions, PipOptions, PythonInstallMirrors,
+    ResolverInstallerOptions, ResolverInstallerSchema, resolve_build_hash_checking,
+};
+pub use build::{
+    CliFormatBan, ConfiguredBans, PipBuildDirectives, PipBuildInputs, PipBuildResolution,
+};
 
-/// Build restrictions as written in the pip interface. An absent list means
-/// the command has no corresponding flag and skips its environment default.
-pub struct PipBuildDirectives {
-    pub no_binary: Option<Vec<PackageNameSpecifier>>,
-    pub no_build: Option<bool>,
-    pub only_binary: Option<Vec<PackageNameSpecifier>>,
+/// Configured pip settings after applying the pip namespace over shared keys.
+pub struct PipConfiguration {
+    pub layer: PipOptionLayer,
+    pub configured_bans: ConfiguredBans,
+    pub install_mirrors: PythonInstallMirrors,
+    // CLI index names are looked up in the shared namespace only.
+    pub shared_indexes: Option<Vec<Index>>,
+}
+
+impl PipConfiguration {
+    pub fn new(filesystem: Option<FilesystemOptions>) -> Self {
+        let crate::Options {
+            mut top_level,
+            pip,
+            install_mirrors,
+            ..
+        } = filesystem
+            .map(FilesystemOptions::into_options)
+            .unwrap_or_default();
+        let mut pip = pip.unwrap_or_default();
+        let configured_bans = ConfiguredBans::take(&mut pip, &mut top_level);
+        let shared_indexes = top_level.index.take();
+        let layer = PipOptionLayer::configured(pip, top_level);
+        Self {
+            layer,
+            configured_bans,
+            install_mirrors,
+            shared_indexes,
+        }
+    }
+
+    pub fn shared_indexes(&self) -> &[Index] {
+        self.shared_indexes.as_deref().unwrap_or_default()
+    }
+
+    /// Build commands emit the preview warning before resolving interpreter arguments.
+    pub fn build_hash_checking(
+        &self,
+        cli: Option<bool>,
+        environment: &EnvironmentOptions,
+    ) -> HashCheckingMode {
+        let invocation =
+            PipOptions::merge_require_build_hashes(cli, environment.require_build_hashes);
+        let required = PipOptions::merge_require_build_hashes(
+            invocation,
+            self.layer.options.require_build_hashes,
+        );
+        resolve_build_hash_checking(required)
+    }
 }
 
 /// Pip options ready to combine across the command line and configuration.
@@ -21,11 +70,11 @@ pub struct PipBuildDirectives {
 /// together while the source boundary is still available.
 #[derive(CombineOptions)]
 pub struct PipOptionLayer {
-    #[combine(if_both(BuildIsolation::combine))]
+    #[combine(policy_from = ResolverInstallerOptions)]
     pub build_isolation: Option<BuildIsolation>,
-    #[combine(if_both(Upgrade::combine))]
+    #[combine(policy_from = ResolverInstallerOptions)]
     pub upgrade: Option<Upgrade>,
-    #[combine(if_both(Reinstall::combine))]
+    #[combine(policy_from = ResolverInstallerOptions)]
     pub reinstall: Option<Reinstall>,
     /// Remaining fields use the same policies for file and CLI inputs.
     #[combine(Combine::combine)]
@@ -33,18 +82,14 @@ pub struct PipOptionLayer {
 }
 
 impl PipOptionLayer {
+    /// Name lookup uses only shared index declarations. Add them to the
+    /// configured pip indexes once the CLI names have been resolved.
     pub fn inherit_shared_indexes(&mut self, indexes: Option<Vec<Index>>) {
-        self.options.index =
-            ResolverInstallerSchema::merge_index(self.options.index.take(), indexes);
+        self.options.index = PipOptions::merge_index(self.options.index.take(), indexes);
     }
 
-    fn split(mut options: PipOptions) -> (Self, PipBuildDirectives) {
-        let directives = PipBuildDirectives {
-            no_binary: options.no_binary.take(),
-            no_build: options.no_build.take(),
-            only_binary: options.only_binary.take(),
-        };
-        let layer = Self {
+    fn normalize(mut options: PipOptions) -> Self {
+        Self {
             build_isolation: BuildIsolation::from_args(
                 options.no_build_isolation.take(),
                 options
@@ -68,12 +113,11 @@ impl PipOptionLayer {
                 options.reinstall_package.take().unwrap_or_default(),
             ),
             options,
-        };
-        (layer, directives)
+        }
     }
 
     /// Place every CLI index, including legacy URL options, ahead of file indexes.
-    pub fn command_line(mut args: PipOptions) -> (Self, PipBuildDirectives) {
+    pub fn command_line(mut args: PipOptions) -> Self {
         if args.extra_index_url.is_some() || args.index_url.is_some() {
             let indexes = args.index.get_or_insert_default();
             indexes.extend(
@@ -85,20 +129,25 @@ impl PipOptionLayer {
             );
             indexes.extend(args.index_url.take().map(Index::from));
         }
-        Self::split(args)
+        Self::normalize(args)
     }
 
-    /// File discovery combines each namespace separately. For a given key,
+    /// For ordinary keys, file discovery combines each namespace separately. For a given key,
     /// even the user's pip setting takes precedence over the project's shared setting.
     ///
     /// Combine file keys before interpreting package selections. For example,
     /// `pip.upgrade = false` still upgrades packages listed in the shared
     /// `upgrade-package`. On the CLI, `--no-upgrade` cancels that selection.
-    ///
-    /// Top-level build restrictions use booleans and package lists. Resolve
-    /// them separately from pip's ordered specifiers and reset directives.
-    pub fn configured(pip: PipOptions, shared: ResolverInstallerSchema) -> (Self, BuildOptions) {
-        let ResolverInstallerSchema {
+    fn configured(pip: PipOptions, shared: ResolverInstallerSchema) -> Self {
+        let keys = pip.combine(shared.into_pip_defaults());
+        Self::normalize(keys)
+    }
+}
+
+impl ResolverInstallerSchema {
+    /// Map shared keys to pip keys. Build restrictions accumulate across namespaces in [`ConfiguredBans`].
+    fn into_pip_defaults(self) -> PipOptions {
+        let Self {
             index,
             proxy_index,
             index_url,
@@ -129,13 +178,13 @@ impl PipOptionLayer {
             upgrade_package,
             reinstall,
             reinstall_package,
-            no_build,
-            no_build_package,
-            no_binary,
-            no_binary_package,
+            no_build: _,
+            no_build_package: _,
+            no_binary: _,
+            no_binary_package: _,
             torch_backend,
-        } = shared;
-        let shared = PipOptions {
+        } = self;
+        PipOptions {
             index,
             proxy_index,
             index_url,
@@ -168,29 +217,6 @@ impl PipOptionLayer {
             reinstall_package,
             torch_backend,
             ..PipOptions::default()
-        };
-        let (layer, directives) = Self::split(pip.combine(shared));
-        let no_binary =
-            PackageSelector::from_pip_args(directives.no_binary.unwrap_or_default(), false)
-                .combine(PackageSelector::from_args(
-                    no_binary,
-                    no_binary_package.unwrap_or_default(),
-                ));
-        let no_build = PackageSelector::from_pip_args(
-            directives.only_binary.unwrap_or_default(),
-            directives.no_build.unwrap_or_default(),
-        )
-        .combine(PackageSelector::from_args(
-            no_build,
-            no_build_package.unwrap_or_default(),
-        ));
-
-        (
-            layer,
-            BuildOptions {
-                no_binary,
-                no_build,
-            },
-        )
+        }
     }
 }
