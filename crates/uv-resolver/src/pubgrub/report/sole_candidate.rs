@@ -1,7 +1,7 @@
 use std::ops::Bound;
 
 use itertools::Itertools;
-use pubgrub::{DerivationTree, External, Term};
+use pubgrub::{DerivationTree, External, Term, VersionSet};
 use rustc_hash::FxHashMap;
 
 use uv_configuration::PrereleaseMode;
@@ -123,6 +123,7 @@ impl PubGrubReportFormatter<'_> {
         let projected = requested.without_local_version_sentinels();
         if !requested.contains(version)
             || reduced.iter().exactly_one().is_err()
+            || requested.is_disjoint(reduced)
             || (*requested != Range::full()
                 && Range::from(projected.to_string().parse::<VersionSpecifiers>().ok()?)
                     != *requested)
@@ -214,8 +215,8 @@ impl PubGrubReportFormatter<'_> {
                 PackageSource::Registry(None) => "",
             };
 
-        // An interval has one match if neither neighbor matches. The solver knows
-        // about installed versions even if they're absent from the index.
+        // The encoded and reduced intervals overlap. If neither neighbor matches
+        // either interval, no other known version (including installed ones) can match.
         let name = package.name_no_root()?;
         let (below, above) = context.known_versions.split_around(name, version)?;
         let lower = below.last();
@@ -267,7 +268,8 @@ impl PubGrubReportFormatter<'_> {
     }
 }
 
-/// Find the only version left by an availability premise and the reason for its rejection.
+/// Find a single-version rejection that, together with an absence of versions,
+/// covers the consumer's reduced requirement.
 fn sole_rejected_version<'a>(
     cause: &'a ReportDerived,
     dependency: &PubGrubPackage,
@@ -292,9 +294,9 @@ fn sole_rejected_version<'a>(
         return None;
     };
     let version = rejected.as_singleton()?;
-    // The availability and rejection must together rule out the whole request, even if
-    // the consumer asks for a broader range than the intermediate proof step.
-    if dependency != package || other != package || reduced.difference(missing) != *rejected {
+    // Projection can remove a match at an inclusive endpoint (e.g., 1+cpu from <=1).
+    // Check coverage here and establish the sole match using the encoded request.
+    if dependency != package || other != package || !reduced.subset_of(&missing.union(rejected)) {
         return None;
     }
 
