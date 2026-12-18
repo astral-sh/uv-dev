@@ -1877,6 +1877,7 @@ fn upgrade_ignores_inapplicable_non_registry_source_without_requires_python() ->
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.12`.
+      hint: Set `project.requires-python` in `pyproject.toml` to declare the supported Python versions
     Resolved 2 packages in [TIME]
     Add baz v2.0.0
     Updated requirement: `baz<2` -> `baz<3`
