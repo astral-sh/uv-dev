@@ -248,9 +248,6 @@ trait InstallableExt<'lock>: Installable<'lock> {
         build_options: &BuildOptions,
         install_options: &InstallOptions,
     ) -> Result<Resolution, LockError> {
-        let package_to_node = |package| {
-            self.package_to_node(package, tags, build_options, install_options, marker_env)
-        };
         let size_guess = self.lock().packages.len();
         let mut petgraph = Graph::with_capacity(size_guess, size_guess);
         let mut inverse = vec![None; size_guess];
@@ -333,7 +330,8 @@ trait InstallableExt<'lock>: Installable<'lock> {
             let package_index = self.lock().by_id[&dist.id];
             let index = petgraph.add_node(
                 if root_kind == InstallableRootKind::Production && groups.prod() {
-                    package_to_node(dist).await?
+                    self.package_to_node(dist, tags, build_options, install_options, marker_env)
+                        .await?
                 } else {
                     excluded_node(dist)
                 },
@@ -401,7 +399,16 @@ trait InstallableExt<'lock>: Installable<'lock> {
                 // Add the package to the graph.
                 let dep_index = match inverse[dep.index.0] {
                     None => {
-                        let index = petgraph.add_node(package_to_node(dep_dist).await?);
+                        let index = petgraph.add_node(
+                            self.package_to_node(
+                                dep_dist,
+                                tags,
+                                build_options,
+                                install_options,
+                                marker_env,
+                            )
+                            .await?,
+                        );
                         inverse[dep.index.0] = Some(index);
                         index
                     }
@@ -411,7 +418,15 @@ trait InstallableExt<'lock>: Installable<'lock> {
                         // referenced as a development dependency, then we need to re-enable it.
                         let node = &mut petgraph[index];
                         if !groups.prod() || matches!(node, Node::Excluded { .. }) {
-                            *node = package_to_node(dep_dist).await?;
+                            *node = self
+                                .package_to_node(
+                                    dep_dist,
+                                    tags,
+                                    build_options,
+                                    install_options,
+                                    marker_env,
+                                )
+                                .await?;
                         }
                         index
                     }
@@ -481,7 +496,14 @@ trait InstallableExt<'lock>: Installable<'lock> {
                 let index = match inverse[package_index.0] {
                     None => {
                         let index = petgraph.add_node(if groups.prod() {
-                            package_to_node(dist).await?
+                            self.package_to_node(
+                                dist,
+                                tags,
+                                build_options,
+                                install_options,
+                                marker_env,
+                            )
+                            .await?
                         } else {
                             excluded_node(dist)
                         });
@@ -549,7 +571,16 @@ trait InstallableExt<'lock>: Installable<'lock> {
                 let package_index = self.lock().by_id[&dist.id];
                 let index = match inverse[package_index.0] {
                     None => {
-                        let index = petgraph.add_node(package_to_node(dist).await?);
+                        let index = petgraph.add_node(
+                            self.package_to_node(
+                                dist,
+                                tags,
+                                build_options,
+                                install_options,
+                                marker_env,
+                            )
+                            .await?,
+                        );
                         inverse[package_index.0] = Some(index);
                         index
                     }
@@ -559,7 +590,15 @@ trait InstallableExt<'lock>: Installable<'lock> {
                         // referenced as a development dependency, then we need to re-enable it.
                         let node = &mut petgraph[index];
                         if !groups.prod() {
-                            *node = package_to_node(dist).await?;
+                            *node = self
+                                .package_to_node(
+                                    dist,
+                                    tags,
+                                    build_options,
+                                    install_options,
+                                    marker_env,
+                                )
+                                .await?;
                         }
                         index
                     }
@@ -737,13 +776,30 @@ trait InstallableExt<'lock>: Installable<'lock> {
                 // Add the dependency to the graph.
                 let dep_index = match inverse[dep.index.0] {
                     None => {
-                        let index = petgraph.add_node(package_to_node(dep_dist).await?);
+                        let index = petgraph.add_node(
+                            self.package_to_node(
+                                dep_dist,
+                                tags,
+                                build_options,
+                                install_options,
+                                marker_env,
+                            )
+                            .await?,
+                        );
                         inverse[dep.index.0] = Some(index);
                         index
                     }
                     Some(index) => {
                         if matches!(&petgraph[index], Node::Excluded { .. }) {
-                            petgraph[index] = package_to_node(dep_dist).await?;
+                            petgraph[index] = self
+                                .package_to_node(
+                                    dep_dist,
+                                    tags,
+                                    build_options,
+                                    install_options,
+                                    marker_env,
+                                )
+                                .await?;
                         }
                         index
                     }
