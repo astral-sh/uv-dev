@@ -5,7 +5,7 @@ use uv_configuration::{
     ExcludeDependency, NormalizedConstraints, Override, PrereleaseMode,
     specifier_opts_into_prereleases,
 };
-use uv_distribution_types::{Requirement, RequirementSource, ResolutionLookups, StaticMetadata};
+use uv_distribution_types::{Requirement, RequirementSource, ResolutionLookups};
 use uv_normalize::PackageName;
 use uv_preview::PreviewFeature;
 
@@ -31,7 +31,7 @@ impl Lock {
             .retain(|entry| filter.includes_exclusion(entry));
         self.manifest
             .dependency_metadata
-            .retain(|entry| filter.includes_metadata(entry));
+            .retain(|entry| filter.includes_metadata(&entry.name));
         self.options.exclude_newer = self.options.exclude_newer.filter_packages(
             self.packages
                 .iter()
@@ -220,8 +220,7 @@ impl ManifestFilter {
         }
     }
 
-    pub(super) fn includes_metadata(&self, entry: &StaticMetadata) -> bool {
-        self.packages.contains(&entry.name)
-            || self.lookups.dependency_metadata.contains(&entry.name)
+    pub(super) fn includes_metadata(&self, name: &PackageName) -> bool {
+        self.packages.contains(name) || self.lookups.dependency_metadata.contains(name)
     }
 }
