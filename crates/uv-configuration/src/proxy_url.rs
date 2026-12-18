@@ -83,7 +83,8 @@ impl TryFrom<SafeUrl> for ProxyUrl {
     fn try_from(url: SafeUrl) -> Result<Self, Self::Error> {
         match url.scheme() {
             "http" | "https" | "socks5" | "socks5h" => {
-                // Reqwest can reinterpret a hostless SOCKS URL as an HTTP proxy.
+                // Reject URLs without a host before passing them to `reqwest`, which can
+                // otherwise reinterpret a hostless SOCKS URL as an HTTP proxy.
                 if !url.has_host() {
                     return Err(ProxyUrlError::InvalidUrl(url::ParseError::EmptyHost));
                 }
