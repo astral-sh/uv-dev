@@ -7,6 +7,7 @@ use itertools::Itertools;
 use pubgrub::{DerivationTree, External, VersionSet};
 use rustc_hash::FxHashMap;
 
+use uv_configuration::IndexStrategy;
 use uv_distribution_types::RequirementSource;
 use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
@@ -14,11 +15,13 @@ use uv_types::InstalledPackagesProvider;
 
 use super::ResolverState;
 use super::availability::{UnavailableReason, UnavailableVersion};
+use crate::VersionsResponse;
 use crate::error::{ConflictingBound, ErrorTree};
 use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::prioritized_distribution::{IncompatibleDist, IncompatibleSource, IncompatibleWheel};
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
+use crate::version_map::VersionMap;
 
 mod candidates;
 
@@ -182,19 +185,52 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         let parent_request = self.direct_request(history.parent, urls, indexes)?;
         let child_request = self.direct_request(history.child, urls, indexes)?;
 
-        let summary = history.explain(&parent_request, &child_request)?;
-        if history.yanks.is_empty() {
-            return Some(ConflictingBound {
-                summary,
-                candidates: None,
-            });
+        let mut summary = history.explain(&parent_request, &child_request)?;
+        let candidates = if history.yanks.is_empty() {
+            None
+        } else {
+            let known = known_versions.get(history.parent.0.name_no_root()?)?;
+            let (yanks, candidates) = history.release_details(known)?;
+            summary.push('\n');
+            summary.push_str(&yanks);
+            Some(candidates)
+        };
+        if let Some(note) = self.first_index_note(history.parent.0) {
+            summary.push('\n');
+            summary.push_str(&note);
         }
-        let known = known_versions.get(history.parent.0.name_no_root()?)?;
-        let (yanks, candidates) = history.release_details(known)?;
         Some(ConflictingBound {
-            summary: format!("{summary}\n{yanks}"),
-            candidates: Some(candidates),
+            summary,
+            candidates,
         })
+    }
+
+    /// A compatible release may exist on an index that the search policy skipped.
+    fn first_index_note(&self, package: &PubGrubPackage) -> Option<String> {
+        if *self.selector.index_strategy() != IndexStrategy::FirstIndex {
+            return None;
+        }
+        let name = package.name_no_root()?;
+        let response = self.index.implicit().get(name)?;
+        let VersionsResponse::Found(maps) = response.as_ref() else {
+            return None;
+        };
+        let found = maps
+            .iter()
+            .filter_map(VersionMap::index)
+            .exactly_one()
+            .ok()?;
+        let mut search = self.locations.indexes().enumerate();
+        let (position, index) = search.find(|(_, index)| index.url() == found)?;
+        search.next()?;
+
+        let label = index.name.as_ref().map_or_else(
+            || format!("index {} in the search order", position + 1),
+            |name| format!("the `{name}` index"),
+        );
+        Some(format!(
+            "The `first-index` strategy skipped later indexes for {package} after finding it on {label}."
+        ))
     }
 
     /// Quote the specifiers from the input. Converting an inclusive lower and
