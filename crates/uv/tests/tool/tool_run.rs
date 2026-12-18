@@ -1875,7 +1875,7 @@ fn warn_no_executables_found() {
 }
 
 #[test]
-fn tool_run_upgrade_error() {
+fn tool_run_upgrade_with() {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
 
     uv_snapshot!(context.filters(), context.tool_run()
@@ -1884,7 +1884,7 @@ fn tool_run_upgrade_error() {
     ----- stderr -----
     error: `--upgrade` is not supported by `uv tool run`
 
-    hint: Use `--refresh` to refresh cached data for this run
+    hint: Use `uv tool run --with typing-extensions pytest@latest` to run the latest version of `pytest`
     ");
 }
 
@@ -1943,14 +1943,53 @@ fn tool_run_upgrade_installed() {
 
     hint: Use `uv tool upgrade pytest` to upgrade the installed tool
     ");
+}
+
+#[test]
+fn tool_run_upgrade_installed_with() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context
+        .tool_install()
+        .args(["--with", "typing-extensions", "pytest"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--upgrade", "--with", "typing-extensions", "pytest", "--version"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--upgrade` is not supported by `uv tool run`
+
+    hint: Use `uv tool upgrade pytest` to upgrade the installed tool
+    ");
+}
+
+/// A receipt alone cannot establish that the tool includes a one-off dependency.
+#[test]
+fn tool_run_upgrade_with_missing_dependency() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.tool_install().arg("pytest").assert().success();
+
+    uv_snapshot!(context.filters(), context.command()
+        .args(["tool", "uvx", "--upgrade", "--with", "typing-extensions<5", "--from", "pytest", "py.test"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--upgrade` is not supported by `uvx`
+
+    hint: Use `uvx --with "typing-extensions<5" --from pytest@latest py.test` to run the latest version of `pytest`
+    "#);
+}
+
+#[test]
+fn tool_run_upgrade_pinned() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.tool_install().arg("pytest").assert().success();
 
     uv_snapshot!(context.filters(), context.tool_run()
         .args(["--upgrade", "pytest@8.1.1", "--version"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: `--upgrade` is not supported by `uv tool run`
-
-    hint: Use `--refresh` to refresh cached data for this run
     ");
 }
 
@@ -1997,17 +2036,22 @@ fn tool_run_reinstall_isolated() {
 }
 
 #[test]
-fn tool_run_upgrade_package_error() {
+fn tool_run_upgrade_package_version() {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
 
     uv_snapshot!(context.filters(), context.tool_run()
-        .args(["--upgrade-package", "pluggy==1.4.0", "pytest"]), @"
+        .args(["--upgrade-package", "pluggy<1.5", "pytest"]), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     error: `--upgrade-package` is not supported by `uv tool run`
 
-    hint: Use `--with 'pluggy==1.4.0'` to specify requirements for this run
-    ");
+    hint: Use `--with "pluggy<1.5"` to specify requirements for this run
+    "#);
+}
+
+#[test]
+fn tool_run_upgrade_package_multiple() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
 
     uv_snapshot!(context.filters(), context.tool_run()
         .args(["-P", "pluggy", "-P", "packaging", "pytest"]), @"
@@ -2015,10 +2059,15 @@ fn tool_run_upgrade_package_error() {
     ----- stderr -----
     error: `--upgrade-package` is not supported by `uv tool run`
 
-    hint: Use `--refresh-package pluggy --refresh-package packaging` to refresh cached package data for this run
+    hint: Use `--refresh-package pluggy --refresh-package packaging` to check for newer versions when resolving dependencies
     ");
+}
 
-    // Direct references can contain credentials and cannot be passed to `--refresh-package`.
+/// Direct references can contain credentials and cannot be passed to `--refresh-package`.
+#[test]
+fn tool_run_upgrade_package_url() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+
     uv_snapshot!(context.filters(), context.tool_run()
         .args(["-P", "pluggy @ https://example.org/pluggy-1.4.0-py3-none-any.whl", "pytest"]), @"
     exit_code: 2 (failure)

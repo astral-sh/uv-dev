@@ -918,7 +918,7 @@ pub struct ToolRunSettings {
 
 impl ToolRunArgs {
     /// Identify safe alternatives to an unsupported flag before resolving the tool.
-    /// Only bare package requests can suggest `@latest` or an installed copy.
+    /// Keep explicit `--with` requirements in the suggestion without reading files or resolving URLs.
     fn maintenance_target(&self, environment: &EnvironmentOptions) -> ToolRunTarget {
         let Some(executable) = self
             .command
@@ -948,7 +948,6 @@ impl ToolRunArgs {
         }
         if self.python.is_some()
             || self.python_platform.is_some()
-            || !self.with.is_empty()
             || !self.with_editable.is_empty()
             || !self.with_requirements.is_empty()
             || !self.constraints.is_empty()
@@ -961,6 +960,16 @@ impl ToolRunArgs {
         let Ok(name) = PackageName::from_str(source) else {
             return ToolRunTarget::Constrained;
         };
+        let mut with = Vec::new();
+        for value in self.with.iter().cloned().flatten() {
+            let Ok(package) = uv_pep508::Requirement::from_str(&value) else {
+                return ToolRunTarget::Constrained;
+            };
+            if package.name == name {
+                return ToolRunTarget::Constrained;
+            }
+            with.push(package);
+        }
         if self.from.is_some() {
             // `--from` accepts arbitrary commands. Only interpolate simple executable names.
             if PackageName::from_str(executable).is_err() {
@@ -969,11 +978,13 @@ impl ToolRunArgs {
             ToolRunTarget::From {
                 name,
                 executable: executable.to_owned(),
+                with,
             }
         } else {
             ToolRunTarget::Package {
                 name,
                 executable: executable.to_owned(),
+                with,
             }
         }
     }

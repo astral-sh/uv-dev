@@ -126,17 +126,20 @@ fn find_verbose_flag(args: &[std::ffi::OsString]) -> Option<&str> {
     })
 }
 
-/// Classify unsupported tool flags as argument errors and suggest an installed copy
-/// for a bare package request. This lookup is advisory and must not initialize the
-/// tool directory or obscure the argument error if the receipt cannot be read.
+/// Classify unsupported flags before resolving a tool environment. Only suggest
+/// changing an installation if its receipt covers the requested `--with` packages.
+/// An unreadable receipt must not obscure the argument error.
 pub fn settings_error(mut error: anyhow::Error) -> anyhow::Error {
     let Some(flag_error) = error.downcast_mut::<ToolRunFlagError>() else {
         return error;
     };
-    if let ToolRunTarget::Package { name, .. } | ToolRunTarget::From { name, .. } =
+    if let ToolRunTarget::Package { name, with, .. } | ToolRunTarget::From { name, with, .. } =
         &flag_error.target
         && let Ok(tools) = InstalledTools::from_settings()
-        && let Ok(Some(_)) = tools.get_tool_receipt(name)
+        && let Ok(Some(tool)) = tools.get_tool_receipt(name)
+        && with
+            .iter()
+            .all(|package| tool.requirements().contains(&package.clone().into()))
     {
         flag_error.target = ToolRunTarget::Installed(name.clone());
     }
