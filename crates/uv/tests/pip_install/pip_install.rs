@@ -4534,6 +4534,59 @@ fn install_only_binary_all_and_no_binary_all() {
     context.assert_command("import anyio").failure();
 }
 
+/// With opposing named bans uv refuses to run the backend. Adding
+/// `UV_NO_BUILD=1` absorbs the CLI name into a global ban. The requirement
+/// file's named rule then acts as an exception, allowing the backend to run.
+#[test]
+fn pip_build_default_absorbs_named_cli_ban() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let a = context.temp_dir.child("a");
+    a.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "a"
+        version = "1"
+
+        [build-system]
+        requires = []
+        backend-path = ["."]
+        build-backend = "probe"
+    "#})?;
+    a.child("probe.py")
+        .write_str("raise SystemExit('backend ran')")?;
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_str(indoc! {"
+        --no-binary a
+        a @ ./a
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--only-binary", "a", "-r", "requirements.txt"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Building source distributions is disabled, but attempted to build `a`
+    ");
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--only-binary", "a", "-r", "requirements.txt"])
+        .env(EnvVars::UV_NO_BUILD, "1"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `a @ file://[TEMP_DIR]/a`
+      cause: The build backend returned an error
+      cause: Call to `probe.get_requires_for_build_wheel` failed (exit status: 1)
+
+             [stderr]
+             backend ran
+
+    hint: Build failures usually indicate a problem with the package or the build environment
+    ");
+    Ok(())
+}
+
 /// Cached registry wheels should respect `--no-build` and `--no-binary`.
 #[test]
 fn install_build_policy_cache() {

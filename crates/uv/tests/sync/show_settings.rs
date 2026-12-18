@@ -2169,6 +2169,149 @@ fn resolve_user_configuration() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `uv pip compile` uses the pip namespace's explicit opt-out for build hashes.
+#[test]
+fn pip_build_hashes_override_shared_policy() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let config = context.temp_dir.child("uv.toml");
+    config.write_str("require-build-hashes = true")?;
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_compile())
+            .args(["--preview-features", "build-dependency-hashes"])
+            .args(["--show-settings", "requirements.in"])
+    );
+
+    config.write_str(indoc::indoc! {r"
+        require-build-hashes = true
+
+        [pip]
+        require-build-hashes = false
+    "})?;
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_compile())
+        .args(["--preview-features", "build-dependency-hashes"])
+        .args(["--show-settings", "requirements.in"]), @"
+    ...
+         overrides: [],
+         excludes: [],
+         build_constraints: [],
+    -    build_hash_checking: Require,
+    +    build_hash_checking: Verify,
+         constraints_from_workspace: [],
+         overrides_from_workspace: [],
+         excludes_from_workspace: [],
+    ...
+    ");
+    Ok(())
+}
+
+/// Selecting source exclusions leaves the build hash default in effect.
+#[test]
+fn pip_independent_environment_fallbacks() {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_compile())
+            .args(["--preview-features", "build-dependency-hashes"])
+            .args(["--show-settings", "requirements.in"])
+    );
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_compile())
+        .args(["--preview-features", "build-dependency-hashes"])
+        .args(["--show-settings", "requirements.in"])
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "a")
+        .env(EnvVars::UV_REQUIRE_BUILD_HASHES, "1"), @r#"
+    ...
+         overrides: [],
+         excludes: [],
+         build_constraints: [],
+    -    build_hash_checking: Verify,
+    +    build_hash_checking: Require,
+         constraints_from_workspace: [],
+         overrides_from_workspace: [],
+         excludes_from_workspace: [],
+    ...
+             annotation_style: Split,
+             link_mode: None,
+             compile_bytecode: false,
+    -        sources: None,
+    +        sources: Packages(
+    +            [
+    +                PackageName(
+    +                    "a",
+    +                ),
+    +            ],
+    +        ),
+             hash_checking: Some(
+                 Verify,
+             ),
+    ...
+    "#);
+}
+
+/// A CLI package list replaces the environment list and extends the configured lists.
+/// Within the configured lists, the pip namespace takes priority across files.
+#[test]
+fn pip_source_packages_across_layers() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_compile()).args(["--show-settings", "requirements.in"])
+    );
+
+    context
+        .user_config_dir
+        .child("uv/uv.toml")
+        .write_str(indoc::indoc! {r#"
+        no-sources-package = ["user"]
+
+        [pip]
+        no-sources-package = ["user-pip"]
+    "#})?;
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str(indoc::indoc! {r#"
+        no-sources-package = ["project"]
+
+        [pip]
+        no-sources-package = ["project-pip"]
+    "#})?;
+
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_compile())
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "env")
+        .args(["--show-settings", "requirements.in", "--no-sources-package", "cli"]), @r#"
+    ...
+             annotation_style: Split,
+             link_mode: None,
+             compile_bytecode: false,
+    -        sources: None,
+    +        sources: Packages(
+    +            [
+    +                PackageName(
+    +                    "cli",
+    +                ),
+    +                PackageName(
+    +                    "project-pip",
+    +                ),
+    +                PackageName(
+    +                    "user-pip",
+    +                ),
+    +                PackageName(
+    +                    "project",
+    +                ),
+    +                PackageName(
+    +                    "user",
+    +                ),
+    +            ],
+    +        ),
+             hash_checking: Some(
+                 Verify,
+             ),
+    ...
+    "#);
+    Ok(())
+}
+
 /// Verify that system configuration can be disabled with `UV_NO_SYSTEM_CONFIG`.
 #[test]
 #[cfg_attr(
@@ -2224,6 +2367,35 @@ fn resolve_system_configuration_can_be_disabled() -> anyhow::Result<()> {
         .env(EnvVars::UV_NO_SYSTEM_CONFIG, "1"),
         @""
     );
+
+    Ok(())
+}
+
+/// File priority and discovery error order are independent. Project commands
+/// check system configuration before user configuration. Tool commands start
+/// with the user configuration.
+#[test]
+fn configuration_discovery_error_order() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .user_config_dir
+        .child("uv")
+        .child("uv.toml")
+        .write_str("managed = false")?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .env(EnvVars::UV_NO_SYSTEM_CONFIG, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_NO_SYSTEM_CONFIG` with invalid value `invalid`: expected a boolish value
+    ");
+
+    uv_snapshot!(context.filters(), context.tool_list()
+        .env(EnvVars::UV_NO_SYSTEM_CONFIG, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse `[UV_USER_CONFIG_DIR]/uv.toml`. The `managed` field is not allowed in a `uv.toml` file. `managed` is only applicable in the context of a project, and should be placed in a `pyproject.toml` file instead.
+    ");
 
     Ok(())
 }

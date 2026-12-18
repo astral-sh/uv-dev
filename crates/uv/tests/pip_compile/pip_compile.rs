@@ -7909,6 +7909,131 @@ fn emit_build_options_only_binary_all() -> Result<()> {
     Ok(())
 }
 
+/// Each requirement line is an independent ban. An included `:none:` leaves `:all:` in effect.
+#[test]
+fn pip_build_included_reset_contributes_no_ban() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    context.temp_dir.child("reset.txt").write_str(indoc! {"
+        --only-binary :none:
+        --no-binary from-include
+    "})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(indoc! {"
+        --only-binary :all:
+        -r reset.txt
+        basic-package==0.1.0
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .arg("--find-links").arg(context.workspace_root.join("test/links"))
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary :all:
+    --no-binary from-include
+
+    basic-package==0.1.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
+
+/// File specifiers are concatenated project-first. In that order, a user reset clears the project's ban.
+#[test]
+fn pip_build_user_reset_clears_project_build_ban() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("[pip]\nonly-binary = ['a']")?;
+    let user = context.user_config_dir.child("uv/uv.toml");
+    user.write_str("[pip]\nonly-binary = ['b']")?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("basic-package==0.1.0")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .arg("--find-links").arg(context.workspace_root.join("test/links"))
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary a
+    --only-binary b
+
+    basic-package==0.1.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    user.write_str("[pip]\nonly-binary = [':none:', 'b']")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .arg("--find-links").arg(context.workspace_root.join("test/links"))
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary b
+
+    basic-package==0.1.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
+
+/// Both bans on `a` are emitted, and the restriction on `b` remains.
+#[test]
+fn pip_build_named_cli_wheel_requirement_keeps_configured_wheel_bans() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("no-binary-package = ['a', 'b']")?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("basic-package==0.1.0")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .arg("--find-links").arg(context.workspace_root.join("test/links"))
+        .arg("--emit-build-options")
+        .arg("--no-header")
+        .arg("--only-binary").arg("a"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary a
+    --no-binary b
+    --only-binary a
+
+    basic-package==0.1.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
+
 /// Package lists accumulate across sources until `:none:` starts a new list.
 #[test]
 fn emit_build_options_from_environment() -> Result<()> {
@@ -15773,6 +15898,23 @@ fn incompatible_build_constraint() -> Result<()> {
     "
     );
 
+    Ok(())
+}
+
+#[test]
+fn build_hash_preview_warning_with_invalid_python_default() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("requirements.in").touch()?;
+
+    uv_snapshot!(context.pip_compile()
+        .arg("requirements.in")
+        .arg("--require-build-hashes")
+        .env(EnvVars::UV_PIP_SYSTEM_PYTHON, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+    error: Failed to parse environment variable `UV_PIP_SYSTEM_PYTHON` with invalid value `invalid`: expected a boolish value
+    ");
     Ok(())
 }
 
