@@ -7601,6 +7601,24 @@ fn dry_run_install() -> std::result::Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn dry_run_install_invalid_python_version_wildcard() {
+    let context = uv_test::test_context!("3.13").with_exclude_newer("2025-01-01T00:00:00Z");
+
+    // Dropping the invalid marker makes six installable on Python 3.13 without warning
+    // (astral-sh/uv#23732).
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--dry-run")
+        .arg("six==1.17.0; python_version == '3.1*'"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Would download 1 package
+    Would install 1 package
+     + six==1.17.0
+    ");
+}
+
+#[test]
 fn check_install() {
     let context = uv_test::test_context!("3.12");
 
