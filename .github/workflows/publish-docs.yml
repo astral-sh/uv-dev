@@ -1,7 +1,4 @@
 # Publish the uv documentation.
-#
-# Assumed to run as a subworkflow of .github/workflows/release.yml; specifically, as a post-announce
-# job within `cargo-dist`.
 name: mkdocs
 
 on:
@@ -13,7 +10,7 @@ on:
         type: string
   workflow_call:
     inputs:
-      plan:
+      version:
         required: true
         type: string
 
@@ -54,7 +51,7 @@ jobs:
 
       - name: "Set docs version"
         env:
-          version: ${{ (inputs.plan != '' && fromJson(inputs.plan).announcement_tag) || inputs.ref }}
+          version: ${{ inputs.version || inputs.ref }}
         run: |
           # if version is missing, use 'latest'
           if [ -z "$version" ]; then
@@ -144,7 +141,7 @@ jobs:
             --label="documentation"
 
       - name: "Merge Pull Request"
-        if: ${{ inputs.plan != '' && !fromJson(inputs.plan).announcement_tag_is_implicit }}
+        if: ${{ inputs.version != '' }}
         working-directory: astral-docs
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}

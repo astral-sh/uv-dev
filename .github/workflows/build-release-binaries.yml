@@ -5,15 +5,11 @@
 #
 # Called from:
 # - .github/workflows/ci.yml (when release-relevant files change)
-# - .github/workflows/release.yml (as a local artifacts job within `cargo-dist`)
+# - .github/workflows/release.yml
 name: "Build release binaries"
 
 on:
   workflow_call:
-    inputs:
-      plan:
-        required: false
-        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
