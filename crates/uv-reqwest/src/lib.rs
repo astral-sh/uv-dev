@@ -265,6 +265,18 @@ pub use url::Url;
 mod error;
 // TODO: remove `if_hyper` if wasm has been migrated to new config system.
 if_hyper! {
+    // uv's verbosity flags enable targets starting with `uv`. Transport
+    // events have their own target so users can select them independently,
+    // for example with RUST_LOG=reqwest::connect=debug.
+    macro_rules! transport_log {
+        ($log:ident, $($args:tt)*) => {
+            log::$log!(
+                target: module_path!().strip_prefix("uv_").unwrap_or(module_path!()),
+                $($args)*
+            )
+        };
+    }
+
     mod config;
 }
 mod into_url;

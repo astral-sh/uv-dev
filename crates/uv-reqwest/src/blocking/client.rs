@@ -11,7 +11,6 @@ use std::thread;
 use std::time::Duration;
 
 use http::header::HeaderValue;
-use log::{error, trace};
 use tokio::sync::{mpsc, oneshot};
 use tower::Layer;
 use tower::Service;
@@ -1407,11 +1406,11 @@ impl Drop for InnerClientHandle {
             .map(|h| h.thread().id())
             .expect("thread not dropped yet");
 
-        trace!("closing runtime thread ({id:?})");
+        transport_log!(trace, "closing runtime thread ({id:?})");
         self.tx.take();
-        trace!("signaled close for runtime thread ({id:?})");
+        transport_log!(trace, "signaled close for runtime thread ({id:?})");
         self.thread.take().map(|h| h.join());
-        trace!("closed runtime thread ({id:?})");
+        transport_log!(trace, "closed runtime thread ({id:?})");
     }
 }
 
@@ -1432,7 +1431,7 @@ impl ClientHandle {
                 {
                     Err(e) => {
                         if let Err(e) = spawn_tx.send(Err(e)) {
-                            error!("Failed to communicate runtime creation failure: {e:?}");
+                            transport_log!(error, "Failed to communicate runtime creation failure: {e:?}");
                         }
                         return;
                     }
@@ -1443,14 +1442,14 @@ impl ClientHandle {
                     let client = match builder.build() {
                         Err(e) => {
                             if let Err(e) = spawn_tx.send(Err(e)) {
-                                error!("Failed to communicate client creation failure: {e:?}");
+                                transport_log!(error, "Failed to communicate client creation failure: {e:?}");
                             }
                             return;
                         }
                         Ok(v) => v,
                     };
                     if let Err(e) = spawn_tx.send(Ok(())) {
-                        error!("Failed to communicate successful startup: {e:?}");
+                        transport_log!(error, "Failed to communicate successful startup: {e:?}");
                         return;
                     }
 
@@ -1461,14 +1460,14 @@ impl ClientHandle {
                         tokio::spawn(forward(req_fut, req_tx));
                     }
 
-                    trace!("({:?}) Receiver is shutdown", thread::current().id());
+                    transport_log!(trace, "({:?}) Receiver is shutdown", thread::current().id());
                 };
 
-                trace!("({:?}) start runtime::block_on", thread::current().id());
+                transport_log!(trace, "({:?}) start runtime::block_on", thread::current().id());
                 rt.block_on(f);
-                trace!("({:?}) end runtime::block_on", thread::current().id());
+                transport_log!(trace, "({:?}) end runtime::block_on", thread::current().id());
                 drop(rt);
-                trace!("({:?}) finished", thread::current().id());
+                transport_log!(trace, "({:?}) finished", thread::current().id());
             })
             .map_err(crate::error::builder)?;
 

@@ -1409,7 +1409,7 @@ impl PublishSession<'_> {
 
         if status_code.is_success() {
             if enabled!(Level::TRACE) {
-                match response.text().await {
+                match response.text_utf8_lossy().await {
                     Ok(response_content) => {
                         trace!("Response content for {registry}: {response_content}");
                     }

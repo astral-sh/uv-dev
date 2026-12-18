@@ -9,18 +9,19 @@ use retry_policies::RetryPolicy;
 use uv_reqwest::{Request, Response};
 use uv_reqwest_middleware::{Error, Middleware, Next, Result};
 
-#[doc(hidden)]
-// We need this macro because tracing expects the level to be const:
-// https://github.com/tokio-rs/tracing/issues/2730
+#[cfg(feature = "tracing")]
+const RETRY_TARGET: &str = "reqwest_retry::middleware";
+
+// Tracing requires each call site to use a constant level.
 #[cfg(feature = "tracing")]
 macro_rules! log_retry {
     ($level:expr, $($args:tt)*) => {{
         match $level {
-            ::tracing::Level::TRACE => ::tracing::trace!($($args)*),
-            ::tracing::Level::DEBUG => ::tracing::debug!($($args)*),
-            ::tracing::Level::INFO => ::tracing::info!($($args)*),
-            ::tracing::Level::WARN => ::tracing::warn!($($args)*),
-            ::tracing::Level::ERROR => ::tracing::error!($($args)*),
+            ::tracing::Level::TRACE => ::tracing::trace!(target: RETRY_TARGET, $($args)*),
+            ::tracing::Level::DEBUG => ::tracing::debug!(target: RETRY_TARGET, $($args)*),
+            ::tracing::Level::INFO => ::tracing::info!(target: RETRY_TARGET, $($args)*),
+            ::tracing::Level::WARN => ::tracing::warn!(target: RETRY_TARGET, $($args)*),
+            ::tracing::Level::ERROR => ::tracing::error!(target: RETRY_TARGET, $($args)*),
         }
     }};
 }

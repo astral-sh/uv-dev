@@ -225,7 +225,7 @@ impl<'a> FlatIndexClient<'a> {
                 let base = SafeUrl::from_url(response.url().clone());
                 let url = SafeUrl::from_url(response.diagnostic_url().into_owned());
                 let mut grants = ListingGrants::from_response(self.client, flat_index, &response);
-                let text = response.text().await.map_err(|err| {
+                let text = response.text_utf8_lossy().await.map_err(|err| {
                     ErrorKind::from_reqwest(url.clone(), err, client.certificate_source())
                 })?;
                 let unarchived =

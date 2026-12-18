@@ -514,7 +514,12 @@ impl AsyncHttpRangeReader {
 
 /// A task that will download parts from the remote archive and "send" them to the frontend as they
 /// become available.
-#[tracing::instrument(name = "fetch_ranges", skip_all, fields(url))]
+#[tracing::instrument(
+    target = "async_http_range_reader",
+    name = "fetch_ranges",
+    skip_all,
+    fields(url)
+)]
 async fn run_streamer(
     client: uv_reqwest_middleware::ClientWithMiddleware,
     url: Url,
@@ -562,7 +567,7 @@ async fn run_streamer(
 
             // Execute the request
             let range_string = format!("bytes={}-{}", range.start(), range.end());
-            let span = info_span!("fetch_range", range = range_string.as_str());
+            let span = info_span!(target: "async_http_range_reader", "fetch_range", range = range_string.as_str());
             let response = match client
                 .get(url.clone())
                 .header(uv_reqwest::header::RANGE, range_string)

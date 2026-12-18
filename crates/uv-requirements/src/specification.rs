@@ -773,7 +773,10 @@ async fn read_file(
                 .error_for_status_ref()
                 .map_err(anyhow::Error::from)?;
 
-            Ok(response.text().await.map_err(anyhow::Error::from)?)
+            Ok(response
+                .text_utf8_lossy()
+                .await
+                .map_err(anyhow::Error::from)?)
         }
         RequirementsInput::Local(path) => Ok(uv_fs::read_to_string_transcode(path)
             .await

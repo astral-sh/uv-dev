@@ -189,7 +189,7 @@ impl GitResolver {
         }
 
         // Parse the response as a Git SHA.
-        let precise = response.text().await?;
+        let precise = response.text_utf8_lossy().await?;
         let precise =
             GitOid::from_str(&precise).map_err(|err| GitResolverError::Git(err.into()))?;
         let url = url
