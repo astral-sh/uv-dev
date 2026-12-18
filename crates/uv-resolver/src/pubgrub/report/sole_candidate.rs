@@ -7,7 +7,6 @@ use rustc_hash::FxHashMap;
 use uv_configuration::PrereleaseMode;
 use uv_distribution_types::{IndexLocations, RequiresPython};
 use uv_pep440::{Version, VersionSpecifiers};
-use uv_pypi_types::ParsedUrl;
 
 use super::{PubGrubReportFormatter, ReportDerived};
 use crate::error::ErrorExternal;
@@ -198,16 +197,8 @@ impl PubGrubReportFormatter<'_> {
     ) -> Option<(&'static str, String)> {
         let source =
             match PackageSource::from_fork(package, context.fork_urls, context.fork_indexes) {
-                PackageSource::Url(url) => {
-                    let source = match &url.parsed_url {
-                        ParsedUrl::Path(_) | ParsedUrl::Directory(_) => " at the specified path",
-                        ParsedUrl::GitPath(_) | ParsedUrl::GitDirectory(_) => {
-                            " from the specified Git source"
-                        }
-                        ParsedUrl::Archive(_) => " at the specified URL",
-                    };
-                    return Some((source, String::new()));
-                }
+                // A direct source identifies a distribution, not a list of releases.
+                PackageSource::Url(_) => return None,
                 PackageSource::Registry(Some(_)) => " on the specified index",
                 PackageSource::Registry(None) if context.multiple_indexes => {
                     " from the sources uv searched"

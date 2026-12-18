@@ -2905,6 +2905,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 pub(crate) struct KnownVersions(FxHashMap<PackageName, Arc<[Version]>>);
 
 impl KnownVersions {
+    #[cfg(test)]
+    pub(crate) fn singleton(name: PackageName, version: Version) -> Self {
+        Self(FxHashMap::from_iter([(name, Arc::from([version]))]))
+    }
+
     /// Return the versions below and above `version` in ascending order, excluding
     /// `version` itself. Returns `None` if this fork does not know the given version.
     pub(crate) fn split_around(

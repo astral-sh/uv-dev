@@ -84,7 +84,8 @@ fn install_local_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require ok, but only ok==1.0.0 is available at the specified path, and it has only unsupported wheel variants.
+      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
+             And because you require ok, we can conclude that your requirements are unsatisfiable.
     ");
     Ok(())
 }
@@ -149,7 +150,8 @@ fn refresh_incompatible_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require ok, but only ok==1.0.0 is available at the specified path, and it has no wheels with a matching platform tag (e.g., `manylinux_2_28_x86_64`).
+      cause: Because only ok==1.0.0 is available and ok==1.0.0 has no wheels with a matching platform tag (e.g., `manylinux_2_28_x86_64`), we can conclude that all versions of ok cannot be used.
+             And because you require ok, we can conclude that your requirements are unsatisfiable.
     ");
     Ok(())
 }
@@ -176,7 +178,8 @@ fn install_direct_url_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require ok, but only ok==1.0.0 is available at the specified URL, and it has only unsupported wheel variants.
+      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
+             And because you require ok, we can conclude that your requirements are unsatisfiable.
     ");
 
     // A dependency metadata override still needs the cached wheel's variant requirements.
@@ -199,7 +202,8 @@ fn install_direct_url_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require ok, but only ok==1.0.0 is available at the specified URL, and it has only unsupported wheel variants.
+      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
+             And because you require ok, we can conclude that your requirements are unsatisfiable.
     ");
 
     uv_snapshot!(context.filters(), context.pip_install()
@@ -245,7 +249,8 @@ fn direct_url_wheel_with_invalid_variant_metadata() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require ok, but only ok==1.0.0 is available at the specified URL, and it has invalid metadata.
+      cause: Because only ok==1.0.0 is available and ok==1.0.0 has invalid metadata, we can conclude that all versions of ok cannot be used.
+             And because you require ok, we can conclude that your requirements are unsatisfiable.
 
     hint: Metadata for `ok` (v1.0.0) could not be parsed:
       Failed to parse variant metadata `variant.json`: EOF while parsing an object at line 1 column 1
@@ -308,7 +313,8 @@ fn install_git_path_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require ok, but only ok==1.0.0 is available from the specified Git source, and it has only unsupported wheel variants.
+      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
+             And because you require ok, we can conclude that your requirements are unsatisfiable.
     ");
 
     uv_snapshot!(context.filters(), context.pip_install()
@@ -336,7 +342,8 @@ fn install_git_path_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require ok, but only ok==1.0.0 is available from the specified Git source, and it has only unsupported wheel variants.
+      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
+             And because you require ok, we can conclude that your requirements are unsatisfiable.
     ");
     Ok(())
 }
@@ -604,7 +611,8 @@ fn empty_variants_target_rejects_local_gpu_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require ok, but only ok==1.0.0 is available at the specified path, and it has only unsupported wheel variants.
+      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
+             And because you require ok, we can conclude that your requirements are unsatisfiable.
     ");
     Ok(())
 }

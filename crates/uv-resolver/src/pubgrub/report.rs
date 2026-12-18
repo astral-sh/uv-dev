@@ -2960,8 +2960,7 @@ mod tests {
     use uv_distribution_types::{
         IndexName, IndexStatusCodeStrategy, ProxyIndex, ProxyIndexUpstream, RequiresPython,
     };
-    use uv_pep508::{MarkerEnvironment, MarkerEnvironmentBuilder, Pep508Url};
-    use uv_pypi_types::VerbatimParsedUrl;
+    use uv_pep508::{MarkerEnvironment, MarkerEnvironmentBuilder};
     use uv_redacted::SafeUrl;
     use uv_redacted::policy::Stripped;
 
@@ -3292,17 +3291,12 @@ mod tests {
         );
     }
 
-    /// The only release of `child` at its wheel URL is 1rc1, which has invalid metadata.
+    /// The registry lists only `child==1rc1`, which has invalid metadata.
     fn assert_full_sole_candidate_report(requested: &Range<Version>, shared_id: Option<usize>) {
         let name = PackageName::from_str("child").expect("valid name");
-        let wheel = "https://example.org/child-1rc1-py3-none-any.whl";
-        let url = VerbatimParsedUrl::parse_url(wheel, None).expect("valid wheel URL");
-        let mut urls = ForkUrls::default();
-        urls.insert(&name, &url, &ResolverEnvironment::universal(Vec::new()))
-            .expect("single source for child");
-
-        let child = PubGrubPackage::base(name);
-        let release = Range::singleton("1rc1".parse().expect("valid version"));
+        let version: Version = "1rc1".parse().expect("valid version");
+        let child = PubGrubPackage::base(name.clone());
+        let release = Range::singleton(version.clone());
         let gap = External::NoVersions(child.clone(), requested.difference(&release));
         let rejection = External::Custom(
             child.clone(),
@@ -3336,7 +3330,9 @@ mod tests {
             tree,
             fixture.python_requirement.target(),
         );
-        let known = KnownVersions::default();
+        let known = KnownVersions::singleton(name.clone(), version.clone());
+        let listing = FxHashMap::from_iter([(name, BTreeSet::from([version]))]);
+        let urls = ForkUrls::default();
         let indexes = ForkIndexes::default();
         let options = Options::default();
         let context = SoleCandidateContext::new(
@@ -3348,6 +3344,8 @@ mod tests {
             &IndexLocations::default(),
         );
         let formatter = PubGrubReportFormatter {
+            included_versions: &listing,
+            available_versions: &listing,
             sole_candidates: Some(&context),
             ..fixture.formatter()
         };
