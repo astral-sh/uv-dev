@@ -1127,7 +1127,7 @@ async fn read_url_to_string(
     let text = response
         .error_for_status()
         .map_err(|err| RequirementsTxtParserError::from_reqwest(url.clone(), err))?
-        .text()
+        .text_utf8_lossy()
         .await
         .map_err(|err| RequirementsTxtParserError::from_reqwest(url.clone(), err))?;
     Ok(text)

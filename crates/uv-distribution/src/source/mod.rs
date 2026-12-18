@@ -2400,7 +2400,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 }
                 response.error_for_status_ref()?;
 
-                let content = response.text().await?;
+                let content = response.text_utf8_lossy().await?;
                 Ok::<Option<String>, Error>(Some(content))
             })
             .await?;

@@ -231,7 +231,7 @@ impl<'a> FlatIndexClient<'a> {
                 // This ensures that we handle redirects and other URL transformations correctly.
                 let url = SafeUrl::from_url(response.url().clone());
 
-                let text = response.text().await.map_err(|err| {
+                let text = response.text_utf8_lossy().await.map_err(|err| {
                     ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
                 })?;
                 let unarchived = Self::parse_html(&text, &url)

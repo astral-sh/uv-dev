@@ -1,5 +1,16 @@
 use url::Url;
 
+impl crate::Response {
+    /// Decode the body as UTF-8, replacing invalid sequences with [`char::REPLACEMENT_CHARACTER`].
+    ///
+    /// This ignores the `Content-Type` charset and retains any UTF-8 byte order mark
+    /// regardless of whether the `charset` feature is enabled.
+    pub async fn text_utf8_lossy(self) -> crate::Result<String> {
+        let full = self.bytes().await?;
+        Ok(String::from_utf8_lossy(&full).into_owned())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ResponseUrl(pub Url);
 

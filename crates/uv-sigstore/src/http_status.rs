@@ -39,7 +39,7 @@ impl HttpStatusError {
     ) -> Self {
         let status = response.status();
         let status_error = response.error_for_status_ref().err();
-        let (body, source) = match response.text().await {
+        let (body, source) = match response.text_utf8_lossy().await {
             Ok(body) => (body, status_error),
             Err(err) => (String::new(), Some(err)),
         };

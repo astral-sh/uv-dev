@@ -746,7 +746,7 @@ impl RegistryClient {
                         .await
                     }
                     MediaType::PypiV1Html | MediaType::TextHtml => {
-                        let text = response.text().await.map_err(|err| {
+                        let text = response.text_utf8_lossy().await.map_err(|err| {
                             ErrorKind::from_reqwest(
                                 url.clone(),
                                 err,
@@ -931,7 +931,7 @@ impl RegistryClient {
                         SimpleIndexMetadata::from_pypi_index(data)
                     }
                     MediaType::PypiV1Html | MediaType::TextHtml => {
-                        let text = response.text().await.map_err(|err| {
+                        let text = response.text_utf8_lossy().await.map_err(|err| {
                             ErrorKind::from_reqwest(
                                 url.clone(),
                                 err,

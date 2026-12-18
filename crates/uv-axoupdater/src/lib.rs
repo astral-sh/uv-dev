@@ -484,7 +484,7 @@ impl AxoUpdater {
                 .header(uv_reqwest::header::ACCEPT, "application/octet-stream")
                 .send()
                 .await?
-                .text()
+                .text_utf8_lossy()
                 .await?;
 
             LocalAsset::write_new_all(&download, &installer_path)?;
