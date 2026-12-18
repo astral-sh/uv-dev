@@ -1,5 +1,6 @@
 use anyhow::Result;
 use assert_fs::prelude::*;
+use uv_static::EnvVars;
 use uv_test::uv_snapshot;
 
 use super::fixture;
@@ -20,22 +21,27 @@ fn requests_releases_with_distinct_rejections() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because requests>=2.20.0,<=2.21.0 depends on urllib3>=1.21.1,<1.25 and requests>=2.22.0,<=2.24.0 depends on one of:
-                 urllib3>=1.21.1,<1.25.0
-                 urllib3>1.25.1,<1.26
-             we can conclude that requests>=2.20.0,<=2.24.0 depends on one of:
-                 urllib3>=1.21.1,<1.25.0
-                 urllib3>1.25.1,<1.26
+      cause: The eligible releases matching requests>=2.20 require urllib3>=1.21.1,<3, which rules out the requested urllib3==1.20.
+             requests 2.32.0 and 2.32.1 were yanked (reason: Yanked due to conflicts with CVE-2024-35195 mitigation).
+    ");
 
-             And because requests>=2.25.0,<=2.29.0 depends on urllib3>=1.21.1,<1.27 and requests==2.32.1 was yanked (reason: Yanked due to conflicts with CVE-2024-35195 mitigation), we can conclude that all of:
-                 requests>=2.20.0,<=2.29.0
-                 requests==2.32.1
-             depend on urllib3>=1.21.1,<1.27.
-             And because requests==2.32.0 was yanked (reason: Yanked due to conflicts with CVE-2024-35195 mitigation) and all of:
-                 requests>=2.30.0,<=2.31.0
-                 requests>=2.32.2
-             depend on urllib3>=1.21.1, we can conclude that requests>=2.20.0 depends on urllib3>=1.21.1.
-             And because you require requests>=2.20 and urllib3==1.20, we can conclude that your requirements are unsatisfiable.
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url())
+        .arg("-v")
+        .env(EnvVars::RUST_LOG, "uv_resolver::error=debug"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG Candidates considered
+    requests 2.20.0 through 2.21.0 require urllib3>=1.21.1,<1.25.
+    requests 2.22.0 through 2.24.0 require urllib3>=1.21.1,!=1.25.0,!=1.25.1,<1.26.
+    requests 2.25.0 through 2.29.0 require urllib3>=1.21.1,<1.27.
+    requests 2.30.0 and 2.31.0 require urllib3>=1.21.1,<3.
+    requests 2.32.0 and 2.32.1 were yanked (reason: Yanked due to conflicts with CVE-2024-35195 mitigation).
+    requests 2.32.2 and 2.32.3 require urllib3>=1.21.1,<3.
+    error: No solution found when resolving dependencies
+      cause: The eligible releases matching requests>=2.20 require urllib3>=1.21.1,<3, which rules out the requested urllib3==1.20.
+             requests 2.32.0 and 2.32.1 were yanked (reason: Yanked due to conflicts with CVE-2024-35195 mitigation).
     ");
     Ok(())
 }

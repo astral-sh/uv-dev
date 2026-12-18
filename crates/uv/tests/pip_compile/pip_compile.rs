@@ -15666,6 +15666,67 @@ fn no_binary_only_binary() -> Result<()> {
     Ok(())
 }
 
+/// Separate runs of yanked releases if their reasons differ or a usable release intervenes.
+#[test]
+fn yanks_with_distinct_rejections() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.client.versions]
+        1 = { yanked = "Bad metadata" }
+        2 = { requires = ["core!=1"] }
+        "2.1" = { requires = ["core==2"] }
+        3 = { yanked = "Bad metadata" }
+        4 = { yanked = "Wrong wheel tags" }
+        5 = { yanked = true }
+        6 = { yanked = true }
+        7 = { yanked = "Outside the request" }
+
+        [packages.core.versions]
+        1 = {}
+        2 = {}
+        "#,
+    )?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("client<7\ncore==1\n")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: The eligible releases matching client<7 require core!=1, which rules out the requested core==1.
+             client 1 was yanked (reason: Bad metadata).
+             client 3 was yanked (reason: Bad metadata).
+             client 4 was yanked (reason: Wrong wheel tags).
+             2 more releases were yanked. Run with `--verbose` to see all yank details.
+    ");
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .env("RUST_LOG", "uv_resolver::error=debug")
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG Candidates considered
+    client 1 was yanked (reason: Bad metadata).
+    client 2 requires core!=1.
+    For client 2.1, only core version 2 or its local builds match.
+    client 3 was yanked (reason: Bad metadata).
+    client 4 was yanked (reason: Wrong wheel tags).
+    client 5 and 6 were yanked.
+    error: No solution found when resolving dependencies
+      cause: The eligible releases matching client<7 require core!=1, which rules out the requested core==1.
+             client 1 was yanked (reason: Bad metadata).
+             client 3 was yanked (reason: Bad metadata).
+             client 4 was yanked (reason: Wrong wheel tags).
+             2 more releases were yanked.
+    ");
+
+    Ok(())
+}
+
 /// Avoid enumerating missing versions when all matching dependency versions lack usable wheels.
 #[test]
 fn only_binary_unavailable_dependency_versions() -> Result<()> {

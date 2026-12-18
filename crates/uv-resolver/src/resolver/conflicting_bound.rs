@@ -1,29 +1,37 @@
-//! Find the conflict when one package's dependency changes across releases.
+//! Explain why none of the eligible releases can satisfy both requests.
 
 use std::ops::Bound::{self, Unbounded};
+use std::sync::Arc;
 
 use itertools::Itertools;
 use pubgrub::{DerivationTree, External, VersionSet};
+use rustc_hash::FxHashMap;
 
 use uv_distribution_types::RequirementSource;
+use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
 use uv_types::InstalledPackagesProvider;
 
 use super::ResolverState;
+use super::availability::{UnavailableReason, UnavailableVersion};
 use crate::VersionsResponse;
-use crate::error::ErrorTree;
+use crate::error::{ConflictingBound, ErrorTree};
 use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
+use crate::prioritized_distribution::{IncompatibleDist, IncompatibleSource, IncompatibleWheel};
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
+
+mod candidates;
 
 type Versions<'a> = &'a Range<Version>;
 type Request<'a> = (&'a PubGrubPackage, Versions<'a>);
 
 /// A failed proof made up entirely of two direct requests and dependencies
-/// of one package on the other. Gaps in the parent's listing are allowed.
+/// of one package on the other. Parent releases may be absent or yanked.
 struct History<'a> {
     parent: Request<'a>,
     child: Request<'a>,
+    yanks: Vec<(Versions<'a>, &'a IncompatibleDist)>,
     edges: Vec<(Versions<'a>, Versions<'a>)>,
 }
 
@@ -33,7 +41,8 @@ impl<'a> History<'a> {
         let mut requests = Vec::new();
         let mut pair = None;
         let mut edges = Vec::new();
-        let mut unlisted = None;
+        let mut yanks = Vec::new();
+        let mut unavailable = None;
         while let Some(step) = pending.pop() {
             match step {
                 DerivationTree::Derived(step) => {
@@ -61,9 +70,22 @@ impl<'a> History<'a> {
                     }
                 }
                 DerivationTree::External(External::NoVersions(package, _)) => {
-                    if *unlisted.get_or_insert(package) != package {
+                    if *unavailable.get_or_insert(package) != package {
                         return None;
                     }
+                }
+                DerivationTree::External(External::Custom(
+                    package,
+                    versions,
+                    UnavailableReason::Version(UnavailableVersion::IncompatibleDist(
+                        reason @ (IncompatibleDist::Source(IncompatibleSource::Yanked(_))
+                        | IncompatibleDist::Wheel(IncompatibleWheel::Yanked(_))),
+                    )),
+                )) => {
+                    if *unavailable.get_or_insert(package) != package {
+                        return None;
+                    }
+                    yanks.push((versions, reason));
                 }
                 DerivationTree::External(External::NotRoot(..) | External::Custom(..)) => {
                     return None;
@@ -71,12 +93,13 @@ impl<'a> History<'a> {
             }
         }
         let (parent, child) = pair?;
-        if parent == child || unlisted.is_some_and(|package| package != parent) {
+        if parent == child || unavailable.is_some_and(|package| package != parent) {
             return None;
         }
         Some(Self {
             parent: *requests.iter().find(|(package, _)| *package == parent)?,
             child: *requests.iter().find(|(package, _)| *package == child)?,
+            yanks,
             edges,
         })
     }
@@ -88,8 +111,10 @@ impl<'a> History<'a> {
             .iter()
             .filter(|(releases, _)| !requested.is_disjoint(releases))
             .map(|(_, required)| *required);
-        // A single dependency range already has a concise explanation.
-        if dependencies.clone().all_equal() {
+        // A lone dependency range is already easy to read in the full report.
+        // When yanks are present, a derived term can include yanked releases
+        // that never declared the dependency.
+        if self.yanks.is_empty() && dependencies.clone().all_equal() {
             return None;
         }
         Some(
@@ -108,8 +133,7 @@ impl<'a> History<'a> {
             return None;
         }
 
-        if let Ok(interval) = ranges.encoded_versions().iter().exactly_one() {
-            let bound = quote(interval)?;
+        if let Some(bound) = quote_requirement(&ranges) {
             return Some(format!(
                 "The eligible releases matching {parent_request} require {child}{bound}, which rules out the requested {child_request}."
             ));
@@ -150,18 +174,32 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     pub(super) fn conflicting_bound(
         &self,
         proof: &ErrorTree,
+        known_versions: &FxHashMap<PackageName, Arc<[Version]>>,
         urls: &ForkUrls,
         indexes: &ForkIndexes,
-    ) -> Option<String> {
+    ) -> Option<ConflictingBound> {
         let history = History::from_proof(proof)?;
         let parent_request = self.direct_request(history.parent, urls, indexes)?;
         let child_request = self.direct_request(history.child, urls, indexes)?;
-        let summary = history.explain(&parent_request, &child_request)?;
-        if let Some(note) = self.registry_note(history.parent.0) {
-            Some(format!("{summary}\n{note}"))
+
+        let mut summary = history.explain(&parent_request, &child_request)?;
+        let candidates = if history.yanks.is_empty() {
+            None
         } else {
-            Some(summary)
+            let known = known_versions.get(history.parent.0.name_no_root()?)?;
+            let (yanks, candidates) = history.release_details(known)?;
+            summary.push('\n');
+            summary.push_str(&yanks);
+            Some(candidates)
+        };
+        if let Some(note) = self.registry_note(history.parent.0) {
+            summary.push('\n');
+            summary.push_str(&note);
         }
+        Some(ConflictingBound {
+            summary,
+            candidates,
+        })
     }
 
     /// With multiple indexes, identify the listing by name without inferring a
@@ -226,15 +264,36 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     }
 }
 
+fn quote(interval: (Bound<&Version>, Bound<&Version>)) -> Option<String> {
+    quote_requirement(&Range::from_range_bounds(interval))
+}
+
 /// Only show a range if its spelling is faithful, including for local builds.
 /// Don't introduce a pin or an explicit pre-release that could change eligibility.
-fn quote(interval: (Bound<&Version>, Bound<&Version>)) -> Option<String> {
-    let range = Range::from_range_bounds(interval);
+fn quote_requirement(range: Versions<'_>) -> Option<String> {
     let display = range.without_local_version_sentinels();
-    let specs = display.to_string().parse::<VersionSpecifiers>().ok()?;
+    let outer = Range::from_range_bounds(display.bounding_range()?);
+    let mut specs = if outer == Range::full() {
+        vec![]
+    } else {
+        outer
+            .to_string()
+            .parse::<VersionSpecifiers>()
+            .ok()?
+            .to_vec()
+    };
+    // Some releases exclude specific dependency versions. For example, Requests
+    // 2.22 through 2.24 require urllib3 in a range with two such exclusions.
+    for bounds in outer.difference(&display).iter() {
+        let gap = Range::from_range_bounds(bounds);
+        specs.push(VersionSpecifier::not_equals_version(
+            gap.as_singleton()?.clone(),
+        ));
+    }
+    let specs = VersionSpecifiers::from_iter(specs);
     if display.is_singleton_constraint()
         || specs.iter().any(VersionSpecifier::any_prerelease)
-        || Range::from(specs.clone()) != range
+        || Range::from(specs.clone()) != *range
     {
         return None;
     }
