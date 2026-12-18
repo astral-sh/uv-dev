@@ -416,9 +416,11 @@ trait InstallableExt<'lock>: Installable<'lock> {
                         index
                     }
                     Some(index) => {
-                        // A group can require a workspace member omitted by `--only-dev`.
+                        // Critically, if the package is already in the graph, then it's a workspace
+                        // member. If it was omitted due to, e.g., `--only-dev`, but is itself
+                        // referenced as a development dependency, then we need to re-enable it.
                         let node = &mut petgraph[index];
-                        if matches!(node, Node::Excluded { .. }) {
+                        if !groups.prod() || matches!(node, Node::Excluded { .. }) {
                             *node = package_to_node(dep_dist).await?;
                         }
                         index
@@ -562,9 +564,11 @@ trait InstallableExt<'lock>: Installable<'lock> {
                         index
                     }
                     Some(index) => {
-                        // A group can require a workspace member omitted by `--only-dev`.
+                        // Critically, if the package is already in the graph, then it's a workspace
+                        // member. If it was omitted due to, e.g., `--only-dev`, but is itself
+                        // referenced as a development dependency, then we need to re-enable it.
                         let node = &mut petgraph[index];
-                        if !groups.prod() && matches!(node, Node::Excluded { .. }) {
+                        if !groups.prod() {
                             *node = package_to_node(dist).await?;
                         }
                         index
