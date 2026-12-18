@@ -42,20 +42,21 @@ if the higher-priority list is empty. This lets [CI add a registry][indexes] to 
 search path. For certificate stores, the first file to specify trust roots makes the whole
 decision. Adding roots from a second file could change who the client trusts.
 
-To see who else uses a field's rule, search the schema for that field and `policy_from`.
-Also search for `merge_<field>` to find callers that resolve it individually. For
-example, `PipOptions.find_links` explicitly uses the rule for `ResolverInstallerSchema.find_links`.
-Changing that rule affects both. It leaves namespace precedence unchanged. The pip command
-combines files within each namespace and then applies `[pip]` over shared settings. A user's
-`[pip]` setting can win over a project's shared setting. Project commands use the shared namespace for
-resolution. Startup still validates both namespaces. An invalid
-`exclude-newer` in `[pip]`, for instance, can fail a sync before the command reads its settings.
-See the [rationale for keeping a separate namespace][pip].
+To see who else uses a field's rule, search the schema for that field and `policy_from`. Also search
+for `merge_<field>` to find callers that resolve it individually. For example,
+`PipOptions.find_links` explicitly uses the rule for `ResolverInstallerSchema.find_links`. Changing
+that rule affects both. It leaves namespace precedence unchanged. The pip command combines files
+within each namespace and then applies `[pip]` over shared settings. A user's `[pip]` setting can
+win over a project's shared setting. Project commands use the shared namespace for resolution.
+Startup still validates both namespaces. An invalid `exclude-newer` in `[pip]`, for instance, can
+fail a sync before the command reads its settings. See the
+[rationale for keeping a separate namespace][pip].
 
-Build restrictions are an exception to that namespace precedence. **Each namespace contributes its own ban.** In a file
-with `no-build = true` and `pip.no-build = false`, pip commands still prohibit builds.
-An explicit `--build` skips both defaults. Review those decisions together in
-`CliFormatBan::select`, `FormatRestrictions::resolve_legacy` and `bans_package_legacy`.
+Build restrictions are an exception to that namespace precedence.
+**Each namespace contributes its own ban.** In a file with `no-build = true` and
+`pip.no-build = false`, pip commands still prohibit builds. An explicit `--build` skips both
+defaults. Review those decisions together in `CliFormatBan::select`,
+`FormatRestrictions::resolve_legacy` and `bans_package_legacy`.
 
 ## Would another spelling give the same answer?
 
@@ -75,12 +76,12 @@ fail. The [include][includes] and [pip policy][policy] discussions cover these d
 
 ## What else could a different winner change?
 
-- **Diagnostics.** Try an invalid value in the source that should lose. An install that
-  consults `UV_NO_BUILD` reports an invalid value before opening requirements. A command such as
-  `uv pip tree` [skips the variable][capability]. Package-name lists such as
-  `UV_NO_BUILD_PACKAGE` are validated at startup, even on commands without build flags. A build restriction in requirements can also
-  suppress a Python version warning during compilation, even when the same CLI restriction would
-  leave the warning in place.
+- **Diagnostics.** Try an invalid value in the source that should lose. An install that consults
+    `UV_NO_BUILD` reports an invalid value before opening requirements. A command such as
+    `uv pip tree` [skips the variable][capability]. Package-name lists such as `UV_NO_BUILD_PACKAGE`
+    are validated at startup, even on commands without build flags. A build restriction in
+    requirements can also suppress a Python version warning during compilation, even when the same
+    CLI restriction would leave the warning in place.
 - **Execution.** Changing permission to build can affect metadata generation. Check whether the
   backend is imported. For a remote script, distinguish settings used to fetch it from settings
   that become available when uv can read its metadata.
