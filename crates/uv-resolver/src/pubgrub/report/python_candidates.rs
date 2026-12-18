@@ -78,8 +78,8 @@ impl PubGrubReportFormatter<'_> {
         let request = self.dependency_range(package, requested);
         let count = minimums.len();
         Some(format!(
-            "None of the {count} candidates uv considered for {request} support Python {installed}.\n\
-             Even the least demanding candidate, {package}=={version}, needs Python {minimum} or later."
+            "For {request}, uv considered {count} candidates. None support Python {installed}.\n\
+             {package}=={version} has the lowest requirement (Python {minimum} or later)."
         ))
     }
 }
