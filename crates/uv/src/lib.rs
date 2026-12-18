@@ -129,6 +129,29 @@ impl uv_errors::Hinted for ExternallyInstalledError {
     }
 }
 
+/// Read a script for a command that requires an existing PEP 723 metadata block.
+async fn read_required_script(script: &Path) -> Result<Pep723Item> {
+    let init = || {
+        let path =
+            uv_shell::suggestion::uv_command_path(script).unwrap_or_else(|| "<path>".to_string());
+        format!("uv init --script {path}")
+    };
+    match Pep723Script::read(script).await {
+        Ok(Some(script)) => Ok(Pep723Item::Script(script)),
+        Ok(None) => bail!(
+            "`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
+            script.user_display().cyan(),
+            init().green()
+        ),
+        Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => bail!(
+            "Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
+            script.user_display().cyan(),
+            init().green()
+        ),
+        Err(err) => Err(err.into()),
+    }
+}
+
 #[instrument(skip_all)]
 #[doc(hidden)]
 pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Result<ExitStatus> {
@@ -408,24 +431,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             | ProjectCommand::Check(uv_cli::CheckArgs {
                 script: Some(script),
                 ..
-            }) => match Pep723Script::read(script).await {
-                Ok(Some(script)) => Some(Pep723Item::Script(script)),
-                Ok(None) => {
-                    bail!(
-                        "`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
-                        script.user_display().cyan(),
-                        format!("uv init --script {}", script.user_display()).green()
-                    )
-                }
-                Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-                    bail!(
-                        "Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
-                        script.user_display().cyan(),
-                        format!("uv init --script {}", script.user_display()).green()
-                    )
-                }
-                Err(err) => return Err(err.into()),
-            },
+            }) => Some(read_required_script(script).await?),
             _ => None,
         }
     } else if let Commands::Workspace(WorkspaceNamespace {
@@ -433,24 +439,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     }) = &*cli.command
         && let Some(script) = args.script.as_ref()
     {
-        match Pep723Script::read(script).await {
-            Ok(Some(script)) => Some(Pep723Item::Script(script)),
-            Ok(None) => {
-                bail!(
-                    "`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-                bail!(
-                    "Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(err) => return Err(err.into()),
-        }
+        Some(read_required_script(script).await?)
     } else if let Commands::Python(uv_cli::PythonNamespace {
         command:
             PythonCommand::Find(uv_cli::PythonFindArgs {
@@ -459,24 +448,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             }),
     }) = &*cli.command
     {
-        match Pep723Script::read(&script).await {
-            Ok(Some(script)) => Some(Pep723Item::Script(script)),
-            Ok(None) => {
-                bail!(
-                    "`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-                bail!(
-                    "Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(err) => return Err(err.into()),
-        }
+        Some(read_required_script(script).await?)
     } else {
         None
     };
