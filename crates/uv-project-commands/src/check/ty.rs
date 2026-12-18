@@ -15,7 +15,7 @@ use uv_fs::Simplified;
 use uv_pep440::Version;
 use uv_scripts::{ScriptDiscoveryError, find_scripts};
 use uv_settings::{FrozenSource, LockCheck};
-use uv_shell::shlex_posix;
+use uv_shell::{Shell, shlex_join};
 use uv_static::EnvVars;
 
 use crate::reporters::BinaryDownloadReporter;
@@ -255,11 +255,12 @@ pub(super) async fn run(
 
     if show_command {
         let mut stderr = printer.stderr_important();
-        write!(stderr, "Running `ty")?;
-        for argument in command.as_std().get_args() {
-            write!(stderr, " {}", shlex_posix(argument))?;
+        if let Some(arguments) = shlex_join(command.as_std().get_args(), Shell::from_env()) {
+            writeln!(stderr, "Running `ty {arguments}`")?;
+        } else {
+            let arguments = command.as_std().get_args().collect::<Vec<_>>();
+            writeln!(stderr, "Running `ty` with arguments {arguments:?}")?;
         }
-        writeln!(stderr, "`")?;
     }
 
     let handle = command.spawn().context("Failed to spawn `ty check`")?;
