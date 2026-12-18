@@ -5176,8 +5176,13 @@ pub enum ToolCommand {
 
 #[derive(Args)]
 #[command(
+    // These shared flags are deprecated for `uv tool run` and `uvx`. Keep parsing
+    // them so we can warn users without advertising them in help.
     mut_arg("upgrade", |arg| arg.hide(true)),
-    mut_arg("reinstall", |arg| arg.hide(true))
+    mut_arg("upgrade_package", |arg| arg.hide(true)),
+    mut_arg("upgrade_group", |arg| arg.hide(true)),
+    mut_arg("reinstall", |arg| arg.hide(true)),
+    mut_arg("reinstall_package", |arg| arg.hide(true))
 )]
 pub struct ToolRunArgs {
     /// The command to run.

@@ -1874,7 +1874,6 @@ fn warn_no_executables_found() {
     ");
 }
 
-/// Warn when a user passes `--upgrade` to `uv tool run`.
 #[test]
 fn tool_run_upgrade_warn() {
     let context = uv_test::test_context!("3.12")
@@ -1890,7 +1889,7 @@ fn tool_run_upgrade_warn() {
     pytest 8.1.1
 
     ----- stderr -----
-    warning: `--upgrade` is deprecated for `uv tool run` and will become an error in a future release
+    warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
       hint: Use `uv tool upgrade --all` to upgrade all installed tools
       hint: Use `uv tool run package@latest` to run the latest version of a tool
     Resolved [N] packages in [TIME]
@@ -1913,7 +1912,7 @@ fn tool_run_upgrade_warn() {
     pytest 8.1.1
 
     ----- stderr -----
-    warning: `--upgrade` is deprecated for `uv tool run` and will become an error in a future release
+    warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
       hint: Use `uv tool upgrade --all` to upgrade all installed tools
       hint: Use `uv tool run package@latest` to run the latest version of a tool
       hint: Use `uv tool run --refresh package` to refresh additional dependencies
@@ -1939,14 +1938,13 @@ fn tool_run_reinstall_warn() {
     Python 3.12.[X]
 
     ----- stderr -----
-    warning: `--reinstall` is deprecated for `uvx` and will become an error in a future release
+    warning: Tools cannot be reinstalled via `uvx`. Use of `--reinstall` in `uvx` will become an error in a future release
       hint: Use `uv tool upgrade --all --reinstall` to reinstall all installed tools
       hint: Use `uvx package@latest` to run the latest version of a tool
       hint: Use `uv cache prune` to clear cached tool environments
     ");
 }
 
-/// Package-specific flags still warn and allow the tool to run.
 #[test]
 fn tool_run_package_flags() {
     let context = uv_test::test_context!("3.12")
@@ -1964,17 +1962,32 @@ fn tool_run_package_flags() {
     Hi from the simple launcher!
 
     ----- stderr -----
-    warning: Tools cannot be upgraded via `uv tool run`
-      hint: Use `uv tool upgrade --all` to upgrade all installed tools
-      hint: Use `uv tool run package@latest` to run the latest version of a tool
-    warning: Tools cannot be reinstalled via `uv tool run`
-      hint: Use `uv tool upgrade --all --reinstall` to reinstall all installed tools
-      hint: Use `uv tool run package@latest` to run the latest version of a tool
-      hint: Use `uv cache prune` to clear cached tool environments
+    warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade-package` in `uv tool run` will become an error in a future release
+      hint: Use `uv tool run --refresh-package <package> <tool>` to refresh cached data for a package
+    warning: Tools cannot be reinstalled via `uv tool run`. Use of `--reinstall-package` in `uv tool run` will become an error in a future release
+      hint: Use `uv tool run --refresh-package <package> <tool>` to refresh cached data for a package
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Installed [N] packages in [TIME]
      + simple-launcher==0.1.0
+    ");
+}
+
+#[test]
+fn tool_run_upgrade_group_warn() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--upgrade-group", "dev", "python", "--version"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Python 3.12.[X]
+
+    ----- stderr -----
+    warning: Dependency groups cannot be upgraded via `uv tool run`. Use of `--upgrade-group` in `uv tool run` will become an error in a future release
+      hint: Use `uv lock --upgrade-group <group>` to upgrade a dependency group in a project
+    Resolved in [TIME]
+    Checked in [TIME]
     ");
 }
 

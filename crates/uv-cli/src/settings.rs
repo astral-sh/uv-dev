@@ -891,16 +891,51 @@ impl RunSettings {
     }
 }
 
-/// Operations on installed tools that `uv tool run` cannot perform.
+/// Upgrade and reinstall flags shared with commands that manage persistent environments.
 #[derive(Debug, Clone, Copy)]
 enum ToolOperation {
     Upgrade,
+    UpgradePackage,
+    UpgradeGroup,
     Reinstall,
+    ReinstallPackage,
 }
 
 impl ToolOperation {
+    fn requested(args: &ResolverInstallerArgs) -> impl Iterator<Item = Self> {
+        [
+            args.upgrade.then_some(Self::Upgrade),
+            (!args.upgrade_package.is_empty()).then_some(Self::UpgradePackage),
+            (!args.upgrade_group.is_empty()).then_some(Self::UpgradeGroup),
+            args.reinstall.reinstall.then_some(Self::Reinstall),
+            (!args.reinstall.reinstall_package.is_empty()).then_some(Self::ReinstallPackage),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Upgrade => "--upgrade",
+            Self::UpgradePackage => "--upgrade-package",
+            Self::UpgradeGroup => "--upgrade-group",
+            Self::Reinstall => "--reinstall",
+            Self::ReinstallPackage => "--reinstall-package",
+        }
+    }
+
     fn hints(self, command: ToolRunCommand, has_requirements: bool) -> Hints<'static> {
         let mut hints = Hints::from(match self {
+            Self::UpgradePackage | Self::ReinstallPackage => {
+                return Hints::from(format!(
+                    "Use `{command} --refresh-package <package> <tool>` to refresh cached data for a package"
+                ));
+            }
+            Self::UpgradeGroup => {
+                return Hints::from(
+                    "Use `uv lock --upgrade-group <group>` to upgrade a dependency group in a project",
+                );
+            }
             Self::Upgrade => "Use `uv tool upgrade --all` to upgrade all installed tools",
             Self::Reinstall => {
                 "Use `uv tool upgrade --all --reinstall` to reinstall all installed tools"
@@ -976,29 +1011,22 @@ impl ToolRunSettings {
             generate_shell_completion: _,
         } = args;
 
-        // Only deprecate explicit flags. Shared settings also apply to commands that
-        // can upgrade or reinstall packages.
+        // Check explicit flags before merging configuration shared with other commands.
         let has_requirements = !with.is_empty() || !with_requirements.is_empty();
-        if installer.upgrade {
+        for operation in ToolOperation::requested(&installer) {
+            let reason = match operation {
+                ToolOperation::Upgrade | ToolOperation::UpgradePackage => {
+                    "Tools cannot be upgraded"
+                }
+                ToolOperation::UpgradeGroup => "Dependency groups cannot be upgraded",
+                ToolOperation::Reinstall | ToolOperation::ReinstallPackage => {
+                    "Tools cannot be reinstalled"
+                }
+            };
             warn_user_once!(
-                "`--upgrade` is deprecated for `{invocation_source}` and will become an error in a future release";
-                hint: ToolOperation::Upgrade.hints(invocation_source, has_requirements)
-            );
-        } else if !installer.upgrade_package.is_empty() {
-            warn_user_once!(
-                "Tools cannot be upgraded via `{invocation_source}`";
-                hint: ToolOperation::Upgrade.hints(invocation_source, has_requirements)
-            );
-        }
-        if installer.reinstall.reinstall {
-            warn_user_once!(
-                "`--reinstall` is deprecated for `{invocation_source}` and will become an error in a future release";
-                hint: ToolOperation::Reinstall.hints(invocation_source, has_requirements)
-            );
-        } else if !installer.reinstall.reinstall_package.is_empty() {
-            warn_user_once!(
-                "Tools cannot be reinstalled via `{invocation_source}`";
-                hint: ToolOperation::Reinstall.hints(invocation_source, has_requirements)
+                "{reason} via `{invocation_source}`. Use of `{}` in `{invocation_source}` will become an error in a future release",
+                operation.flag();
+                hint: operation.hints(invocation_source, has_requirements)
             );
         }
 
