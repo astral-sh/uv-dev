@@ -15914,6 +15914,7 @@ fn build_hash_preview_warning_with_invalid_python_default() -> Result<()> {
     uv_snapshot!(context.pip_compile()
         .arg("requirements.in")
         .arg("--require-build-hashes")
+        .env(EnvVars::UV_REQUIRE_BUILD_HASHES, "0")
         .env(EnvVars::UV_PIP_SYSTEM_PYTHON, "invalid"), @"
     exit_code: 2 (failure)
     ----- stderr -----

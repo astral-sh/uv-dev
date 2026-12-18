@@ -2205,10 +2205,12 @@ fn pip_build_hashes_override_shared_policy() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Selecting source exclusions leaves the build hash default in effect.
+/// The environment can opt out of the build hash requirement while selecting source exclusions.
 #[test]
-fn pip_independent_environment_fallbacks() {
+fn pip_independent_environment_fallbacks() -> anyhow::Result<()> {
     let context = uv_test::test_context!("3.12");
+    let config = context.temp_dir.child("uv.toml");
+    config.write_str("[pip]\nrequire-build-hashes = true")?;
     let baseline = capture_uv_snapshot!(
         context.filters(),
         add_shared_args(context.pip_compile())
@@ -2219,13 +2221,13 @@ fn pip_independent_environment_fallbacks() {
         .args(["--preview-features", "build-dependency-hashes"])
         .args(["--show-settings", "requirements.in"])
         .env(EnvVars::UV_NO_SOURCES_PACKAGE, "a")
-        .env(EnvVars::UV_REQUIRE_BUILD_HASHES, "1"), @r#"
+        .env(EnvVars::UV_REQUIRE_BUILD_HASHES, "0"), @r#"
     ...
          overrides: [],
          excludes: [],
          build_constraints: [],
-    -    build_hash_checking: Verify,
-    +    build_hash_checking: Require,
+    -    build_hash_checking: Require,
+    +    build_hash_checking: Verify,
          constraints_from_workspace: [],
          overrides_from_workspace: [],
          excludes_from_workspace: [],
@@ -2246,6 +2248,7 @@ fn pip_independent_environment_fallbacks() {
              ),
     ...
     "#);
+    Ok(())
 }
 
 /// A CLI package list replaces the environment list and extends the configured lists.
