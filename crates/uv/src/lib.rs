@@ -1565,22 +1565,14 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 return Ok(ExitStatus::Success);
             }
 
-            commands::tool::run::check_flags(
-                args.maintenance_flags(),
-                invocation_source,
-                args.command
-                    .as_ref()
-                    .and_then(|command| command.first())
-                    .and_then(|target| target.to_str()),
-                args.from.as_deref(),
-                args.isolated || environment.isolated.value == Some(true),
-                !args.with.is_empty()
-                    || !args.with_editable.is_empty()
-                    || !args.with_requirements.is_empty(),
-            )?;
-
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::ToolRunSettings::resolve(args, filesystem, environment)?;
+            let args = settings::ToolRunSettings::resolve(
+                args,
+                filesystem,
+                invocation_source,
+                environment,
+            )
+            .map_err(commands::tool::run::settings_error)?;
             show_settings!(args);
 
             // Check for conflicts between offline and refresh.

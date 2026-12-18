@@ -1926,7 +1926,7 @@ fn tool_run_reinstall_from_installed() {
     ----- stderr -----
     error: `--reinstall` is not supported by `uvx`
 
-    hint: Use `uv tool upgrade pytest --reinstall` to reinstall the tool
+    hint: To reinstall the installed copy, use `uv tool upgrade pytest --reinstall`
     ");
 }
 
@@ -1942,6 +1942,42 @@ fn tool_run_upgrade_installed() {
     error: `--upgrade` is not supported by `uv tool run`
 
     hint: Use `uv tool upgrade pytest` to upgrade the installed tool
+    ");
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--upgrade", "pytest@8.1.1", "--version"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--upgrade` is not supported by `uv tool run`
+
+    hint: Use `--refresh` to refresh cached data for this run
+    ");
+}
+
+#[test]
+fn tool_run_reinstall_other_python() {
+    let context = uv_test::test_context_with_versions!(&["3.12", "3.13"])
+        .with_filtered_counts()
+        .with_tool_dirs();
+
+    // The receipt exists, but this installation cannot satisfy the requested interpreter.
+    context
+        .tool_install()
+        .args(["--python", "3.13", "--no-index", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .arg("simple-launcher")
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--python", "3.12", "--no-index", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--reinstall", "simple_launcher"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--reinstall` is not supported by `uv tool run`
+
+    hint: Use `--isolated --no-cache` to run the tool in a fresh environment
     ");
 }
 
@@ -1971,6 +2007,23 @@ fn tool_run_upgrade_package_error() {
     error: `--upgrade-package` is not supported by `uv tool run`
 
     hint: Use `--with 'pluggy==1.4.0'` to specify requirements for this run
+    ");
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["-P", "pluggy", "-P", "packaging", "pytest"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--upgrade-package` is not supported by `uv tool run`
+
+    hint: Use `--refresh-package pluggy --refresh-package packaging` to refresh cached package data for this run
+    ");
+
+    // Direct references can contain credentials and cannot be passed to `--refresh-package`.
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["-P", "pluggy @ https://example.org/pluggy-1.4.0-py3-none-any.whl", "pytest"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--upgrade-package` is not supported by `uv tool run`
     ");
 }
 

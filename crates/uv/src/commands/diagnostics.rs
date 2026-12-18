@@ -9,10 +9,11 @@ use crate::commands::project::remove::DependencyNotFoundError;
 use crate::commands::project::run::RecursionLimitError;
 use crate::commands::python::install::InvalidUpgradeRequestError;
 use crate::commands::tool::NoExecutablesError;
-use crate::commands::tool::run::{ToolRunFlagError, ToolRunScriptError, ToolRunUsageError};
+use crate::commands::tool::run::{ToolRunScriptError, ToolRunUsageError};
 use crate::commands::tool::upgrade::ToolUpgradeError;
 use uv_build_commands::Error as BuildError;
 use uv_command_support::UvError;
+use uv_configuration::ToolRunFlagError;
 use uv_errors::{Hinted, Hints};
 
 /// Render the diagnostic and hints for each independent failure.

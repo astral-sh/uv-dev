@@ -5356,19 +5356,18 @@ pub struct ToolRunArgs {
 }
 
 impl ToolRunArgs {
-    /// Check explicit flags before merging settings shared with other commands.
-    pub fn maintenance_flags(&self) -> impl Iterator<Item = ToolRunFlag<'_>> {
+    /// Capture only explicit CLI requests, before merging configuration shared with other commands.
+    pub(crate) fn maintenance_flags(&self) -> impl Iterator<Item = ToolRunFlag> + '_ {
         let args = &self.installer;
         [
             args.upgrade.then_some(ToolRunFlag::Upgrade),
             (!args.upgrade_package.is_empty())
-                .then_some(ToolRunFlag::UpgradePackage(&args.upgrade_package)),
+                .then(|| ToolRunFlag::UpgradePackage(args.upgrade_package.clone())),
             (!args.upgrade_group.is_empty())
-                .then_some(ToolRunFlag::UpgradeGroup(&args.upgrade_group)),
+                .then(|| ToolRunFlag::UpgradeGroup(args.upgrade_group.clone())),
             args.reinstall.reinstall.then_some(ToolRunFlag::Reinstall),
-            (!args.reinstall.reinstall_package.is_empty()).then_some(
-                ToolRunFlag::ReinstallPackage(&args.reinstall.reinstall_package),
-            ),
+            (!args.reinstall.reinstall_package.is_empty())
+                .then(|| ToolRunFlag::ReinstallPackage(args.reinstall.reinstall_package.clone())),
         ]
         .into_iter()
         .flatten()
