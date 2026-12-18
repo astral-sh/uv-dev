@@ -6,20 +6,20 @@ use http::status::StatusCode;
 use http::{Extensions, Method};
 use itertools::Itertools;
 use rustls::{AlertDescription, Error as RustlsError};
-use tracing::{debug, trace};
+use tracing::{debug, trace, warn};
 use uv_reqwest::{Request, Response};
-use uv_reqwest_middleware::{Middleware, Next};
+use uv_reqwest_middleware::{ClientWithMiddleware, Middleware, Next, RequestBuilder};
 use uv_reqwest_retry::policies::ExponentialBackoff;
 use uv_reqwest_retry::{
-    RetryPolicy, RetryTransientMiddleware, Retryable, RetryableStrategy, default_on_request_error,
+    RetryCount, RetryDecision, RetryError, RetryPolicy, Retryable, default_on_request_error,
     default_on_request_success,
 };
 
 use uv_redacted::SafeUrl;
 
-use crate::{RequestBuilder, WrappedReqwestError};
+use crate::WrappedReqwestError;
 
-/// Passes the request method to the retry strategy.
+/// Run application retries around a whole middleware operation.
 pub(crate) struct UvRetryMiddleware(pub(crate) ExponentialBackoff);
 
 #[async_trait::async_trait]
@@ -30,70 +30,158 @@ impl Middleware for UvRetryMiddleware {
         extensions: &mut Extensions,
         next: Next<'_>,
     ) -> uv_reqwest_middleware::Result<Response> {
-        // RetryableStrategy::handle receives only the result, so carry this request's method
-        // into the strategy that classifies its errors.
-        let strategy = UvRetryableStrategy(request.method().clone());
-        RetryTransientMiddleware::new_with_policy_and_strategy(self.0, strategy)
-            .handle(request, extensions, next)
-            .await
+        let mut budget = RetryBudget::for_request(self.0, extensions);
+        let result = budget.send(request, extensions, next).await;
+        budget.finish(result)
     }
 }
 
-/// An extension over [`DefaultRetryableStrategy`] that logs transient request failures and
-/// adds additional retry cases.
-struct UvRetryableStrategy(Method);
+/// Spend reported by the streaming or cache operation that initiated this request.
+#[derive(Clone)]
+struct PriorRetries(u32);
 
-impl RetryableStrategy for UvRetryableStrategy {
-    fn handle(&self, res: &Result<Response, uv_reqwest_middleware::Error>) -> Option<Retryable> {
-        let retryable = match res {
-            Ok(success) => default_on_request_success(success),
-            Err(err) => retryable_on_request_failure_inner(err, Some(&self.0)),
-        };
+/// A single application request can visit several destinations. Only replaying
+/// a request after a transient failure spends its budget. Redirects, authentication
+/// challenges and transparent transport retries do not.
+pub(crate) struct RetryBudget {
+    policy: ExponentialBackoff,
+    started: SystemTime,
+    prior: u32,
+    retries: u32,
+}
 
-        // Log on transient errors
-        if retryable == Some(Retryable::Transient) {
-            match res {
-                Ok(response) => {
-                    debug!(
-                        "Transient request failure for: {}",
-                        SafeUrl::ref_cast(response.url())
-                    );
-                }
-                Err(err) => {
-                    let url = request_error_url(err);
-                    let redact = |message: &str| {
-                        url.map_or_else(|| message.to_owned(), |url| url.redact_in(message))
-                    };
-                    let context = iter::successors(err.source(), |&err| err.source())
-                        .map(|err| format!("  Caused by: {}", redact(&err.to_string())))
-                        .join("\n");
-                    let error = redact(&err.to_string());
-                    debug!(
-                        "Transient request failure for `{}`, retrying: {error}\n{context}",
-                        url.map_or_else(|| "unknown URL".to_owned(), ToString::to_string)
-                    );
-                }
+impl RetryBudget {
+    fn new(policy: ExponentialBackoff) -> Self {
+        Self {
+            policy,
+            started: SystemTime::now(),
+            prior: 0,
+            retries: 0,
+        }
+    }
+
+    pub(crate) fn for_request(policy: ExponentialBackoff, extensions: &mut Extensions) -> Self {
+        Self {
+            prior: extensions.remove::<PriorRetries>().map_or(0, |n| n.0),
+            ..Self::new(policy)
+        }
+    }
+
+    fn retry_delay(&self, retryable: Option<&Retryable>) -> Option<Duration> {
+        if retryable != Some(&Retryable::Transient) {
+            return None;
+        }
+        let now = SystemTime::now();
+        match self
+            .policy
+            .should_retry(self.started, self.prior + self.retries)
+        {
+            RetryDecision::DoNotRetry => None,
+            RetryDecision::Retry { execute_after } => {
+                Some(execute_after.duration_since(now).unwrap_or_default())
             }
         }
-        retryable
+    }
+
+    pub(crate) async fn send(
+        &mut self,
+        mut request: Request,
+        extensions: &mut Extensions,
+        next: Next<'_>,
+    ) -> uv_reqwest_middleware::Result<Response> {
+        loop {
+            let replay = request.try_clone();
+            let result = next.clone().run(request, extensions).await;
+            let Some(replay) = replay else {
+                return result;
+            };
+            let Some(delay) = self.retry_delay(classify(replay.method(), &result).as_ref()) else {
+                return result;
+            };
+            drop(result);
+            // Users can filter retry timing separately from uv's debug logs.
+            warn!(
+                target: "uv_reqwest_retry::middleware",
+                "Retry attempt #{}. Sleeping {delay:?} before the next attempt",
+                self.retries
+            );
+            tokio::time::sleep(delay).await;
+            self.retries += 1;
+            request = replay;
+        }
+    }
+
+    /// Report local retries once, including on failures between sends (such as an
+    /// invalid redirect) and deadlines that interrupt a retry in progress.
+    pub(crate) fn finish(
+        self,
+        result: uv_reqwest_middleware::Result<Response>,
+    ) -> uv_reqwest_middleware::Result<Response> {
+        match result {
+            Ok(mut response) => {
+                if self.retries > 0 {
+                    response
+                        .extensions_mut()
+                        .insert(RetryCount::new(self.retries));
+                }
+                Ok(response)
+            }
+            Err(err) => {
+                let error = match self.retries {
+                    0 => RetryError::Error(err),
+                    retries => RetryError::WithRetries { retries, err },
+                };
+                Err(uv_reqwest_middleware::Error::middleware(error))
+            }
+        }
     }
 }
 
-/// Per-request retry state and policy.
+fn classify(method: &Method, res: &uv_reqwest_middleware::Result<Response>) -> Option<Retryable> {
+    let retryable = match res {
+        Ok(success) => default_on_request_success(success),
+        Err(err) => retryable_on_request_failure_inner(err, Some(method)),
+    };
+
+    // Log on transient errors
+    if retryable == Some(Retryable::Transient) {
+        match res {
+            Ok(response) => {
+                debug!(
+                    "Transient request failure for: {}",
+                    SafeUrl::ref_cast(&response.diagnostic_url())
+                );
+            }
+            Err(err) => {
+                let url = request_error_url(err);
+                let redact = |message: &str| {
+                    url.map_or_else(|| message.to_owned(), |url| url.redact_in(message))
+                };
+                let context = iter::successors(err.source(), |&err| err.source())
+                    .map(|err| format!("  Caused by: {}", redact(&err.to_string())))
+                    .join("\n");
+                let error = redact(&err.to_string());
+                debug!(
+                    "Transient request failure for `{}`: {error}\n{context}",
+                    url.map_or_else(|| "unknown URL".to_owned(), ToString::to_string)
+                );
+            }
+        }
+    }
+    retryable
+}
+
+/// Outer retry state for operations that can fail while consuming a response body.
 pub struct RetryState {
-    retry_policy: ExponentialBackoff,
-    start_time: SystemTime,
-    total_retries: u32,
+    budget: RetryBudget,
     url: SafeUrl,
 }
 
 impl RetryState {
-    /// Initialize the [`RetryState`] and record the start time for the retry policy.
+    /// Start a retry budget for a download.
     pub fn start(retry_policy: ExponentialBackoff, url: impl Into<SafeUrl>) -> Self {
         Self {
-            retry_policy,
-            start_time: SystemTime::now(),
-            total_retries: 0,
+            budget: RetryBudget::new(retry_policy),
             url: url.into(),
         }
     }
@@ -102,55 +190,64 @@ impl RetryState {
     ///
     /// Includes retries reported by the HTTP middleware.
     pub(crate) fn total_retries(&self) -> u32 {
-        self.total_retries
+        self.budget.retries
     }
 
     /// The total duration from the first request to the (failure) of the last request.
     pub(crate) fn duration(&self) -> Result<Duration, SystemTimeError> {
-        self.start_time.elapsed()
+        self.budget.started.elapsed()
     }
 
-    /// Send a request and count any retries performed by the middleware.
+    /// Send with the budget left after earlier sends and body reads. Counts returned
+    /// by middleware are local to this send, so each retry is added only once.
     pub async fn send(
         &mut self,
-        request: RequestBuilder<'_>,
+        mut request: RequestBuilder,
     ) -> uv_reqwest_middleware::Result<Response> {
-        let result = request.send().await;
-        self.record_request_retries(result.as_ref());
-        result
+        self.seed(request.extensions());
+        self.record(request.send().await)
     }
 
-    /// Count middleware retries before invoking the callback with the updated [`RetryState`].
-    pub(crate) async fn handle_response<Payload, CallbackError, Callback>(
+    /// Execute a pre-built request against the same budget.
+    pub(crate) async fn execute(
         &mut self,
-        response: Response,
-        callback: Callback,
-    ) -> Result<Payload, CallbackError>
-    where
-        Callback: AsyncFnOnce(Response, &mut Self) -> Result<Payload, CallbackError>,
-    {
-        self.record_request_retries(Ok(&response));
-        callback(response, self).await
+        client: &ClientWithMiddleware,
+        request: Request,
+    ) -> uv_reqwest_middleware::Result<Response> {
+        let mut extensions = Extensions::new();
+        self.seed(&mut extensions);
+        self.record(
+            client
+                .execute_with_extensions(request, &mut extensions)
+                .await,
+        )
     }
 
-    /// Account for retries performed by the middleware before handling a response or error.
-    ///
-    /// Call once per request, including successful requests whose bodies may later fail.
-    fn record_request_retries(&mut self, result: Result<&Response, &uv_reqwest_middleware::Error>) {
-        let retries = match result {
+    fn seed(&self, extensions: &mut Extensions) {
+        if self.budget.retries > 0 {
+            extensions.insert(PriorRetries(self.budget.retries));
+        }
+    }
+
+    /// Count retries when headers or an error arrive, even if the body later fails.
+    fn record(
+        &mut self,
+        result: uv_reqwest_middleware::Result<Response>,
+    ) -> uv_reqwest_middleware::Result<Response> {
+        self.budget.retries += match &result {
             Ok(response) => response
                 .extensions()
-                .get::<uv_reqwest_retry::RetryCount>()
+                .get::<RetryCount>()
                 .map_or(0, |retries| retries.value()),
             Err(uv_reqwest_middleware::Error::Middleware(err)) => {
-                match err.downcast_ref::<uv_reqwest_retry::RetryError>() {
-                    Some(uv_reqwest_retry::RetryError::WithRetries { retries, .. }) => *retries,
-                    Some(uv_reqwest_retry::RetryError::Error(_)) | None => 0,
+                match err.downcast_ref::<RetryError>() {
+                    Some(RetryError::WithRetries { retries, .. }) => *retries,
+                    Some(RetryError::Error(_)) | None => 0,
                 }
             }
             Err(uv_reqwest_middleware::Error::Reqwest(_)) => 0,
         };
-        self.total_retries += retries;
+        result
     }
 
     /// Determines whether request should be retried.
@@ -166,29 +263,12 @@ impl RetryState {
         error_retries: u32,
     ) -> Option<Duration> {
         // If the middleware performed any retries, consider them in our budget.
-        self.total_retries += error_retries;
-        match retryable_on_request_failure(err) {
-            Some(Retryable::Transient) => {
-                // Capture `now` before calling the policy so that `execute_after`
-                // (computed from a `SystemTime::now()` inside the library) is always
-                // >= `now`, making `duration_since` reliable.
-                let now = SystemTime::now();
-                let retry_decision = self
-                    .retry_policy
-                    .should_retry(self.start_time, self.total_retries);
-                if let uv_reqwest_retry::RetryDecision::Retry { execute_after } = retry_decision {
-                    let duration = execute_after
-                        .duration_since(now)
-                        .unwrap_or_else(|_| Duration::default());
-
-                    self.total_retries += 1;
-                    return Some(duration);
-                }
-
-                None
-            }
-            Some(Retryable::Fatal) | None => None,
-        }
+        self.budget.retries += error_retries;
+        let delay = self
+            .budget
+            .retry_delay(retryable_on_request_failure(err).as_ref())?;
+        self.budget.retries += 1;
+        Some(delay)
     }
 
     /// Wait before retrying the request.
@@ -472,8 +552,8 @@ mod tests {
         assert!(error.is_request());
         assert!(retryable_on_request_failure(&error).is_none());
         let result = Err(uv_reqwest_middleware::Error::Reqwest(error));
-        assert!(UvRetryableStrategy(Method::POST).handle(&result).is_none());
-        assert!(UvRetryableStrategy(Method::HEAD).handle(&result) == Some(Retryable::Transient));
+        assert!(classify(&Method::POST, &result).is_none());
+        assert!(classify(&Method::HEAD, &result) == Some(Retryable::Transient));
         Ok(())
     }
 
@@ -493,7 +573,7 @@ mod tests {
             .send()
             .await?;
         assert!(matches!(
-            UvRetryableStrategy(Method::GET).handle(&Ok(response)),
+            classify(&Method::GET, &Ok(response)),
             Some(Retryable::Transient)
         ));
 
@@ -508,7 +588,7 @@ mod tests {
             .error_for_status()
             .expect_err("expected a 503 response");
         assert!(matches!(
-            UvRetryableStrategy(Method::GET).handle(&Err(err.into())),
+            classify(&Method::GET, &Err(err.into())),
             Some(Retryable::Transient)
         ));
 
@@ -528,9 +608,26 @@ mod tests {
                 err: err.into(),
             });
         assert!(matches!(
-            UvRetryableStrategy(Method::GET).handle(&Err(err)),
+            classify(&Method::GET, &Err(err)),
             Some(Retryable::Transient)
         ));
+
+        Mock::given(path("/simple"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("Location", "/private-path?opaque=private-query"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/private-path"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let response = Client::new()
+            .get(format!("{}/simple", server.uri()))
+            .send()
+            .await?;
+        assert!(classify(&Method::GET, &Ok(response)) == Some(Retryable::Transient));
 
         logs_assert(|lines| {
             let logs = lines.join("\n");
@@ -539,6 +636,8 @@ mod tests {
             assert!(logs.contains("sig=****&X-Amz-Signature=****"));
             assert!(!logs.contains("azure-secret"));
             assert!(!logs.contains("aws-secret"));
+            assert!(!logs.contains("private-path"));
+            assert!(!logs.contains("private-query"));
             Ok(())
         });
         Ok(())
@@ -567,8 +666,7 @@ mod tests {
                 .send()
                 .await;
 
-            let middleware_retry =
-                UvRetryableStrategy(Method::GET).handle(&response) == Some(Retryable::Transient);
+            let middleware_retry = classify(&Method::GET, &response) == Some(Retryable::Transient);
 
             let response = client
                 .get(format!("{}/{}", server.uri(), status))

@@ -1119,7 +1119,6 @@ async fn read_url_to_string(
     client: BaseClient,
 ) -> Result<String, RequirementsTxtParserError> {
     let response = client
-        .for_host(url)
         .get(url.clone())
         .send()
         .await

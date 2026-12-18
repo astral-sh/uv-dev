@@ -530,7 +530,6 @@ async fn fetch_and_find_matching_version(
     client: &BaseClient,
 ) -> Result<ResolvedVersion, Error> {
     let response = client
-        .for_host(&manifest_url)
         .get(manifest_url.clone())
         .send()
         .await
@@ -766,7 +765,6 @@ async fn download_and_unpack(
     let temp_dir = tempfile::tempdir_in(cache.bucket(CacheBucket::Binaries))?;
 
     let response = client
-        .for_host(&download_url)
         .get(download_url.clone())
         .send()
         .await
@@ -1323,7 +1321,7 @@ mod tests {
         let client = BaseClientBuilder::default()
             .build()
             .expect("failed to build base client");
-        let response = client.for_host(&url).get(url.clone()).send().await.unwrap();
+        let response = client.get(url.clone()).send().await.unwrap();
 
         let reqwest_err = response.bytes_stream().try_next().await.unwrap_err();
         assert!(reqwest_err.is_body() || reqwest_err.is_decode());

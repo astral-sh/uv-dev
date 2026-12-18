@@ -17,9 +17,10 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 use uv_cache::{Cache, CacheEntry};
 use uv_client::{
     BaseClientBuilder, CacheControl, CachedClient, CachedClientError, Connectivity,
-    DataWithCachePolicy, ErrorKind, FlatIndexClient, RetryState,
+    DataWithCachePolicy, ErrorKind, FlatIndexClient, RegistryClientBuilder, RetryState,
 };
 use uv_distribution_types::IndexUrl;
+use uv_redacted::SafeUrl;
 
 #[test_case(&[u8::MAX; 8]; "eight bytes")]
 #[test_case(&[u8::MAX; 32]; "thirty two bytes")]
@@ -36,7 +37,7 @@ async fn cached_text(
     control: CacheControl,
 ) -> Result<String> {
     let url = format!("{}/metadata", server.uri()).parse()?;
-    let request = client.uncached().for_host(&url).get(url).build()?;
+    let request = client.uncached().get(url).build()?;
     client
         .get_serde_with_retry(request, entry, control, async |response, _| {
             response.text().await
@@ -81,7 +82,7 @@ fn dispatch_and_http_errors_share_retry_budget() -> Result<()> {
     let cache = tempfile::tempdir()?;
     let entry = CacheEntry::new(cache.path(), "response");
     let url = format!("{}/metadata", server.uri()).parse()?;
-    let request = client.uncached().for_host(&url).get(url).build()?;
+    let request = client.uncached().get(url).build()?;
     let mut fetch = pin!(client.get_serde_with_retry(
         request,
         &entry,
@@ -113,8 +114,8 @@ fn dispatch_and_http_errors_share_retry_budget() -> Result<()> {
 async fn flat_indexes_with_sensitive_queries_are_cached_separately() -> Result<()> {
     let server = MockServer::start().await;
     let cache = Cache::temp()?.init().await?;
-    let client = CachedClient::new(BaseClientBuilder::default().build()?);
-    let flat_index = FlatIndexClient::new(&client, Connectivity::Online, &cache);
+    let client = RegistryClientBuilder::new(BaseClientBuilder::default(), cache.clone()).build()?;
+    let flat_index = FlatIndexClient::new(&client, &cache);
     let first = IndexUrl::parse(&format!("{}/flat?sig=first", server.uri()), None)?;
     let second = IndexUrl::parse(&format!("{}/flat?sig=second", server.uri()), None)?;
 
@@ -149,12 +150,12 @@ async fn flat_indexes_with_sensitive_queries_are_cached_separately() -> Result<(
     flat_index.fetch_all(std::iter::once(&second)).await?;
     server.verify().await;
 
-    let client = CachedClient::new(
-        BaseClientBuilder::default()
-            .connectivity(Connectivity::Offline)
-            .build()?,
-    );
-    let flat_index = FlatIndexClient::new(&client, Connectivity::Offline, &cache);
+    let client = RegistryClientBuilder::new(
+        BaseClientBuilder::default().connectivity(Connectivity::Offline),
+        cache.clone(),
+    )
+    .build()?;
+    let flat_index = FlatIndexClient::new(&client, &cache);
     let (entries, offline) = flat_index
         .fetch_all([&first, &second].into_iter())
         .await?
@@ -547,7 +548,7 @@ async fn assert_retry_budget(
             .build()?,
     );
     let url = server.uri().parse()?;
-    let request = client.uncached().for_host(&url).get(url).build()?;
+    let request = client.uncached().get(url).build()?;
     let callback_retries = RefCell::new(Vec::new());
     let callback = async |response: Response, retry_state: &mut RetryState| {
         response.bytes().await.map_err(io::Error::other)?;
@@ -627,8 +628,8 @@ async fn send_counts_middleware_retries(network_error: bool) -> Result<()> {
         .retries(2)
         .no_retry_delay(true)
         .build()?;
-    let url = server.uri().parse()?;
-    let request = client.for_host(&url).get(url.clone());
+    let url = SafeUrl::parse(&server.uri())?;
+    let request = client.get(url.clone());
     let mut retry_state = RetryState::start(client.retry_policy(), url);
     let result = retry_state.send(request).await;
     assert_eq!(result.is_err(), network_error);
@@ -646,7 +647,7 @@ async fn send_counts_middleware_retries(network_error: bool) -> Result<()> {
 #[tokio::test]
 async fn revalidation_http_errors_share_retry_budget() -> Result<()> {
     let server = MockServer::start().await;
-    let url = format!("{}/metadata", server.uri()).parse()?;
+    let url = SafeUrl::parse(&format!("{}/metadata", server.uri()))?;
     let client = CachedClient::new(
         BaseClientBuilder::default()
             .retries(2)
@@ -666,7 +667,7 @@ async fn revalidation_http_errors_share_retry_budget() -> Result<()> {
         )
         .mount(&server)
         .await;
-    let request = client.uncached().for_host(&url).get(url.clone()).build()?;
+    let request = client.uncached().get(url.clone()).build()?;
     let result = client
         .get_serde_with_retry(
             request,
@@ -685,7 +686,7 @@ async fn revalidation_http_errors_share_retry_budget() -> Result<()> {
         .expect(3)
         .mount(&server)
         .await;
-    let request = client.uncached().for_host(&url).get(url).build()?;
+    let request = client.uncached().get(url).build()?;
     let result = client
         .get_serde_with_retry(
             request,
@@ -697,5 +698,95 @@ async fn revalidation_http_errors_share_retry_budget() -> Result<()> {
 
     assert_matches!(result, Err(CachedClientError::Client(_)));
     server.verify().await;
+    Ok(())
+}
+
+/// A failure reading a redirected body spends the last retry on a full
+/// restart. A 503 during that restart must reach the caller immediately.
+#[test_case(false; "cached")]
+#[test_case(true; "forced refresh")]
+#[tokio::test]
+async fn body_restart_limits_middleware_retries(skip_cache: bool) -> Result<()> {
+    let server = MockServer::start().await;
+    Mock::given(path("/simple"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "/download"))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(path("/download"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Content-Encoding", "gzip")
+                .set_body_bytes(b"broken gzip"),
+        )
+        .expect(1)
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/download"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let cache = Cache::temp()?;
+    let dir = tempfile::tempdir()?;
+    let entry = CacheEntry::new(dir.path(), "metadata");
+    let builder = BaseClientBuilder::default().no_retry_delay(true).retries(1);
+    let registry = RegistryClientBuilder::new(builder, cache).build()?;
+    let client = registry.cached_client();
+    let url = SafeUrl::parse(&server.uri())?.join("/simple")?;
+    let request = client.uncached().get(url).build()?;
+    let read = async |response: Response, _: &mut RetryState| response.text().await;
+
+    let result = if skip_cache {
+        client
+            .skip_cache_with_retry(request, &entry, CacheControl::None, read)
+            .await
+    } else {
+        client
+            .get_serde_with_retry(request, &entry, CacheControl::None, read)
+            .await
+    };
+    assert_matches!(result, Err(CachedClientError::Client(err)) if err.retries() == 1);
+    Ok(())
+}
+
+/// A 304 without a matching payload requires a full GET. Retries spent
+/// obtaining the 304 still count toward fetching that replacement.
+#[tokio::test]
+async fn unusable_not_modified_retains_retry_count() -> Result<()> {
+    let server = MockServer::start().await;
+    let requests = AtomicUsize::new(0);
+    Mock::given(method("GET"))
+        .respond_with(move |_: &Request| {
+            let status = match requests.fetch_add(1, Ordering::Relaxed) {
+                1 => 304,
+                _ => 503,
+            };
+            ResponseTemplate::new(status)
+        })
+        .expect(3)
+        .mount(&server)
+        .await;
+
+    let client = CachedClient::new(
+        BaseClientBuilder::default()
+            .retries(1)
+            .no_retry_delay(true)
+            .build()?,
+    );
+    let dir = tempfile::tempdir()?;
+    let entry = CacheEntry::new(dir.path(), "metadata");
+    let request = client
+        .uncached()
+        .get(SafeUrl::parse(&server.uri())?)
+        .build()?;
+    let result = client
+        .get_serde_with_retry(request, &entry, CacheControl::None, async |response, _| {
+            response.text().await
+        })
+        .await;
+    assert_matches!(result, Err(CachedClientError::Client(err)) if err.retries() == 1);
     Ok(())
 }

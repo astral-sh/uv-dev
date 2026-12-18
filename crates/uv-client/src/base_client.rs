@@ -1,28 +1,23 @@
+mod artifact;
+
 use std::env;
 use std::fmt::{Debug, Write};
 use std::num::ParseIntError;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTimeError};
 
-use anyhow::{Chain, anyhow};
-use http::header::{
-    AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, LOCATION,
-    PROXY_AUTHORIZATION, REFERER, TRANSFER_ENCODING, WWW_AUTHENTICATE,
-};
-use http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use anyhow::Chain;
+use http::Extensions;
 use thiserror::Error;
 use tracing::{debug, warn};
-use url::ParseError;
-use uv_reqwest::{
-    Certificate, Client, ClientBuilder, NoProxy, Proxy, Request, Response, multipart,
-};
-use uv_reqwest_middleware::{ClientWithMiddleware, Middleware, Next};
+use uv_reqwest::{Certificate, Client, ClientBuilder, NoProxy, Proxy, Request, Response};
+use uv_reqwest_middleware::{ClientWithMiddleware, Middleware, Next, RequestBuilder};
 use uv_reqwest_retry::Jitter;
 use uv_reqwest_retry::policies::ExponentialBackoff;
 
 use uv_auth::{
-    AuthMiddleware, Credentials, CredentialsCache, CredentialsFromUrlError, CredentialsPrompt,
-    Indexes, RealmRef,
+    AuthMiddleware, AuthenticatedListing, Credentials, CredentialsCache, CredentialsFromUrlError,
+    CredentialsPrompt, IndexSession, Indexes,
 };
 use uv_configuration::ProxyUrlKind;
 use uv_configuration::{Concurrency, KeyringProviderType, ProxyUrl, TrustedHost};
@@ -34,7 +29,6 @@ use uv_platform::{LinuxDistributionId, LinuxOsRelease};
 use uv_platform_tags::Platform;
 use uv_preview::{Preview, PreviewFeature};
 use uv_redacted::SafeUrl;
-use uv_redacted::SafeUrlError;
 use uv_redacted::policy::SerializationPolicy;
 use uv_static::EnvVars;
 use uv_threads::min_stack_size;
@@ -43,6 +37,7 @@ use uv_warnings::warn_user_once_with_chain;
 
 use crate::linehaul::LineHaul;
 use crate::middleware::{AzureStorageMiddleware, OfflineMiddleware, StatusCodeMiddleware};
+use crate::retry::RetryBudget;
 use crate::tls::{Certificates, read_identity};
 use crate::{Connectivity, MetadataRangeRequest, RetriableError, RetryState, UvRetryMiddleware};
 
@@ -191,10 +186,6 @@ pub struct BaseClientBuilder<'a> {
     https_proxy: Option<ProxyUrl>,
     no_proxy: Option<Vec<String>>,
     redirect_policy: RedirectPolicy,
-    /// Whether credentials should be propagated during cross-origin redirects.
-    ///
-    /// A policy allowing propagation is insecure and should only be available for test code.
-    cross_origin_credential_policy: CrossOriginCredentialsPolicy,
     /// Optional custom reqwest client to use instead of creating a new one.
     custom_client: Option<Client>,
     /// uv subcommand in which this client is being used
@@ -243,27 +234,15 @@ impl Drop for CacheReadRuntime {
     }
 }
 
-/// The policy for handling HTTP redirects.
 #[derive(Debug, Default, Clone, Copy)]
-pub enum RedirectPolicy {
-    /// Use reqwest's built-in redirect handling. This bypasses our custom middleware
-    /// on redirect.
+enum RedirectPolicy {
+    /// Authenticate and retry the requested URL.
     #[default]
-    BypassMiddleware,
-    /// Handle redirects manually, re-triggering our custom middleware for each request.
-    RetriggerMiddleware,
-    /// No redirect for non-cloneable (e.g., streaming) requests with custom redirect logic.
-    NoRedirect,
-}
-
-impl RedirectPolicy {
-    fn reqwest_policy(self) -> uv_reqwest::redirect::Policy {
-        match self {
-            Self::BypassMiddleware => uv_reqwest::redirect::Policy::default(),
-            Self::RetriggerMiddleware => uv_reqwest::redirect::Policy::none(),
-            Self::NoRedirect => uv_reqwest::redirect::Policy::none(),
-        }
-    }
+    Standard,
+    /// Authenticate and retry each destination in the chain independently.
+    Registry,
+    /// Return redirects to the caller.
+    Manual,
 }
 
 /// A list of user-defined middlewares to be applied to the client.
@@ -303,7 +282,6 @@ impl Default for BaseClientBuilder<'_> {
             https_proxy: None,
             no_proxy: None,
             redirect_policy: RedirectPolicy::default(),
-            cross_origin_credential_policy: CrossOriginCredentialsPolicy::Secure,
             custom_client: None,
             subcommand: None,
             client_name: None,
@@ -340,11 +318,8 @@ impl<'a> BaseClientBuilder<'a> {
         self.preview
     }
 
-    /// Use a custom reqwest client instead of creating a new one.
-    ///
-    /// This allows you to provide your own reqwest client with custom configuration.
-    /// Note that some configuration options from this builder will still be applied
-    /// to the client via middleware.
+    /// Use the supplied transport and its TLS configuration for every destination.
+    /// uv still applies its connectivity, authentication, retry and redirect middleware.
     #[must_use]
     pub fn custom_client(mut self, client: Client) -> Self {
         self.custom_client = Some(client);
@@ -486,21 +461,16 @@ impl<'a> BaseClientBuilder<'a> {
         self
     }
 
+    /// Return redirect responses to the caller.
     #[must_use]
-    pub fn redirect(mut self, policy: RedirectPolicy) -> Self {
-        self.redirect_policy = policy;
+    pub fn no_redirect(mut self) -> Self {
+        self.redirect_policy = RedirectPolicy::Manual;
         self
     }
 
-    /// Allows credentials to be propagated on cross-origin redirects.
-    ///
-    /// WARNING: This should only be available for tests. In production code, propagating credentials
-    /// during cross-origin redirects can lead to security vulnerabilities including credential
-    /// leakage to untrusted domains.
-    #[cfg(test)]
     #[must_use]
-    pub(crate) fn allow_cross_origin_credentials(mut self) -> Self {
-        self.cross_origin_credential_policy = CrossOriginCredentialsPolicy::Insecure;
+    pub(crate) fn registry_redirects(mut self) -> Self {
+        self.redirect_policy = RedirectPolicy::Registry;
         self
     }
 
@@ -566,62 +536,46 @@ impl<'a> BaseClientBuilder<'a> {
             }
         };
 
-        // Wrap in any relevant middleware and handle connectivity.
-        let client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(raw_client.clone()),
-            redirect_policy: self.redirect_policy,
-            cross_origin_credentials_policy: self.cross_origin_credential_policy,
-        };
-        let dangerous_client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(raw_dangerous_client.clone()),
-            redirect_policy: self.redirect_policy,
-            cross_origin_credentials_policy: self.cross_origin_credential_policy,
-        };
-
-        Ok(BaseClient {
-            connectivity: self.connectivity,
-            allow_insecure_host: self.allow_insecure_host.clone(),
-            retries: self.retries,
-            no_retry_delay: self.no_retry_delay,
-            client,
+        Ok(self.wrap(
             raw_client,
-            dangerous_client,
             raw_dangerous_client,
-            read_timeout: self.read_timeout,
-            connect_timeout: self.connect_timeout,
-            credentials_cache: self.credentials_cache.clone(),
             certificate_source,
-            cache_read_runtime: self.cache_read_runtime.clone(),
-        })
+            self.read_timeout,
+        ))
     }
 
-    /// Share the underlying client between two different middleware configurations.
+    /// Share connection pools between clients with different middleware configurations.
     pub(crate) fn wrap_existing(&self, existing: &BaseClient) -> BaseClient {
-        // Wrap in any relevant middleware and handle connectivity.
-        let client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(existing.raw_client.clone()),
-            redirect_policy: self.redirect_policy,
-            cross_origin_credentials_policy: self.cross_origin_credential_policy,
-        };
-        let dangerous_client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(existing.raw_dangerous_client.clone()),
-            redirect_policy: self.redirect_policy,
-            cross_origin_credentials_policy: self.cross_origin_credential_policy,
-        };
+        self.wrap(
+            existing.transport.secure.clone(),
+            existing.transport.insecure.clone(),
+            existing.certificate_source,
+            existing.read_timeout,
+        )
+    }
 
-        BaseClient {
-            connectivity: self.connectivity,
+    fn wrap(
+        &self,
+        secure: Client,
+        insecure: Client,
+        certificate_source: CertificateSource,
+        read_timeout: Duration,
+    ) -> BaseClient {
+        let transport = Arc::new(Transport {
+            secure,
+            insecure,
             allow_insecure_host: self.allow_insecure_host.clone(),
+        });
+        let client = self.middleware_client(&transport);
+        BaseClient {
+            client,
+            transport,
+            connectivity: self.connectivity,
             retries: self.retries,
             no_retry_delay: self.no_retry_delay,
-            client,
-            dangerous_client,
-            raw_client: existing.raw_client.clone(),
-            raw_dangerous_client: existing.raw_dangerous_client.clone(),
-            read_timeout: existing.read_timeout,
-            connect_timeout: existing.connect_timeout,
-            credentials_cache: existing.credentials_cache.clone(),
-            certificate_source: existing.certificate_source,
+            read_timeout,
+            credentials_cache: self.credentials_cache.clone(),
+            certificate_source,
             cache_read_runtime: self.cache_read_runtime.clone(),
         }
     }
@@ -656,7 +610,6 @@ impl<'a> BaseClientBuilder<'a> {
             connect_timeout,
             custom_certs.clone(),
             Security::Secure,
-            self.redirect_policy,
         )?;
 
         // Create an insecure client that accepts invalid certificates.
@@ -666,7 +619,6 @@ impl<'a> BaseClientBuilder<'a> {
             connect_timeout,
             custom_certs,
             Security::Insecure,
-            self.redirect_policy,
         )?;
 
         Ok((raw_client, raw_dangerous_client, certificate_source))
@@ -679,16 +631,16 @@ impl<'a> BaseClientBuilder<'a> {
         connect_timeout: Duration,
         custom_certs: Option<Vec<Certificate>>,
         security: Security,
-        redirect_policy: RedirectPolicy,
     ) -> Result<Client, ClientBuildError> {
         // Configure the builder.
         let client_builder = ClientBuilder::new()
             .http1_title_case_headers()
             .user_agent(user_agent)
+            // An index or artifact URL can contain a signature in the query string.
+            .referer(false)
             .pool_max_idle_per_host(20)
             .read_timeout(read_timeout)
-            .connect_timeout(connect_timeout)
-            .redirect(redirect_policy.reqwest_policy());
+            .connect_timeout(connect_timeout);
 
         let client_builder = if self.preview.is_enabled(PreviewFeature::Http2KeepAlive) {
             client_builder
@@ -701,7 +653,7 @@ impl<'a> BaseClientBuilder<'a> {
         // If necessary, accept invalid certificates.
         let client_builder = match security {
             Security::Secure => client_builder,
-            Security::Insecure => client_builder.danger_accept_invalid_certs(true),
+            Security::Insecure => client_builder.tls_danger_accept_invalid_origin_certs(true),
         };
 
         // Workspace tests can enable every client feature. Keep uv on the system
@@ -773,82 +725,90 @@ impl<'a> BaseClientBuilder<'a> {
         client_builder.build().map_err(Into::into)
     }
 
-    fn apply_middleware(&self, client: Client) -> ClientWithMiddleware {
+    pub(crate) fn wrap_without_redirects(self, existing: &BaseClient) -> ClientWithMiddleware {
+        self.no_redirect().middleware_client(&existing.transport)
+    }
+
+    fn middleware_client(&self, transport: &Arc<Transport>) -> ClientWithMiddleware {
+        let builder = uv_reqwest_middleware::ClientBuilder::new(transport.secure.clone());
         match self.connectivity {
+            Connectivity::Offline => builder.with(OfflineMiddleware),
             Connectivity::Online => {
-                let mut client = uv_reqwest_middleware::ClientBuilder::new(client);
-
-                // Avoid uncloneable errors with a streaming body during publish.
-                if self.retries > 0 {
-                    client = client.with(UvRetryMiddleware(self.retry_policy()));
-                }
-
-                // When supplied, add the extra middleware.
-                if let Some(extra_middleware) = &self.extra_middleware {
-                    for middleware in &extra_middleware.0 {
-                        client = client.with_arc(middleware.clone());
+                let retries = (self.retries > 0).then(|| self.retry_policy());
+                let redirects = |retries| FollowRedirects {
+                    client: transport.secure.clone(),
+                    policy: self.redirect_policy,
+                    indexes: matches!(self.redirect_policy, RedirectPolicy::Registry)
+                        .then(|| self.indexes.clone()),
+                    retries,
+                };
+                let builder = match self.redirect_policy {
+                    RedirectPolicy::Registry => {
+                        self.apply_middleware(builder.with(redirects(retries)))
                     }
-                }
-
-                client = client.with(AzureStorageMiddleware {
-                    preview: self.preview,
-                });
-
-                // Initialize the authentication middleware to set headers.
-                match self.auth_integration {
-                    AuthIntegration::Default => {
-                        let auth_middleware = AuthMiddleware::new()
-                            .with_cache_arc(self.credentials_cache.clone())
-                            .with_indexes(self.indexes.clone())
-                            .with_keyring(self.keyring.to_provider())
-                            .with_credentials_prompt(self.credentials_prompt.clone())
-                            .with_preview(self.preview);
-                        client = client.with(auth_middleware);
+                    RedirectPolicy::Standard | RedirectPolicy::Manual => {
+                        let builder = match retries {
+                            Some(policy) => builder.with(UvRetryMiddleware(policy)),
+                            None => builder,
+                        };
+                        self.apply_middleware(builder).with(redirects(None))
                     }
-                    AuthIntegration::OnlyAuthenticated => {
-                        let auth_middleware = AuthMiddleware::new()
-                            .with_cache_arc(self.credentials_cache.clone())
-                            .with_indexes(self.indexes.clone())
-                            .with_keyring(self.keyring.to_provider())
-                            .with_credentials_prompt(self.credentials_prompt.clone())
-                            .with_preview(self.preview)
-                            .with_only_authenticated(true);
-                        client = client.with(auth_middleware);
-                    }
-                    AuthIntegration::NoAuthMiddleware => {
-                        // The downstream code uses custom auth logic.
-                    }
-                }
-
-                // Check responses before the auth middleware caches credentials.
-                client.with(StatusCodeMiddleware).build()
+                };
+                builder.with_arc(transport.clone())
             }
-            Connectivity::Offline => uv_reqwest_middleware::ClientBuilder::new(client)
-                .with(OfflineMiddleware)
-                .build(),
         }
+        .build()
+    }
+
+    fn apply_middleware(
+        &self,
+        mut client: uv_reqwest_middleware::ClientBuilder,
+    ) -> uv_reqwest_middleware::ClientBuilder {
+        // When supplied, add the extra middleware.
+        if let Some(extra_middleware) = &self.extra_middleware {
+            for middleware in &extra_middleware.0 {
+                client = client.with_arc(middleware.clone());
+            }
+        }
+
+        client = client.with(AzureStorageMiddleware {
+            preview: self.preview,
+        });
+
+        // Initialize the authentication middleware to set headers.
+        match self.auth_integration {
+            AuthIntegration::Default | AuthIntegration::OnlyAuthenticated => {
+                let auth_middleware = AuthMiddleware::new()
+                    .with_cache_arc(self.credentials_cache.clone())
+                    .with_indexes(self.indexes.clone())
+                    .with_keyring(self.keyring.to_provider())
+                    .with_credentials_prompt(self.credentials_prompt.clone())
+                    .with_preview(self.preview)
+                    .with_only_authenticated(matches!(
+                        self.auth_integration,
+                        AuthIntegration::OnlyAuthenticated
+                    ));
+                client = client.with(auth_middleware);
+            }
+            AuthIntegration::NoAuthMiddleware => {
+                // The downstream code uses custom auth logic.
+            }
+        }
+
+        // Check responses before the auth middleware caches credentials.
+        client.with(StatusCodeMiddleware)
     }
 }
 
-/// A base client for HTTP requests
+/// A base client for HTTP requests.
 #[derive(Debug, Clone)]
 pub struct BaseClient {
-    /// The underlying HTTP client that enforces valid certificates.
-    client: RedirectClientWithMiddleware,
-    /// The underlying HTTP client that accepts invalid certificates.
-    dangerous_client: RedirectClientWithMiddleware,
-    /// The HTTP client without middleware.
-    raw_client: Client,
-    /// The HTTP client that accepts invalid certificates without middleware.
-    raw_dangerous_client: Client,
+    client: ClientWithMiddleware,
+    transport: Arc<Transport>,
     /// The connectivity mode to use.
     connectivity: Connectivity,
     /// Configured client read timeout.
     read_timeout: Duration,
-    /// Configured client connect timeout.
-    connect_timeout: Duration,
-    /// Hosts that are trusted to use the insecure client.
-    allow_insecure_host: Vec<TrustedHost>,
     /// The number of retries to attempt on transient errors.
     retries: u32,
     /// Whether to disable retry delays (for testing).
@@ -916,42 +876,27 @@ impl BaseClient {
         self.cache_read_runtime.get()
     }
 
-    /// Adapt to libraries that share one [`ClientWithMiddleware`] across multiple hosts.
-    pub fn for_all_hosts(&self) -> ClientWithMiddleware {
-        if self.allow_insecure_host.is_empty() {
-            return self.client.raw_client().clone();
-        }
-        uv_reqwest_middleware::ClientBuilder::new(self.raw_client.clone())
-            .with(PerHostClient(self.clone()))
-            .build()
+    /// The client to pass to libraries that accept a [`ClientWithMiddleware`].
+    pub fn middleware_client(&self) -> &ClientWithMiddleware {
+        &self.client
     }
 
-    /// Selects the appropriate client based on the host's trustworthiness.
-    pub fn for_host(&self, url: &SafeUrl) -> &RedirectClientWithMiddleware {
-        if self.disable_ssl(url) {
-            &self.dangerous_client
-        } else {
-            &self.client
-        }
+    pub fn get<P: SerializationPolicy>(&self, url: SafeUrl<P>) -> RequestBuilder {
+        self.client.get(url.into_unsafe_url())
     }
 
-    /// Executes a request, applying redirect policy.
-    pub(crate) async fn execute(&self, req: Request) -> uv_reqwest_middleware::Result<Response> {
-        let client = self.for_host(&SafeUrl::from_url(req.url().clone()));
-        client.execute(req).await
+    pub fn post<P: SerializationPolicy>(&self, url: SafeUrl<P>) -> RequestBuilder {
+        self.client.post(url.into_unsafe_url())
     }
 
-    /// Returns `true` if the host is trusted to use the insecure client.
-    fn disable_ssl(&self, url: &SafeUrl) -> bool {
-        self.allow_insecure_host
-            .iter()
-            .any(|allow_insecure_host| allow_insecure_host.matches(url))
+    pub(crate) fn head<P: SerializationPolicy>(&self, url: SafeUrl<P>) -> RequestBuilder {
+        self.client.head(url.into_unsafe_url())
     }
 
     /// Return the [`GitHttpSettings`] for fetching from the given URL.
     pub fn git_http_settings(&self, url: &SafeUrl) -> GitHttpSettings {
         GitHttpSettings::default()
-            .with_disabled_ssl(self.disable_ssl(url))
+            .with_disabled_ssl(self.transport.disable_ssl(url))
             .with_offline(self.connectivity().is_offline())
     }
 
@@ -970,7 +915,7 @@ impl BaseClient {
         retry_policy(self.retries, self.no_retry_delay)
     }
 
-    pub(crate) fn credentials_cache(&self) -> &CredentialsCache {
+    pub(crate) fn credentials_cache(&self) -> &Arc<CredentialsCache> {
         &self.credentials_cache
     }
 
@@ -980,345 +925,122 @@ impl BaseClient {
 
     /// The reqwest client without middleware.
     ///
-    /// This strips important features such as retries and authenticating. Only use when passing
-    /// a middleware-enabled client isn't possible.
+    /// For libraries that require a [`uv_reqwest::Client`]. uv's offline mode, authentication,
+    /// application retries and per-host TLS exceptions require [`Self::middleware_client`].
     pub fn raw_client(&self) -> &Client {
-        &self.raw_client
+        &self.transport.secure
     }
 }
 
-/// Select the TLS policy once the library has built the request and we know its destination.
-struct PerHostClient(BaseClient);
+struct FollowRedirects {
+    indexes: Option<Indexes>,
+    client: Client,
+    policy: RedirectPolicy,
+    retries: Option<ExponentialBackoff>,
+}
 
 #[async_trait::async_trait]
-impl Middleware for PerHostClient {
+impl Middleware for FollowRedirects {
     async fn handle(
         &self,
         request: Request,
         extensions: &mut Extensions,
+        next: Next<'_>,
+    ) -> uv_reqwest_middleware::Result<Response> {
+        let execution = self.client.execution(request);
+        let execution = match self.policy {
+            RedirectPolicy::Standard => execution,
+            RedirectPolicy::Registry => execution
+                .redirect(uv_reqwest::redirect::Policy::registry())
+                .transport_read_timeout_only(),
+            RedirectPolicy::Manual => execution.redirect(uv_reqwest::redirect::Policy::none()),
+        };
+        let mut sender = MiddlewareSender {
+            next,
+            retries: self
+                .retries
+                .map(|policy| RetryBudget::for_request(policy, extensions)),
+            first: Some(extensions),
+            session: self.indexes.as_ref().map(IndexSession::new),
+        };
+        let result = execution.send(&mut sender).await;
+        match sender.retries {
+            Some(budget) => budget.finish(result),
+            None => result,
+        }
+    }
+}
+
+struct MiddlewareSender<'a> {
+    session: Option<IndexSession<'a>>,
+    next: Next<'a>,
+    first: Option<&'a mut Extensions>,
+    retries: Option<RetryBudget>,
+}
+
+impl uv_reqwest::HopSender for MiddlewareSender<'_> {
+    type Error = uv_reqwest_middleware::Error;
+
+    fn shares_credential_scope(&self, redirect: uv_reqwest::redirect::Redirect<'_>) -> bool {
+        self.session.as_ref().is_none_or(|session| {
+            session.shares_credential_scope(
+                SafeUrl::ref_cast(redirect.from),
+                SafeUrl::ref_cast(redirect.to),
+            )
+        })
+    }
+
+    async fn send(&mut self, request: Request) -> Result<Response, Self::Error> {
+        // Only the first destination sees caller extensions or returns updates.
+        // A redirect gets fresh extension state and shares the chain's retry budget.
+        let mut fresh = Extensions::new();
+        let extensions = self.first.take().unwrap_or(&mut fresh);
+        let _hop = self
+            .session
+            .as_mut()
+            .and_then(|session| session.prepare(&request, extensions));
+        let next = self.next.clone();
+        match &mut self.retries {
+            Some(budget) => budget.send(request, extensions, next).await,
+            None => next.run(request, extensions).await,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Transport {
+    secure: Client,
+    insecure: Client,
+    allow_insecure_host: Vec<TrustedHost>,
+}
+
+impl Transport {
+    fn disable_ssl(&self, url: &SafeUrl) -> bool {
+        self.allow_insecure_host
+            .iter()
+            .any(|host| host.matches(url))
+    }
+}
+
+#[async_trait::async_trait]
+impl Middleware for Transport {
+    async fn handle(
+        &self,
+        request: Request,
+        _extensions: &mut Extensions,
         _next: Next<'_>,
     ) -> uv_reqwest_middleware::Result<Response> {
-        // TODO(konsti): There's still a gap here: If you use `--allow-insecure-host` with a
-        // sigstore domain, and then sigstore redirects you to another domain, we'll also not
-        // validate the cert for that domain. That does however require an unlikely event
-        // sequence, namely using `--allow-insecure-host` with a sigstore domain, sigstore doing
-        // a redirect and then only the second connection being attacked, while the first
-        // `--allow-insecure-host` was fine.
-        self.0
-            .for_host(SafeUrl::ref_cast(request.url()))
-            .raw_client()
-            .execute_with_extensions(request, extensions)
-            .await
-    }
-}
-
-/// Wrapper around [`ClientWithMiddleware`] that manages redirects.
-#[derive(Debug, Clone)]
-pub struct RedirectClientWithMiddleware {
-    client: ClientWithMiddleware,
-    redirect_policy: RedirectPolicy,
-    /// Whether credentials should be preserved during cross-origin redirects.
-    ///
-    /// WARNING: This should only be available for tests. In production code, preserving credentials
-    /// during cross-origin redirects can lead to security vulnerabilities including credential
-    /// leakage to untrusted domains.
-    cross_origin_credentials_policy: CrossOriginCredentialsPolicy,
-}
-
-impl RedirectClientWithMiddleware {
-    /// Convenience method to make a `GET` request to a URL.
-    pub fn get<P: SerializationPolicy>(&self, url: SafeUrl<P>) -> RequestBuilder<'_> {
-        RequestBuilder::new(self.client.get(url.into_unsafe_url()), self)
-    }
-
-    /// Convenience method to make a `POST` request to a URL.
-    pub fn post<P: SerializationPolicy>(&self, url: SafeUrl<P>) -> RequestBuilder<'_> {
-        RequestBuilder::new(self.client.post(url.into_unsafe_url()), self)
-    }
-
-    /// Convenience method to make a `HEAD` request to a URL.
-    pub(crate) fn head<P: SerializationPolicy>(&self, url: SafeUrl<P>) -> RequestBuilder<'_> {
-        RequestBuilder::new(self.client.head(url.into_unsafe_url()), self)
-    }
-
-    /// Executes a request, applying the redirect policy.
-    async fn execute(&self, req: Request) -> uv_reqwest_middleware::Result<Response> {
-        match self.redirect_policy {
-            RedirectPolicy::BypassMiddleware => self.client.execute(req).await,
-            RedirectPolicy::RetriggerMiddleware => self.execute_with_redirect_handling(req).await,
-            RedirectPolicy::NoRedirect => self.client.execute(req).await,
+        let client = if self.disable_ssl(SafeUrl::ref_cast(request.url())) {
+            &self.insecure
+        } else {
+            &self.secure
+        };
+        let listing = AuthenticatedListing::for_request(&request);
+        let mut response = client.execute(request).await?;
+        if let Some(listing) = listing {
+            listing.attach(&mut response);
         }
-    }
-
-    /// Executes a request. If the response is a redirect (one of HTTP 301, 302, 303, 307, or 308), the
-    /// request is executed again with the redirect location URL (up to a maximum number of
-    /// redirects).
-    ///
-    /// Unlike the built-in reqwest redirect policies, this sends the redirect request through the
-    /// entire middleware pipeline again.
-    ///
-    /// See RFC 7231 7.1.2 <https://www.rfc-editor.org/rfc/rfc7231#section-7.1.2> for details on
-    /// redirect semantics.
-    async fn execute_with_redirect_handling(
-        &self,
-        req: Request,
-    ) -> uv_reqwest_middleware::Result<Response> {
-        let mut request = req;
-        let mut redirects = 0;
-        let max_redirects = DEFAULT_MAX_REDIRECTS;
-
-        loop {
-            let result = self
-                .client
-                .execute(request.try_clone().expect("HTTP request must be cloneable"))
-                .await;
-            let Ok(response) = result else {
-                return result;
-            };
-
-            if redirects >= max_redirects {
-                return Ok(response);
-            }
-
-            let Some(redirect_request) =
-                request_into_redirect(request, &response, self.cross_origin_credentials_policy)?
-            else {
-                return Ok(response);
-            };
-
-            redirects += 1;
-            request = redirect_request;
-        }
-    }
-
-    pub fn raw_client(&self) -> &ClientWithMiddleware {
-        &self.client
-    }
-}
-
-impl From<RedirectClientWithMiddleware> for ClientWithMiddleware {
-    fn from(item: RedirectClientWithMiddleware) -> Self {
-        item.client
-    }
-}
-
-/// Check if this is should be a redirect and, if so, return a new redirect request.
-///
-/// This implementation is based on the [`reqwest`] crate redirect implementation.
-/// It takes ownership of the original [`Request`] and mutates it to create the new
-/// redirect [`Request`].
-fn request_into_redirect(
-    mut req: Request,
-    res: &Response,
-    cross_origin_credentials_policy: CrossOriginCredentialsPolicy,
-) -> uv_reqwest_middleware::Result<Option<Request>> {
-    let original_req_url = SafeUrl::from_url(req.url().clone());
-    let status = res.status();
-    let should_redirect = match status {
-        StatusCode::MOVED_PERMANENTLY
-        | StatusCode::FOUND
-        | StatusCode::TEMPORARY_REDIRECT
-        | StatusCode::PERMANENT_REDIRECT => true,
-        StatusCode::SEE_OTHER => {
-            // Per RFC 7231, HTTP 303 is intended for the user agent
-            // to perform a GET or HEAD request to the redirect target.
-            // Historically, some browsers also changed method from POST
-            // to GET on 301 or 302, but this is not required by RFC 7231
-            // and was not intended by the HTTP spec.
-            *req.body_mut() = None;
-            for header in &[
-                TRANSFER_ENCODING,
-                CONTENT_ENCODING,
-                CONTENT_TYPE,
-                CONTENT_LENGTH,
-            ] {
-                req.headers_mut().remove(header);
-            }
-
-            match *req.method() {
-                Method::GET | Method::HEAD => {}
-                _ => {
-                    *req.method_mut() = Method::GET;
-                }
-            }
-            true
-        }
-        _ => false,
-    };
-    if !should_redirect {
-        return Ok(None);
-    }
-
-    let location = res
-        .headers()
-        .get(LOCATION)
-        .ok_or(uv_reqwest_middleware::Error::Middleware(anyhow!(
-            "Server returned redirect (HTTP {status}) without destination URL. This may indicate a server configuration issue"
-        )))?
-        .to_str()
-        .map_err(|_| {
-            uv_reqwest_middleware::Error::Middleware(anyhow!(
-                "Invalid HTTP {status} 'Location' value: must only contain visible ascii characters"
-            ))
-        })?;
-
-    let mut redirect_url = match SafeUrl::parse(location) {
-        Ok(url) => url,
-        // Per RFC 7231, URLs should be resolved against the request URL.
-        Err(SafeUrlError::Url(ParseError::RelativeUrlWithoutBase)) => original_req_url.join(location).map_err(|err| {
-            uv_reqwest_middleware::Error::Middleware(anyhow!(
-                "Invalid HTTP {status} 'Location' value `{location}` relative to `{original_req_url}`: {err}"
-            ))
-        })?,
-        Err(err) => {
-            return Err(uv_reqwest_middleware::Error::Middleware(anyhow!(
-                "Invalid HTTP {status} 'Location' value `{location}`: {err}"
-            )));
-        }
-    };
-    // Per RFC 7231, fragments must be propagated
-    if let Some(fragment) = original_req_url.fragment() {
-        redirect_url.set_fragment(Some(fragment));
-    }
-
-    // Ensure the URL is a valid HTTP URI.
-    if let Err(err) = redirect_url.as_str().parse::<http::Uri>() {
-        return Err(uv_reqwest_middleware::Error::Middleware(anyhow!(
-            "HTTP {status} 'Location' value `{redirect_url}` is not a valid HTTP URI: {err}"
-        )));
-    }
-
-    if redirect_url.scheme() != "http" && redirect_url.scheme() != "https" {
-        return Err(uv_reqwest_middleware::Error::Middleware(anyhow!(
-            "Invalid HTTP {status} 'Location' value `{redirect_url}`: scheme needs to be https or http"
-        )));
-    }
-
-    let mut headers = HeaderMap::new();
-    std::mem::swap(req.headers_mut(), &mut headers);
-
-    let cross_realm = RealmRef::from(&redirect_url) != RealmRef::from(&original_req_url);
-    if cross_realm {
-        if cross_origin_credentials_policy == CrossOriginCredentialsPolicy::Secure {
-            debug!("Received a cross-origin redirect. Removing sensitive headers.");
-            headers.remove(AUTHORIZATION);
-            headers.remove(COOKIE);
-            headers.remove(PROXY_AUTHORIZATION);
-            headers.remove(WWW_AUTHENTICATE);
-        }
-    // If the redirect request is not a cross-origin request and the original request already
-    // had a Referer header, attempt to set the Referer header for the redirect request.
-    } else if headers.contains_key(REFERER) {
-        if let Some(referer) = make_referer(&redirect_url, &original_req_url) {
-            headers.insert(REFERER, referer);
-        }
-    }
-
-    // Check if there are credentials on the redirect location itself.
-    // If so, move them to Authorization header.
-    if !redirect_url.username().is_empty() {
-        if let Some(credentials) = Credentials::from_url(&redirect_url)
-            .map_err(uv_reqwest_middleware::Error::middleware)?
-        {
-            let _ = redirect_url.set_username("");
-            let _ = redirect_url.set_password(None);
-            headers.insert(
-                AUTHORIZATION,
-                credentials
-                    .to_header_value()
-                    .map_err(uv_reqwest_middleware::Error::middleware)?,
-            );
-        }
-    }
-
-    std::mem::swap(req.headers_mut(), &mut headers);
-    *req.url_mut() = redirect_url.into_unsafe_url();
-    debug!(
-        "Received HTTP {status}. Redirecting to `{}`",
-        SafeUrl::ref_cast(req.url())
-    );
-    Ok(Some(req))
-}
-
-/// Return a Referer [`HeaderValue`] according to RFC 7231.
-///
-/// Return [`None`] if https has been downgraded in the redirect location.
-fn make_referer(redirect_url: &SafeUrl, original_url: &SafeUrl) -> Option<HeaderValue> {
-    if redirect_url.scheme() == "http" && original_url.scheme() == "https" {
-        return None;
-    }
-
-    let mut referer = original_url.clone();
-    referer.remove_credentials();
-    referer.set_fragment(None);
-    referer.as_str().parse().ok()
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum CrossOriginCredentialsPolicy {
-    /// Do not propagate credentials on cross-origin requests.
-    #[default]
-    Secure,
-
-    /// Propagate credentials on cross-origin requests.
-    ///
-    /// WARNING: This should only be available for tests. In production code, preserving credentials
-    /// during cross-origin redirects can lead to security vulnerabilities including credential
-    /// leakage to untrusted domains.
-    #[cfg(test)]
-    Insecure,
-}
-
-/// A builder to construct the properties of a `Request`.
-///
-/// This wraps [`uv_reqwest_middleware::RequestBuilder`] to ensure that the [`BaseClient`]
-/// redirect policy is respected if `send()` is called.
-#[derive(Debug)]
-#[must_use]
-pub struct RequestBuilder<'a> {
-    builder: uv_reqwest_middleware::RequestBuilder,
-    client: &'a RedirectClientWithMiddleware,
-}
-
-impl<'a> RequestBuilder<'a> {
-    fn new(
-        builder: uv_reqwest_middleware::RequestBuilder,
-        client: &'a RedirectClientWithMiddleware,
-    ) -> Self {
-        Self { builder, client }
-    }
-
-    /// Add a `Header` to this Request.
-    pub fn header<K, V>(mut self, key: K, value: V) -> Self
-    where
-        HeaderName: TryFrom<K>,
-        <HeaderName as TryFrom<K>>::Error: Into<http::Error>,
-        HeaderValue: TryFrom<V>,
-        <HeaderValue as TryFrom<V>>::Error: Into<http::Error>,
-    {
-        self.builder = self.builder.header(key, value);
-        self
-    }
-
-    #[cfg_attr(docsrs, doc(cfg(feature = "multipart")))]
-    pub fn multipart(mut self, multipart: multipart::Form) -> Self {
-        self.builder = self.builder.multipart(multipart);
-        self
-    }
-
-    /// Build a `Request`.
-    pub fn build(self) -> uv_reqwest::Result<Request> {
-        self.builder.build()
-    }
-
-    /// Constructs the Request and sends it to the target URL, returning a
-    /// future Response.
-    pub async fn send(self) -> uv_reqwest_middleware::Result<Response> {
-        self.client.execute(self.build()?).await
-    }
-
-    pub fn raw_builder(&self) -> &uv_reqwest_middleware::RequestBuilder {
-        &self.builder
+        Ok(response)
     }
 }
 
@@ -1399,11 +1121,7 @@ pub enum RetryParsingError {
 mod tests {
     use super::*;
 
-    use anyhow::{Context, Result};
     use test_case::test_case;
-    use uv_reqwest::{Client, Method};
-    use wiremock::matchers::method;
-    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test_case(5, 10)]
     #[test_case(30, 10)]
@@ -1423,241 +1141,5 @@ mod tests {
         let runtime = CacheReadRuntime::new(1);
         runtime.get().spawn_blocking(|| {}).await.unwrap();
         drop(runtime);
-    }
-
-    #[test_case(301; "moved permanently")]
-    #[test_case(302; "found")]
-    #[test_case(303; "see other")]
-    #[test_case(307; "temporary redirect")]
-    #[test_case(308; "permanent redirect")]
-    #[tokio::test]
-    async fn test_redirect_preserves_authorization_header_on_same_origin(
-        status: u16,
-    ) -> Result<()> {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .respond_with(
-                ResponseTemplate::new(status)
-                    .insert_header("location", format!("{}/redirect", server.uri())),
-            )
-            .mount(&server)
-            .await;
-
-        let request = Client::new()
-            .get(server.uri())
-            .basic_auth("username", Some("password"))
-            .build()
-            .unwrap();
-
-        assert!(request.headers().contains_key(AUTHORIZATION));
-
-        let response = Client::builder()
-            .redirect(uv_reqwest::redirect::Policy::none())
-            .build()
-            .unwrap()
-            .execute(request.try_clone().unwrap())
-            .await
-            .unwrap();
-
-        let redirect_request =
-            request_into_redirect(request, &response, CrossOriginCredentialsPolicy::Secure)?
-                .unwrap();
-        assert!(redirect_request.headers().contains_key(AUTHORIZATION));
-
-        Ok(())
-    }
-
-    /// A scheme change crosses an authentication realm even when the effective port is unchanged.
-    #[test_case("https://example.com:8080/wheel", "http://example.com:8080/wheel"; "https to http")]
-    #[test_case("http://example.com:8080/wheel", "https://example.com:8080/wheel"; "http to https")]
-    #[test_case("https://example.com/wheel", "http://example.com:443/wheel"; "implicit https port")]
-    fn test_redirect_removes_sensitive_headers_on_scheme_change(
-        source: &str,
-        target: &str,
-    ) -> Result<()> {
-        let request = Client::new()
-            .get(source)
-            .header(AUTHORIZATION, "Bearer source-token")
-            .header(COOKIE, "session=source-session")
-            .header(PROXY_AUTHORIZATION, "Basic source-proxy")
-            .header(WWW_AUTHENTICATE, "Basic realm=source")
-            .build()?;
-        let response = Response::from(
-            http::Response::builder()
-                .status(303)
-                .header(LOCATION, target)
-                .body("")?,
-        );
-        let redirected =
-            request_into_redirect(request, &response, CrossOriginCredentialsPolicy::Secure)?
-                .context("expected a redirect request")?;
-        for header in [AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, WWW_AUTHENTICATE] {
-            assert!(
-                !redirected.headers().contains_key(&header),
-                "retained {header} on redirect from {source} to {target}"
-            );
-        }
-        Ok(())
-    }
-
-    #[test_case(301; "moved permanently")]
-    #[test_case(302; "found")]
-    #[test_case(303; "see other")]
-    #[test_case(307; "temporary redirect")]
-    #[test_case(308; "permanent redirect")]
-    #[tokio::test]
-    async fn test_redirect_preserves_fragment(status: u16) -> Result<()> {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .respond_with(
-                ResponseTemplate::new(status)
-                    .insert_header("location", format!("{}/redirect", server.uri())),
-            )
-            .mount(&server)
-            .await;
-
-        let request = Client::new()
-            .get(format!("{}#fragment", server.uri()))
-            .build()
-            .unwrap();
-
-        let response = Client::builder()
-            .redirect(uv_reqwest::redirect::Policy::none())
-            .build()
-            .unwrap()
-            .execute(request.try_clone().unwrap())
-            .await
-            .unwrap();
-
-        let redirect_request =
-            request_into_redirect(request, &response, CrossOriginCredentialsPolicy::Secure)?
-                .unwrap();
-        assert!(
-            redirect_request
-                .url()
-                .fragment()
-                .is_some_and(|fragment| fragment == "fragment")
-        );
-
-        Ok(())
-    }
-
-    #[test_case(301; "moved permanently")]
-    #[test_case(302; "found")]
-    #[test_case(303; "see other")]
-    #[test_case(307; "temporary redirect")]
-    #[test_case(308; "permanent redirect")]
-    #[tokio::test]
-    async fn test_redirect_removes_authorization_header_on_cross_origin(status: u16) -> Result<()> {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .respond_with(
-                ResponseTemplate::new(status)
-                    .insert_header("location", "https://cross-origin.com/simple"),
-            )
-            .mount(&server)
-            .await;
-
-        let request = Client::new()
-            .get(server.uri())
-            .basic_auth("username", Some("password"))
-            .build()
-            .unwrap();
-
-        assert!(request.headers().contains_key(AUTHORIZATION));
-
-        let response = Client::builder()
-            .redirect(uv_reqwest::redirect::Policy::none())
-            .build()
-            .unwrap()
-            .execute(request.try_clone().unwrap())
-            .await
-            .unwrap();
-
-        let redirect_request =
-            request_into_redirect(request, &response, CrossOriginCredentialsPolicy::Secure)?
-                .unwrap();
-        assert!(!redirect_request.headers().contains_key(AUTHORIZATION));
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_redirect_303_changes_post_to_get() -> Result<()> {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(303)
-                    .insert_header("location", format!("{}/redirect", server.uri())),
-            )
-            .mount(&server)
-            .await;
-
-        let request = Client::new()
-            .post(server.uri())
-            .basic_auth("username", Some("password"))
-            .build()
-            .unwrap();
-
-        assert_eq!(request.method(), Method::POST);
-
-        let response = Client::builder()
-            .redirect(uv_reqwest::redirect::Policy::none())
-            .build()
-            .unwrap()
-            .execute(request.try_clone().unwrap())
-            .await
-            .unwrap();
-
-        let redirect_request =
-            request_into_redirect(request, &response, CrossOriginCredentialsPolicy::Secure)?
-                .unwrap();
-        assert_eq!(redirect_request.method(), Method::GET);
-
-        Ok(())
-    }
-
-    #[test_case(301; "moved permanently")]
-    #[test_case(302; "found")]
-    #[test_case(303; "see other")]
-    #[test_case(307; "temporary redirect")]
-    #[test_case(308; "permanent redirect")]
-    #[tokio::test]
-    async fn test_redirect_no_referer_if_disabled(status: u16) -> Result<()> {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .respond_with(
-                ResponseTemplate::new(status)
-                    .insert_header("location", format!("{}/redirect", server.uri())),
-            )
-            .mount(&server)
-            .await;
-
-        let request = Client::builder()
-            .referer(false)
-            .build()
-            .unwrap()
-            .get(server.uri())
-            .basic_auth("username", Some("password"))
-            .build()
-            .unwrap();
-
-        assert!(!request.headers().contains_key(REFERER));
-
-        let response = Client::builder()
-            .redirect(uv_reqwest::redirect::Policy::none())
-            .build()
-            .unwrap()
-            .execute(request.try_clone().unwrap())
-            .await
-            .unwrap();
-
-        let redirect_request =
-            request_into_redirect(request, &response, CrossOriginCredentialsPolicy::Secure)?
-                .unwrap();
-
-        assert!(!redirect_request.headers().contains_key(REFERER));
-
-        Ok(())
     }
 }

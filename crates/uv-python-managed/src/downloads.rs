@@ -396,7 +396,6 @@ async fn fetch_downloads_from_url(
 
     let request = client
         .uncached()
-        .for_host(url)
         .get(url.clone())
         .build()
         .map_err(|err| Error::NetworkError(url.clone(), WrappedReqwestError::from(err)))?;
@@ -1145,7 +1144,6 @@ async fn read_url(
     } else {
         let start = Instant::now();
         let response = client
-            .for_host(url)
             .get(url.clone())
             .send()
             .await

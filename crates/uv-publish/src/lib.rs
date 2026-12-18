@@ -25,7 +25,7 @@ use uv_reqwest::header::{
 };
 use uv_reqwest::multipart::{Form, Part};
 use uv_reqwest::{Body, Response, StatusCode};
-use uv_reqwest_middleware::ClientWithMiddleware;
+use uv_reqwest_middleware::{ClientWithMiddleware, RequestBuilder};
 use uv_reqwest_retry::RetryError;
 use uv_reqwest_retry::policies::ExponentialBackoff;
 
@@ -33,8 +33,7 @@ use uv_auth::{Credentials, CredentialsPrompt, CredentialsPromptError, Realm};
 use uv_cache::{Cache, Refresh};
 use uv_client::{
     BaseClient, ClientBuildError, DEFAULT_MAX_REDIRECTS, MetadataFormat, OwnedArchive,
-    ProblemDetails, RegistryClientBuilder, RequestBuilder, RetryParsingError, RetryState,
-    is_media_type,
+    ProblemDetails, RegistryClientBuilder, RetryParsingError, RetryState, is_media_type,
 };
 use uv_configuration::{Attestations, KeyringProviderType, TrustedPublishing};
 use uv_distribution_filename::{DistFilename, SourceDistExtension, SourceDistFilename};
@@ -733,7 +732,7 @@ impl<'a> PublishSession<'a> {
             }
             Attestations::Always => true,
         };
-        self.signing_client = sign.then(|| self.oidc_client.for_all_hosts());
+        self.signing_client = sign.then(|| self.oidc_client.middleware_client().clone());
         Ok(())
     }
 
@@ -833,15 +832,9 @@ impl<'a> PublishSession<'a> {
 
             let response = match result {
                 Ok(response) => {
-                    // When the user accidentally uses https://test.pypi.org/legacy (no slash) as publish URL, we
-                    // get a redirect to https://test.pypi.org/legacy/ (the canonical index URL).
-                    // In the above case we get 308, where reqwest or `RedirectClientWithMiddleware` would try
-                    // cloning the streaming body, which is not possible.
-                    // For https://test.pypi.org/simple (no slash), we get 301, which means we should make a GET request:
-                    // https://fetch.spec.whatwg.org/#http-redirect-fetch).
-                    // Reqwest doesn't support redirect policies conditional on the HTTP
-                    // method (https://github.com/seanmonstar/reqwest/issues/1777#issuecomment-2303386160), so we're
-                    // implementing our custom redirection logic.
+                    // A registry can redirect an upload to its canonical URL (e.g., to add a
+                    // trailing slash). Check the registry's realm before reopening the file
+                    // and rebuilding the streaming multipart body for that URL.
                     if response.status().is_redirection() {
                         if n_past_redirections >= max_redirects {
                             return Err(PublishError::PublishSend(
@@ -1338,7 +1331,7 @@ impl PublishSession<'_> {
         attestations: Option<&str>,
         registry: &SafeUrl,
         reporter: Arc<impl Reporter>,
-    ) -> Result<(RequestBuilder<'_>, usize), PublishPrepareError> {
+    ) -> Result<(RequestBuilder, usize), PublishPrepareError> {
         let credentials = self.credentials.as_credentials();
         let mut form = Form::new();
         for (key, value) in form_metadata.iter() {
@@ -1379,7 +1372,6 @@ impl PublishSession<'_> {
 
         let mut request = self
             .upload_client
-            .for_host(&url)
             .post(url)
             .multipart(form)
             // Ask PyPI for a structured error messages instead of HTML-markup error messages.
@@ -1495,7 +1487,7 @@ mod tests {
     use tempfile::NamedTempFile;
     use tokio::io::AsyncWriteExt as _;
     use uv_auth::{Credentials, CredentialsPrompt, CredentialsPromptError};
-    use uv_client::{AuthIntegration, BaseClient, BaseClientBuilder, RedirectPolicy};
+    use uv_client::{AuthIntegration, BaseClient, BaseClientBuilder};
     use uv_distribution_filename::DistFilename;
     use uv_metadata::read_archive_metadata;
     use uv_pypi_types::{HashDigest, Metadata23};
@@ -1646,7 +1638,7 @@ mod tests {
             PublishSession::prepare(vec![file.to_string_lossy().into_owned()], false)?;
 
         let client = BaseClientBuilder::default()
-            .redirect(RedirectPolicy::NoRedirect)
+            .no_redirect()
             .retries(0)
             .auth_integration(AuthIntegration::NoAuthMiddleware)
             .build()
@@ -2002,7 +1994,7 @@ mod tests {
                 .expect("Distribution inputs should be collected");
 
         let client = BaseClientBuilder::default()
-            .redirect(RedirectPolicy::NoRedirect)
+            .no_redirect()
             .retries(0)
             .build()
             .expect("Failed to build client");
@@ -2083,7 +2075,7 @@ mod tests {
         insta::with_settings!({
             filters => [("boundary=[0-9a-f-]+", "boundary=[...]")],
         }, {
-            assert_debug_snapshot!(&request.raw_builder(), @r#"
+            assert_debug_snapshot!(&request, @r#"
             RequestBuilder {
                 inner: RequestBuilder {
                     method: POST,
@@ -2130,7 +2122,7 @@ mod tests {
                 .expect("Distribution inputs should be collected");
 
         let client = BaseClientBuilder::default()
-            .redirect(RedirectPolicy::NoRedirect)
+            .no_redirect()
             .retries(0)
             .build()
             .expect("Failed to build client");
@@ -2249,7 +2241,7 @@ mod tests {
         insta::with_settings!({
             filters => [("boundary=[0-9a-f-]+", "boundary=[...]")],
         }, {
-            assert_debug_snapshot!(&request.raw_builder(), @r#"
+            assert_debug_snapshot!(&request, @r#"
             RequestBuilder {
                 inner: RequestBuilder {
                     method: POST,

@@ -1,3 +1,8 @@
+mod artifact_download;
+
+pub(crate) use artifact_download::ArtifactCache;
+use artifact_download::ArtifactDownload;
+
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::future::Future;
@@ -13,17 +18,16 @@ use rayon::in_place_scope;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use tokio::io::{AsyncRead, AsyncSeekExt, AsyncWriteExt, ReadBuf};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use tracing::{Instrument, debug, info_span, instrument, warn};
-use uv_reqwest::header::{ETAG, HeaderValue, IF_RANGE};
+use uv_reqwest::header::ETAG;
 
 use uv_cache::{ArchiveFileId, ArchiveId, Cache, CacheBucket, CacheEntry, WheelCache};
 use uv_cache_info::{CacheInfo, Timestamp};
 use uv_client::{
-    BoundedDownload, CacheControl, CachedClientError, Connectivity, DataWithCachePolicy,
-    DownloadTooLarge, ErrorKind as ClientErrorKind, ProblemDetails, RegistryClient, RequestBuilder,
-    RetryState,
+    BoundedDownload, CacheControl, Connectivity, DataWithCachePolicy, DownloadTooLarge,
+    ErrorKind as ClientErrorKind, ProblemDetails, RegistryClient, RetryState,
 };
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{
@@ -945,9 +949,6 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .instrument(info_span!("wheel", wheel = %dist))
         };
 
-        // Fetch the archive from the cache, or download it if necessary.
-        let req = self.request(url.clone())?;
-
         // Determine the cache control policy for the URL.
         let cache_control = match self.client.unmanaged.connectivity() {
             Connectivity::Online
@@ -969,43 +970,23 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             Connectivity::Offline => CacheControl::AllowStale,
         };
 
-        let archive = self
-            .client
-            .managed(|client| {
-                client.cached_client().get_serde_with_retry(
-                    req,
-                    &http_entry,
-                    cache_control.clone(),
-                    download,
-                )
-            })
-            .await
-            .map_err(|err| match err {
-                CachedClientError::Callback { err, .. } => err,
-                CachedClientError::Client(err) => Error::Client(err),
-            })?;
+        let artifact = self.client.artifact_download(index, &url);
+        let archive = artifact
+            .fetch(
+                ArtifactCache::Allow,
+                &http_entry,
+                cache_control.clone(),
+                download,
+            )
+            .await?;
 
         let can_reuse =
             self.can_reuse_wheel(&archive, dist, expected_size, &hashes, output_hash)?;
         let archive = if can_reuse {
             archive
         } else {
-            self.client
-                .managed(async |client| {
-                    client
-                        .cached_client()
-                        .skip_cache_with_retry(
-                            self.request(url)?,
-                            &http_entry,
-                            cache_control,
-                            download,
-                        )
-                        .await
-                        .map_err(|err| match err {
-                            CachedClientError::Callback { err, .. } => err,
-                            CachedClientError::Client(err) => Error::Client(err),
-                        })
-                })
+            artifact
+                .fetch(ArtifactCache::Bypass, &http_entry, cache_control, download)
                 .await?
         };
 
@@ -1032,12 +1013,12 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         // Create an entry for the HTTP cache.
         let http_entry = wheel_entry.with_file(format!("{}.http", filename.cache_key()));
 
-        let download_url = url.clone();
+        let artifact = self.client.artifact_download(index, &url);
 
         let download = async |response, retry_state: &mut RetryState| {
             self.download_wheel_response(
                 response,
-                &download_url,
+                &artifact,
                 retry_state,
                 filename,
                 download_limit,
@@ -1049,9 +1030,6 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .instrument(info_span!("wheel", wheel = %dist))
             .await
         };
-
-        // Fetch the archive from the cache, or download it if necessary.
-        let req = self.request(url.clone())?;
 
         // Determine the cache control policy for the URL.
         let cache_control = match self.client.unmanaged.connectivity() {
@@ -1074,43 +1052,22 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             Connectivity::Offline => CacheControl::AllowStale,
         };
 
-        let archive = self
-            .client
-            .managed(|client| {
-                client.cached_client().get_serde_with_retry(
-                    req,
-                    &http_entry,
-                    cache_control.clone(),
-                    download,
-                )
-            })
-            .await
-            .map_err(|err| match err {
-                CachedClientError::Callback { err, .. } => err,
-                CachedClientError::Client(err) => Error::Client(err),
-            })?;
+        let archive = artifact
+            .fetch(
+                ArtifactCache::Allow,
+                &http_entry,
+                cache_control.clone(),
+                download,
+            )
+            .await?;
 
         let can_reuse =
             self.can_reuse_wheel(&archive, dist, expected_size, &hashes, output_hash)?;
         let archive = if can_reuse {
             archive
         } else {
-            self.client
-                .managed(async |client| {
-                    client
-                        .cached_client()
-                        .skip_cache_with_retry(
-                            self.request(url)?,
-                            &http_entry,
-                            cache_control,
-                            download,
-                        )
-                        .await
-                        .map_err(|err| match err {
-                            CachedClientError::Callback { err, .. } => err,
-                            CachedClientError::Client(err) => Error::Client(err),
-                        })
-                })
+            artifact
+                .fetch(ArtifactCache::Bypass, &http_entry, cache_control, download)
                 .await?
         };
 
@@ -1127,7 +1084,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
     async fn download_wheel_response(
         &self,
         mut response: uv_reqwest::Response,
-        url: &SafeUrl,
+        artifact: &ArtifactDownload<'_>,
         retry_state: &mut RetryState,
         filename: &WheelFilename,
         download_limit: Option<u64>,
@@ -1344,10 +1301,9 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             }
 
             // Finally our resumption, which is a range request.
+            let url = artifact.url();
             debug!("Resuming download of `{url}` at byte {offset}");
-            let resumed_response = retry_state
-                .send(self.request_with_offset(url.clone(), offset, strong_etag))
-                .await?;
+            let resumed_response = artifact.resume(offset, strong_etag, retry_state).await?;
 
             // A chunked response can fail after all wheel bytes arrive, leaving no satisfiable
             // range. Return the original error so the outer retry policy can restart in full.
@@ -1652,44 +1608,6 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .map_err(Error::CacheWrite)
     }
 
-    /// Returns a GET [`uv_reqwest::Request`] for the given URL.
-    fn request(&self, url: SafeUrl) -> Result<uv_reqwest::Request, uv_reqwest::Error> {
-        self.client
-            .unmanaged
-            .uncached_client(&url)
-            .get(url)
-            .header(
-                // `reqwest` defaults to accepting compressed responses.
-                // Specify identity encoding to get consistent .whl downloading
-                // behavior from servers. ref: https://github.com/pypa/pip/pull/1688
-                "accept-encoding",
-                uv_reqwest::header::HeaderValue::from_static("identity"),
-            )
-            .build()
-    }
-
-    /// Build a GET request with a `Range: bytes=<offset>-` header.
-    ///
-    /// Set `If-Range` to `strong_etag` so the server sends the full file if the tag
-    /// no longer matches.
-    fn request_with_offset(
-        &self,
-        url: SafeUrl,
-        offset: u64,
-        strong_etag: &HeaderValue,
-    ) -> RequestBuilder<'_> {
-        self.client
-            .unmanaged
-            .uncached_client(&url)
-            .get(url)
-            .header(
-                "accept-encoding",
-                uv_reqwest::header::HeaderValue::from_static("identity"),
-            )
-            .header(uv_reqwest::header::RANGE, format!("bytes={offset}-"))
-            .header(IF_RANGE, strong_etag)
-    }
-
     /// Return the [`ManagedClient`] used by this resolver.
     pub fn client(&self) -> &ManagedClient<'a> {
         &self.client
@@ -1860,6 +1778,13 @@ impl<'a> ManagedClient<'a> {
         self.unmanaged.index_locations()
     }
 
+    async fn permit(&self) -> SemaphorePermit<'_> {
+        self.control
+            .acquire()
+            .await
+            .expect("the download semaphore is never closed")
+    }
+
     /// Perform a request using the client, respecting the concurrency limit.
     ///
     /// If the concurrency limit has been reached, this method will wait until a pending
@@ -1868,7 +1793,7 @@ impl<'a> ManagedClient<'a> {
     where
         F: Future<Output = T>,
     {
-        let _permit = self.control.acquire().await.unwrap();
+        let _permit = self.permit().await;
         f(self.unmanaged).await
     }
 

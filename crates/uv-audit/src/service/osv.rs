@@ -345,9 +345,7 @@ impl Osv {
                 let batch_response: QueryBatchResponse = self
                     .client
                     .uncached()
-                    .for_host(&url)
-                    .raw_client()
-                    .post(url.as_str())
+                    .post(url.clone())
                     .json(&request)
                     .send()
                     .await?
@@ -436,9 +434,7 @@ impl Osv {
         let req = self
             .client
             .uncached()
-            .for_host(&url)
-            .raw_client()
-            .get(url.as_str())
+            .get(url)
             .build()
             .map_err(uv_reqwest_middleware::Error::Reqwest)?;
 

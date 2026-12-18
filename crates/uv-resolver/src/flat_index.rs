@@ -42,7 +42,7 @@ impl FlatIndex {
         cache: &Cache,
         index_locations: &IndexLocations,
     ) -> Result<Self, FlatIndexError> {
-        let client = FlatIndexClient::new(client.cached_client(), client.connectivity(), cache);
+        let client = FlatIndexClient::new(client, cache);
         let entries = client
             .fetch_all(index_locations.flat_indexes().map(Index::url))
             .await?;

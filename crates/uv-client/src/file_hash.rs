@@ -3,6 +3,7 @@ use std::path::Path;
 use futures::TryStreamExt;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 
+use uv_distribution_types::IndexUrl;
 use uv_extract::hash::{HashReader, Hasher};
 use uv_pypi_types::{HashAlgorithm, HashDigest};
 use uv_redacted::SafeUrl;
@@ -28,6 +29,7 @@ impl RegistryClient {
     /// Read or download a file and compute its SHA-256 digest without extracting its contents.
     pub async fn hash_file(
         &self,
+        index: Option<&IndexUrl>,
         url: &SafeUrl,
         download_limit: Option<u64>,
     ) -> Result<HashDigest, FileHashError> {
@@ -43,7 +45,8 @@ impl RegistryClient {
                 .map_err(|err| FileHashError::ReadFile(path.into_boxed_path(), err))?;
         } else {
             let response = self
-                .uncached_client(url)
+                .artifact_client(index, url)
+                .uncached()
                 .get(url.clone())
                 .header(
                     // `reqwest` defaults to accepting compressed responses.

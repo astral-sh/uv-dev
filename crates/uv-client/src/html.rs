@@ -55,7 +55,7 @@ pub(crate) struct SimpleDetailHTML {
 
 impl SimpleDetailHTML {
     /// Parse the list of [`PypiFile`]s from the simple HTML page returned by the given URL.
-    #[instrument(skip_all, fields(url = % url))]
+    #[instrument(skip_all)]
     pub(crate) fn parse(text: &str, url: &SafeUrl) -> Result<Self, Error> {
         let dom = Document::parse(text)?;
 
