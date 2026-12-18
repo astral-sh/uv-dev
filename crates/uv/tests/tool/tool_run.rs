@@ -1874,79 +1874,40 @@ fn warn_no_executables_found() {
     ");
 }
 
-/// Warn when a user passes `--upgrade` to `uv tool run`.
 #[test]
-fn tool_run_upgrade_warn() {
-    let context = uv_test::test_context!("3.12")
-        .with_filtered_counts()
-        .with_tool_dirs();
-
-    uv_snapshot!(context.filters(), context.tool_run()
-        .arg("--upgrade")
-        .arg("pytest")
-        .arg("--version"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    pytest 8.1.1
-
-    ----- stderr -----
-    warning: `--upgrade` is deprecated for `uv tool run` and will become an error in a future release
-      hint: Use `uv tool upgrade --all` to upgrade all installed tools
-      hint: Use `uv tool run package@latest` to run the latest version of a tool
-    Resolved [N] packages in [TIME]
-    Prepared [N] packages in [TIME]
-    Installed [N] packages in [TIME]
-     + iniconfig==2.0.0
-     + packaging==24.0
-     + pluggy==1.4.0
-     + pytest==8.1.1
-    ");
-
-    uv_snapshot!(context.filters(), context.tool_run()
-        .arg("--upgrade")
-        .arg("--with")
-        .arg("typing-extensions")
-        .arg("pytest")
-        .arg("--version"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    pytest 8.1.1
-
-    ----- stderr -----
-    warning: `--upgrade` is deprecated for `uv tool run` and will become an error in a future release
-      hint: Use `uv tool upgrade --all` to upgrade all installed tools
-      hint: Use `uv tool run package@latest` to run the latest version of a tool
-      hint: Use `uv tool run --refresh package` to refresh additional dependencies
-    Resolved [N] packages in [TIME]
-    Prepared [N] packages in [TIME]
-    Installed [N] packages in [TIME]
-     + iniconfig==2.0.0
-     + packaging==24.0
-     + pluggy==1.4.0
-     + pytest==8.1.1
-     + typing-extensions==4.10.0
-    ");
-}
-
-#[test]
-fn tool_run_reinstall_warn() {
+fn tool_run_upgrade_error() {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
 
-    uv_snapshot!(context.filters(), context.command()
-        .args(["tool", "uvx", "--reinstall", "python", "--version"]), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    Python 3.12.[X]
-
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--upgrade", "--with", "typing-extensions", "pytest", "--version"]), @"
+    exit_code: 2 (failure)
     ----- stderr -----
-    warning: `--reinstall` is deprecated for `uvx` and will become an error in a future release
-      hint: Use `uv tool upgrade --all --reinstall` to reinstall all installed tools
-      hint: Use `uvx package@latest` to run the latest version of a tool
-      hint: Use `uv cache prune` to clear cached tool environments
+    error: `--upgrade` is not supported by `uv tool run`
+
+    hint: Use `uv tool upgrade --all` to upgrade all installed tools
+    hint: Use `uv tool run package@latest` to run the latest version of a tool
+    hint: Use `uv tool run --refresh package` to refresh additional dependencies
     ");
 }
 
-/// Package-specific flags still warn and allow the tool to run.
+#[test]
+fn tool_run_reinstall_error() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+
+    // Argument errors are visible even in silent mode.
+    uv_snapshot!(context.filters(), context.command()
+        .args(["tool", "uvx", "-qq", "--reinstall", "python", "--version"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--reinstall` is not supported by `uvx`
+
+    hint: Use `uv tool upgrade --all --reinstall` to reinstall all installed tools
+    hint: Use `uvx package@latest` to run the latest version of a tool
+    hint: Use `uv cache prune` to clear cached tool environments
+    ");
+}
+
+/// Package-specific flags can request a cache refresh for a single package.
 #[test]
 fn tool_run_package_flags() {
     let context = uv_test::test_context!("3.12")

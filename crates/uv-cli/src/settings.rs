@@ -32,6 +32,7 @@ use uv_distribution_types::{
     IndexLocations, IndexUrl, MinimumLibcVersion, NameRequirementSpecification,
     PackageConfigSettings, Requirement, SupportedVariantProperties,
 };
+use uv_errors::{Hinted, Hints};
 use uv_install_wheel::LinkMode;
 use uv_normalize::{ExtraName, PackageName, PipGroupName};
 use uv_pep440::Version;
@@ -51,7 +52,7 @@ use uv_settings::{
 };
 use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode};
-use uv_warnings::{Hints, warn_user_once};
+use uv_warnings::warn_user_once;
 use uv_workspace::pyproject::{DependencyType, ExtraBuildDependencies, OverrideDependency};
 
 use crate::comma::CommaSeparatedRequirements;
@@ -921,6 +922,32 @@ impl ToolOperation {
     }
 }
 
+/// An attempt to modify installed tools while running a command.
+#[derive(Debug)]
+pub struct ToolRunFlagError {
+    operation: ToolOperation,
+    command: ToolRunCommand,
+    has_requirements: bool,
+}
+
+impl fmt::Display for ToolRunFlagError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let flag = match self.operation {
+            ToolOperation::Upgrade => "--upgrade",
+            ToolOperation::Reinstall => "--reinstall",
+        };
+        write!(f, "`{flag}` is not supported by `{}`", self.command)
+    }
+}
+
+impl std::error::Error for ToolRunFlagError {}
+
+impl Hinted for ToolRunFlagError {
+    fn hints(&self) -> Hints<'_> {
+        self.operation.hints(self.command, self.has_requirements)
+    }
+}
+
 /// The resolved settings to use for a `tool run` invocation.
 #[derive(Debug, Clone)]
 pub struct ToolRunSettings {
@@ -976,26 +1003,31 @@ impl ToolRunSettings {
             generate_shell_completion: _,
         } = args;
 
-        // Only deprecate explicit flags. Shared settings also apply to commands that
-        // can upgrade or reinstall packages.
+        // Check the CLI before merging configuration so a shared setting like
+        // `upgrade = true` does not prevent tools from running.
         let has_requirements = !with.is_empty() || !with_requirements.is_empty();
-        if installer.upgrade {
-            warn_user_once!(
-                "`--upgrade` is deprecated for `{invocation_source}` and will become an error in a future release";
-                hint: ToolOperation::Upgrade.hints(invocation_source, has_requirements)
-            );
-        } else if !installer.upgrade_package.is_empty() {
+        let operation = if installer.upgrade {
+            Some(ToolOperation::Upgrade)
+        } else if installer.reinstall.reinstall {
+            Some(ToolOperation::Reinstall)
+        } else {
+            None
+        };
+        if let Some(operation) = operation {
+            bail!(ToolRunFlagError {
+                operation,
+                command: invocation_source,
+                has_requirements,
+            });
+        }
+
+        if !installer.upgrade_package.is_empty() {
             warn_user_once!(
                 "Tools cannot be upgraded via `{invocation_source}`";
                 hint: ToolOperation::Upgrade.hints(invocation_source, has_requirements)
             );
         }
-        if installer.reinstall.reinstall {
-            warn_user_once!(
-                "`--reinstall` is deprecated for `{invocation_source}` and will become an error in a future release";
-                hint: ToolOperation::Reinstall.hints(invocation_source, has_requirements)
-            );
-        } else if !installer.reinstall.reinstall_package.is_empty() {
+        if !installer.reinstall.reinstall_package.is_empty() {
             warn_user_once!(
                 "Tools cannot be reinstalled via `{invocation_source}`";
                 hint: ToolOperation::Reinstall.hints(invocation_source, has_requirements)

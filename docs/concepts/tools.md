@@ -116,9 +116,9 @@ $ uv tool install ruff@0.6.0
 
 ## Upgrading tools
 
-The `--upgrade` and `--reinstall` flags are deprecated for `uvx` and `uv tool run` and will become
-errors in a future release. To run the latest version without changing an installed tool, use
-`uvx <tool>@latest`. To refresh cached dependencies added with `--with`, use `--refresh`.
+Neither `uvx` nor `uv tool run` accepts `--upgrade` or `--reinstall`. To run the latest version
+without changing an installed tool, use `uvx <tool>@latest`. To refresh cached dependencies added
+with `--with`, use `--refresh`.
 
 Tool environments may be upgraded via `uv tool upgrade`, or re-created entirely via subsequent
 `uv tool install` operations.

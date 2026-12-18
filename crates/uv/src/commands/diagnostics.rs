@@ -12,6 +12,7 @@ use crate::commands::tool::NoExecutablesError;
 use crate::commands::tool::run::{ToolRunScriptError, ToolRunUsageError};
 use crate::commands::tool::upgrade::ToolUpgradeError;
 use uv_build_commands::Error as BuildError;
+use uv_cli::settings::ToolRunFlagError;
 use uv_command_support::UvError;
 use uv_errors::{Hinted, Hints};
 
@@ -66,6 +67,7 @@ pub(crate) fn hints_for_error(err: &anyhow::Error) -> Hints<'static> {
     let mut hints = Hints::none();
     for cause in err.chain() {
         collect_hint::<AddDependencyError>(cause, &mut hints);
+        collect_hint::<ToolRunFlagError>(cause, &mut hints);
         collect_hint::<ToolRunUsageError>(cause, &mut hints);
         collect_hint::<ToolUpgradeError>(cause, &mut hints);
         collect_hint::<Box<uv_resolver::NoSolutionError>>(cause, &mut hints);

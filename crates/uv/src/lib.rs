@@ -27,7 +27,7 @@ use uv_cli::settings;
 use uv_cli::settings::{
     CacheSettings, GlobalSettings, PipCheckSettings, PipCompileSettings, PipFreezeSettings,
     PipInstallSettings, PipListSettings, PipShowSettings, PipSyncSettings, PipTreeSettings,
-    PipUninstallSettings, PublishSettings, resolve_color,
+    PipUninstallSettings, PublishSettings, ToolRunFlagError, resolve_color,
 };
 
 #[cfg(feature = "self-update")]
@@ -3163,7 +3163,9 @@ where
         Err(err) => {
             let error = match err.downcast::<UvError>() {
                 Ok(error) => error,
-                Err(err) if err.is::<ArgumentError>() => UvError::argument(err),
+                Err(err) if err.is::<ArgumentError>() || err.is::<ToolRunFlagError>() => {
+                    UvError::argument(err)
+                }
                 Err(err) => UvError::unexpected(err),
             };
             diagnostics::write_command_error(
