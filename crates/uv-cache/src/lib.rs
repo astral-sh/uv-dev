@@ -663,15 +663,69 @@ impl CacheCleanup {
         // to paths outside the cache.
         let archive_root = fs_err::canonicalize(&self.root)?.join(CacheBucket::Archive.to_str());
 
-        // Remove any archives that are no longer referenced.
+        let environments = self.bucket(CacheBucket::Environments);
         for (target, references) in references {
-            if target.starts_with(&archive_root) && references.iter().all(|path| !path.exists()) {
+            if !target.starts_with(&archive_root) {
+                continue;
+            }
+
+            // Environment keys hash the full resolution, so check the installed distributions
+            // to find every environment that includes this package, even as a dependency.
+            for path in &references {
+                if path.starts_with(&environments)
+                    && target.parent() == Some(&archive_root)
+                    && Self::environment_contains(&target, name)?
+                {
+                    debug!("Removing cached environment: {}", path.display());
+                    summary += self.remove_path(path)?;
+                }
+            }
+
+            // Remove any archives that are no longer referenced.
+            if references.iter().all(|path| !path.exists()) {
                 debug!("Removing dangling cache entry: {}", target.display());
                 summary += self.remove_path(target)?;
             }
         }
 
         Ok(summary)
+    }
+
+    /// Check the installed metadata without running the cached interpreter.
+    fn environment_contains(root: &Path, name: &PackageName) -> io::Result<bool> {
+        // Look for `Lib/site-packages` on Windows and `lib/<python>/site-packages` on Unix.
+        // Never follow symlinks or descend into the installed packages themselves.
+        let mut walker = walkdir::WalkDir::new(root)
+            .follow_root_links(false)
+            .max_depth(3)
+            .into_iter();
+        while let Some(entry) = walker.next() {
+            let entry = entry?;
+            if !entry.file_type().is_dir() {
+                continue;
+            }
+            if entry.depth() == 1
+                && !entry.file_name().eq_ignore_ascii_case("lib")
+                && entry.file_name() != "lib64"
+            {
+                walker.skip_current_dir();
+                continue;
+            }
+            if entry.file_name() != "site-packages" {
+                continue;
+            }
+            walker.skip_current_dir();
+            for path in directories(entry.path())? {
+                if path.extension().is_some_and(|ext| ext == "dist-info")
+                    && let Some(stem) = path.file_stem().and_then(|stem| stem.to_str())
+                    && let Some((package, _)) = stem.split_once('-')
+                    && PackageName::from_str(package).is_ok_and(|package| package == *name)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// Remove file objects with no hardlinks outside the files bucket.
@@ -897,11 +951,28 @@ impl Cache {
     /// Returns a map from archive path to paths that reference it.
     fn find_archive_references(&self) -> Result<FxHashMap<PathBuf, Vec<PathBuf>>, io::Error> {
         let mut references = FxHashMap::<PathBuf, Vec<PathBuf>>::default();
-        for bucket in [CacheBucket::SourceDistributions, CacheBucket::Wheels] {
+        for bucket in [
+            CacheBucket::SourceDistributions,
+            CacheBucket::Wheels,
+            CacheBucket::Environments,
+        ] {
             let bucket_path = self.bucket(bucket);
             if bucket_path.is_dir() {
-                let walker = walkdir::WalkDir::new(&bucket_path).into_iter();
-                for entry in walker.filter_entry(|entry| {
+                let walker = walkdir::WalkDir::new(&bucket_path);
+                let walker = if bucket == CacheBucket::Environments {
+                    // Only reusable runs use archive links at `<interpreter>/<resolution>`.
+                    // Project and script environments live directly in this bucket.
+                    walker.follow_root_links(false).min_depth(1).max_depth(2)
+                } else {
+                    walker
+                };
+                for entry in walker.into_iter().filter_entry(|entry| {
+                    if bucket == CacheBucket::Environments {
+                        let digest = entry.file_name().as_encoded_bytes();
+                        return (entry.depth() == 2 || entry.file_type().is_dir())
+                            && digest.len() == 16
+                            && digest.iter().all(u8::is_ascii_hexdigit);
+                    }
                     !(
                         // As an optimization, ignore any `.lock`, `.whl`, `.msgpack`, `.rev`, or
                         // `.http` files, along with the `src` directory, which represents the

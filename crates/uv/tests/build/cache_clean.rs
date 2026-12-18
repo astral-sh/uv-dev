@@ -544,6 +544,84 @@ fn clean_package_index() -> Result<()> {
     Ok(())
 }
 
+/// Cleaning a dependency invalidates the whole cached environment. Other runs can
+/// still reuse their environments, even when they share packages with the first.
+#[test]
+fn clean_package_cached_environment() {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_filtered_counts()
+        .with_filtered_file_counts()
+        .with_filtered_sizes_and_units();
+
+    context
+        .tool_run()
+        .args(["pytest@8.0.0", "--version"])
+        .assert()
+        .success();
+    context
+        .tool_run()
+        .args(["--from", "iniconfig", "python", "-c", "import iniconfig"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.clean().arg("pluggy"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Removed [N] files ([SIZE])
+    ");
+
+    uv_snapshot!(context.filters(), context.tool_run().args(["pytest@8.0.0", "--version"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    pytest 8.0.0
+
+    ----- stderr -----
+    Resolved [N] packages in [TIME]
+    Prepared [N] packages in [TIME]
+    Installed [N] packages in [TIME]
+     + iniconfig==2.0.0
+     + packaging==24.0
+     + pluggy==1.4.0
+     + pytest==8.0.0
+    ");
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--from", "iniconfig", "python", "-c", "import iniconfig"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved [N] packages in [TIME]
+    ");
+}
+
+/// The package name comes from the installed distribution, even if the wheel
+/// is no longer cached. Only archive-backed environments are disposable here.
+#[tokio::test]
+async fn clean_package_environment_archive() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filtered_sizes_and_units();
+    let cache = Cache::from_path(context.cache_dir.path());
+    let environments = context.cache_bucket(CacheBucket::Environments);
+    let link = environments.child("0123456789abcdef/fedcba9876543210");
+    let environment = cache.venv_dir()?;
+    let metadata = "Lib/site-packages/example_pkg-1.0.dist-info";
+    fs_err::create_dir_all(environment.path().join(metadata))?;
+    let archive = cache.persist(environment.keep(), &link).await?;
+
+    let project = environments.child("project-cp3.12-0123456789abcdef");
+    project.child(metadata).create_dir_all()?;
+
+    uv_snapshot!(context.filters(), context.clean().arg("example-pkg"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Removed 1 file ([SIZE])
+    ");
+
+    assert_path_missing(link);
+    assert_path_missing(cache.archive(&archive));
+    assert!(project.child(metadata).is_dir());
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn clean_does_not_follow_symlinks() -> Result<()> {
@@ -564,6 +642,15 @@ fn clean_does_not_follow_symlinks() -> Result<()> {
     // Preserve external targets while still removing unreferenced entries in the archive bucket.
     fs_err::os::unix::fs::symlink(&victim_dir, package_entry.join("escape"))?;
     fs_err::os::unix::fs::symlink(&archive_entry, package_entry.join("archive"))?;
+
+    let interpreter = context
+        .cache_bucket(CacheBucket::Environments)
+        .child("0123456789abcdef");
+    interpreter.create_dir_all()?;
+    let environment = interpreter.child("fedcba9876543210");
+    let metadata = victim_dir.child("lib/python3.12/site-packages/demo-1.0.dist-info");
+    metadata.create_dir_all()?;
+    fs_err::os::unix::fs::symlink(&victim_dir, &environment)?;
 
     let files = context.cache_bucket(CacheBucket::Files);
     let shard = files.child("shard");
@@ -591,6 +678,8 @@ fn clean_does_not_follow_symlinks() -> Result<()> {
 
     assert!(victim_dir.is_dir());
     assert!(victim_dir.child("payload.txt").is_file());
+    assert!(metadata.is_dir());
+    assert!(environment.is_symlink());
     assert_path_missing(package_entry);
     assert_path_missing(archive_entry);
     assert!(!shard.child("orphan").exists());
