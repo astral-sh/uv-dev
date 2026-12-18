@@ -8,10 +8,10 @@ use uv_cache_info::CacheKey;
 use uv_client::TlsCaStores;
 use uv_configuration::{
     AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackagesRequest, BuildIsolation,
-    CompileBytecodeRequest, ExcludeDependency, ExcludeNewerPackage, ForkStrategy, IndexStrategy,
-    KeyringProviderType, PackageNameSpecifier, PrereleaseMode, PrereleasePackage, ProxyUrl,
-    Reinstall, RequiredVersion, ResolutionMode, TargetTriple, TrustedHost, TrustedPublishing,
-    Upgrade, serialize_exclude_newer_package_with_spans,
+    BuildOptions, CompileBytecodeRequest, ExcludeDependency, ExcludeNewerPackage, ForkStrategy,
+    IndexStrategy, KeyringProviderType, PackageNameSpecifier, PackageSelector, PrereleaseMode,
+    PrereleasePackage, ProxyUrl, Reinstall, RequiredVersion, ResolutionMode, TargetTriple,
+    TrustedHost, TrustedPublishing, Upgrade, serialize_exclude_newer_package_with_spans,
 };
 use uv_distribution_types::{
     ConfigSettings, ExcludeNewerOverride, ExcludeNewerSpan, ExcludeNewerValue, ExtraBuildVariables,
@@ -982,6 +982,20 @@ impl From<ResolverInstallerSchema> for ResolverInstallerOptions {
 }
 
 impl ResolverInstallerSchema {
+    /// An explicit boolean supersedes its package list within the same configuration or script.
+    pub fn take_build_bans(&mut self) -> BuildOptions {
+        BuildOptions {
+            no_binary: PackageSelector::from_args(
+                self.no_binary.take(),
+                self.no_binary_package.take().unwrap_or_default(),
+            ),
+            no_build: PackageSelector::from_args(
+                self.no_build.take(),
+                self.no_build_package.take().unwrap_or_default(),
+            ),
+        }
+    }
+
     /// Resolve the [`ResolverInstallerSchema`] relative to the given root directory.
     fn relative_to(mut self, root_dir: &Path) -> Result<Self, IndexUrlError> {
         rebase_indexes(

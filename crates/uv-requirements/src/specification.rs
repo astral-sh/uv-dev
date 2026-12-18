@@ -38,7 +38,7 @@ use uv_cache_key::CanonicalUrl;
 use uv_client::BaseClientBuilder;
 use uv_configuration::{
     DependencyGroups, ExcludeDependency, Override, PackageOverride, RequirementsBuildDirectives,
-    RequirementsInput, ScriptBuildDirectives,
+    RequirementsInput,
 };
 use uv_distribution_types::{Index, Requirement};
 use uv_distribution_types::{
@@ -103,99 +103,71 @@ impl RequirementsSpecification {
     }
 
     /// Create a [`RequirementsSpecification`] from PEP 723 script metadata.
-    fn from_pep723_metadata(metadata: &Pep723Metadata) -> Self {
+    fn from_pep723_metadata(metadata: Pep723Metadata) -> Self {
         let requirements = metadata
             .dependencies
-            .iter()
-            .map(|dependency| {
-                UnresolvedRequirementSpecification::from(Requirement::from(dependency.to_owned()))
+            .into_iter()
+            .map(Requirement::from)
+            .map(UnresolvedRequirementSpecification::from)
+            .collect();
+
+        let Some(tool_uv) = metadata.tool.and_then(|tool| tool.uv) else {
+            return Self {
+                requirements,
+                ..Self::default()
+            };
+        };
+
+        let mut top_level = tool_uv.top_level;
+        let build_directives =
+            RequirementsBuildDirectives::from_script(top_level.take_build_bans());
+        let constraints = tool_uv
+            .constraint_dependencies
+            .into_iter()
+            .flatten()
+            .map(Requirement::from)
+            .map(NameRequirementSpecification::from)
+            .collect();
+        let override_dependencies = tool_uv
+            .override_dependencies
+            .into_iter()
+            .flatten()
+            .map(|dependency| match dependency {
+                OverrideDependency::Requirement(requirement) => {
+                    Override::Requirement(Requirement::from(requirement))
+                }
+                OverrideDependency::Package(package) => Override::Package(PackageOverride {
+                    package: package.package,
+                    dependencies: package
+                        .dependencies
+                        .into_iter()
+                        .map(Requirement::from)
+                        .collect(),
+                }),
             })
-            .collect::<Vec<_>>();
+            .collect();
 
-        if let Some(tool_uv) = metadata.tool.as_ref().and_then(|tool| tool.uv.as_ref()) {
-            let constraints = tool_uv
-                .constraint_dependencies
-                .as_ref()
-                .map(|dependencies| {
-                    dependencies
-                        .iter()
-                        .map(|dependency| {
-                            NameRequirementSpecification::from(Requirement::from(
-                                dependency.to_owned(),
-                            ))
-                        })
-                        .collect::<Vec<NameRequirementSpecification>>()
-                })
-                .unwrap_or_default();
-
-            let override_dependencies = tool_uv
-                .override_dependencies
-                .as_ref()
+        Self {
+            requirements,
+            constraints,
+            override_dependencies,
+            excludes: tool_uv.exclude_dependencies.unwrap_or_default(),
+            index_url: top_level.index_url.map(|index| Index::from(index).url),
+            extra_index_urls: top_level
+                .extra_index_url
                 .into_iter()
                 .flatten()
-                .map(|dependency| match dependency {
-                    OverrideDependency::Requirement(requirement) => {
-                        Override::Requirement(Requirement::from(requirement.clone()))
-                    }
-                    OverrideDependency::Package(package) => Override::Package(PackageOverride {
-                        package: package.package.clone(),
-                        dependencies: package
-                            .dependencies
-                            .iter()
-                            .cloned()
-                            .map(Requirement::from)
-                            .collect(),
-                    }),
-                })
-                .collect();
-
-            Self {
-                requirements,
-                constraints,
-                override_dependencies,
-                excludes: tool_uv.exclude_dependencies.clone().unwrap_or_default(),
-                index_url: tool_uv
-                    .top_level
-                    .index_url
-                    .as_ref()
-                    .map(|index| Index::from(index.clone()).url),
-                extra_index_urls: tool_uv
-                    .top_level
-                    .extra_index_url
-                    .as_ref()
-                    .into_iter()
-                    .flat_map(|urls| urls.iter().map(|index| Index::from(index.clone()).url))
-                    .collect(),
-                no_index: tool_uv.top_level.no_index.unwrap_or_default(),
-                find_links: tool_uv
-                    .top_level
-                    .find_links
-                    .as_ref()
-                    .into_iter()
-                    .flat_map(|urls| urls.iter().map(|index| Index::from(index.clone()).url))
-                    .collect(),
-                build_directives: ScriptBuildDirectives {
-                    no_binary: tool_uv.top_level.no_binary,
-                    no_binary_package: tool_uv
-                        .top_level
-                        .no_binary_package
-                        .clone()
-                        .unwrap_or_default(),
-                    no_build: tool_uv.top_level.no_build,
-                    no_build_package: tool_uv
-                        .top_level
-                        .no_build_package
-                        .clone()
-                        .unwrap_or_default(),
-                }
-                .into(),
-                ..Self::default()
-            }
-        } else {
-            Self {
-                requirements,
-                ..Self::default()
-            }
+                .map(|index| Index::from(index).url)
+                .collect(),
+            no_index: top_level.no_index.unwrap_or_default(),
+            find_links: top_level
+                .find_links
+                .into_iter()
+                .flatten()
+                .map(|index| Index::from(index).url)
+                .collect(),
+            build_directives,
+            ..Self::default()
         }
     }
 
@@ -327,7 +299,7 @@ impl RequirementsSpecification {
                     Err(err) => return Err(anyhow::Error::from(err).into()),
                 };
 
-                Self::from_pep723_metadata(&metadata)
+                Self::from_pep723_metadata(metadata)
             }
             RequirementsSource::SetupPy(path) => {
                 if !path.is_file() {
@@ -381,7 +353,7 @@ impl RequirementsSpecification {
                 if let Some(metadata) =
                     Pep723Metadata::parse(content.as_bytes()).map_err(anyhow::Error::from)?
                 {
-                    Self::from_pep723_metadata(&metadata)
+                    Self::from_pep723_metadata(metadata)
                 } else {
                     // If it's not a PEP 723 script, assume it's a `requirements.txt` file.
                     let requirements_txt = RequirementsTxt::parse_str(

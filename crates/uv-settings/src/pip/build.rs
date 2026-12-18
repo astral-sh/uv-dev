@@ -27,21 +27,16 @@ impl ConfiguredBans {
     /// For example, `pip.no-build = false` leaves a shared `no-build = true` in effect.
     pub(super) fn take(pip: &mut PipOptions, shared: &mut ResolverInstallerSchema) -> Self {
         let pip = PipBuildDirectives::take(pip);
+        let shared = shared.take_build_bans();
         Self(PipBuildInputs {
             wheels: FormatRestrictions {
                 pip: pip.wheels.into_selector(),
-                shared: PackageSelector::from_args(
-                    shared.no_binary.take(),
-                    shared.no_binary_package.take().unwrap_or_default(),
-                ),
+                shared: shared.no_binary,
                 ..FormatRestrictions::default()
             },
             builds: FormatRestrictions {
                 pip: pip.builds.into_selector(),
-                shared: PackageSelector::from_args(
-                    shared.no_build.take(),
-                    shared.no_build_package.take().unwrap_or_default(),
-                ),
+                shared: shared.no_build,
                 ..FormatRestrictions::default()
             },
         })

@@ -20,15 +20,6 @@ pub enum RequirementsBuildDirective {
     OnlyBinary(PackageNameSpecifier),
 }
 
-/// Only scripts declare boolean build defaults among requirements inputs.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ScriptBuildDirectives {
-    pub no_binary: Option<bool>,
-    pub no_binary_package: Vec<PackageName>,
-    pub no_build: Option<bool>,
-    pub no_build_package: Vec<PackageName>,
-}
-
 /// Effective restrictions from requirements inputs in reader order.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RequirementsBuildDirectives {
@@ -36,16 +27,14 @@ pub struct RequirementsBuildDirectives {
     builds: PackageSelector,
 }
 
-impl From<ScriptBuildDirectives> for RequirementsBuildDirectives {
-    fn from(script: ScriptBuildDirectives) -> Self {
+impl RequirementsBuildDirectives {
+    pub fn from_script(bans: BuildOptions) -> Self {
         Self {
-            wheels: PackageSelector::from_args(script.no_binary, script.no_binary_package),
-            builds: PackageSelector::from_args(script.no_build, script.no_build_package),
+            wheels: bans.no_binary,
+            builds: bans.no_build,
         }
     }
-}
 
-impl RequirementsBuildDirectives {
     /// Each line contributes an independent ban. A `:none:` leaves earlier
     /// bans in effect and a `:all:` absorbs package names on either side.
     pub fn apply_line_legacy(&mut self, directive: RequirementsBuildDirective) {
