@@ -12,10 +12,12 @@ use std::{mem, thread};
 
 use either::Either;
 use futures::{FutureExt, StreamExt};
+use indexmap::IndexMap;
+use indexmap::map::Entry;
 use itertools::Itertools;
 use papaya::{HashMap, ResizeMode};
 use pubgrub::{ConflictId, Id, IncompatibilityArena, Ranges, State, Term};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use tokio::sync::mpsc::{self, Receiver};
 use tokio::sync::oneshot;
 use tokio_stream::wrappers::ReceiverStream;
@@ -387,6 +389,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         );
         // Pending forks keep solver checkpoints; the active branch exclusively owns the arena.
         let mut incompatibility_arena = state.pubgrub.take_incompatibility_arena();
+        // Each pending sibling needs a prefix of this insert-only memo. Keep its
+        // lifetime aligned with the PubGrub arena that stores the corresponding edges.
+        let mut added_dependencies = IndexMap::<_, _, FxBuildHasher>::default();
         let mut preferences = self.preferences.clone();
         let mut forked_states = self.env.initial_forked_states(state)?;
 
@@ -443,6 +448,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         );
 
         'FORK: while let Some(fork) = forked_states.pop() {
+            debug_assert!(fork.state.added_dependencies_len <= added_dependencies.len());
+            added_dependencies.truncate(fork.state.added_dependencies_len);
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
@@ -728,11 +735,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                 self.on_progress(next_package, &version);
 
-                if state
-                    .added_dependencies
-                    .get(&next_id)
-                    .is_some_and(|versions| versions.contains(&version))
-                {
+                let Entry::Vacant(entry) = added_dependencies.entry((next_id, version.clone()))
+                else {
                     // `dep_incompats` are already in `incompatibilities` so we know there are not satisfied
                     // terms and can add the decision directly.
                     state
@@ -740,7 +744,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         .partial_solution
                         .add_decision(next_id, version);
                     continue;
-                }
+                };
 
                 // Retrieve that package dependencies.
                 let forked_deps = self.get_dependencies_forking(
@@ -769,11 +773,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         );
                     }
                     ForkedDependencies::Unforked(dependencies) => {
-                        state
-                            .added_dependencies
-                            .entry(next_id)
-                            .or_default()
-                            .insert(version.clone());
+                        entry.insert(());
+                        state.added_dependencies_len = added_dependencies.len();
 
                         // Enrich the state with any URLs, etc.
                         state
@@ -815,11 +816,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         mut forks,
                         diverging_packages,
                     } => {
-                        state
-                            .added_dependencies
-                            .entry(next_id)
-                            .or_default()
-                            .insert(version.clone());
+                        entry.insert(());
+                        state.added_dependencies_len = added_dependencies.len();
 
                         debug!(
                             "Pre-fork {} took {:.3}s",
@@ -3018,9 +3016,8 @@ pub(crate) struct ForkState<'index> {
     /// dependencies). These priorities help determine which package to
     /// consider next during resolution.
     priorities: PubGrubPriorities,
-    /// This keeps track of the set of versions for each package that we've
-    /// already visited during resolution. This avoids doing redundant work.
-    added_dependencies: FxHashMap<Id<PubGrubPackage>, FxHashSet<Version>>,
+    /// Prefix of the active memo whose dependency edges belong to this checkpoint.
+    added_dependencies_len: usize,
     /// The last range scheduled for prefetch for each undecided package.
     pre_visited: FxHashMap<Id<PubGrubPackage>, Range<Version>>,
     /// The last version selected for each package and range in a specific environment.
@@ -3079,7 +3076,7 @@ impl<'index> ForkState<'index> {
             fork_urls: ForkUrls::default(),
             fork_indexes: ForkIndexes::default(),
             priorities: PubGrubPriorities::default(),
-            added_dependencies: FxHashMap::default(),
+            added_dependencies_len: 0,
             pre_visited: FxHashMap::default(),
             selected_versions: FxHashMap::default(),
             known_versions: KnownVersions::default(),

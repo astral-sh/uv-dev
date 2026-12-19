@@ -9475,6 +9475,61 @@ fn universal_multi_version() -> Result<()> {
     Ok(())
 }
 
+/// Both platform forks must reject probe 4 and 3. The winning version in
+/// the first fork is excluded by the second, so a preference from that fork
+/// cannot skip those rejections. Reusing either rejected version requires
+/// adding its dependency on anchor 3 to the second fork as well.
+#[cfg(feature = "test-universal")]
+#[test]
+fn universal_siblings_reject_same_versions() -> Result<()> {
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.anchor.versions."1"]
+        requires = ["probe!=1"]
+
+        [packages.anchor.versions."2"]
+        requires = ["probe!=2"]
+
+        [packages.anchor.versions."3"]
+
+        [packages.probe.versions."1"]
+
+        [packages.probe.versions."2"]
+
+        [packages.probe.versions."3"]
+        requires = ["anchor==3"]
+
+        [packages.probe.versions."4"]
+        requires = ["anchor==3"]
+    "#})?;
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, server.index_url());
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(indoc! {r"
+            probe
+            anchor==1; sys_platform == 'linux'
+            anchor==2; sys_platform != 'linux'
+        "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--universal")
+        .arg("--no-header")
+        .arg("--no-annotate"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    anchor==1 ; sys_platform == 'linux'
+    anchor==2 ; sys_platform != 'linux'
+    probe==1 ; sys_platform != 'linux'
+    probe==2 ; sys_platform == 'linux'
+
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn universal_platform_fork() -> Result<()> {
