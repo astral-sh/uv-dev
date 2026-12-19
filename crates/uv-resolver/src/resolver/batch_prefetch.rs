@@ -2,12 +2,13 @@ use std::cmp::min;
 use std::sync::Arc;
 
 use itertools::Itertools;
-use pubgrub::Term;
+use pubgrub::{Id, State, Term};
 use rustc_hash::{FxHashMap, FxHashSet};
 use tracing::{debug, trace};
 use uv_resolver_types::PackageNodeKind;
 
 use crate::candidate_selector::CandidateSelector;
+use crate::dependency_provider::UvDependencyProvider;
 use crate::prioritized_distribution::CompatibleDist;
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
 use crate::resolver::requests::{MetadataRequest, MetadataRequests};
@@ -74,15 +75,16 @@ impl BatchPrefetcher {
     /// Prefetch a large number of versions if we already unsuccessfully tried many versions.
     pub(crate) fn prefetch_batches(
         &mut self,
-        next: &PubGrubPackage,
+        state: &State<UvDependencyProvider>,
+        package: Id<PubGrubPackage>,
         index: Option<&IndexMetadata>,
         version: &Version,
         current_range: &Range<Version>,
-        unchangeable_constraints: Option<&Term<Range<Version>>>,
         python_requirement: &PythonRequirement,
         selector: &CandidateSelector,
         env: &ResolverEnvironment,
     ) -> Result<(), ResolveError> {
+        let next = &state.package_store[package];
         let PubGrubPackageInner::Package {
             name,
             kind: PackageNodeKind::Base,
@@ -114,7 +116,7 @@ impl BatchPrefetcher {
 
         self.prefetch_runner.send_prefetch(
             name,
-            unchangeable_constraints,
+            state.partial_solution.unchanging_term_for_package(package),
             total_prefetch,
             &versions_response,
             phase,

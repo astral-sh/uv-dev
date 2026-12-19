@@ -707,14 +707,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     // Only consider registry packages for prefetch.
                     if let PackageSource::Registry(index) = source {
                         state.prefetcher.prefetch_batches(
-                            next_package,
+                            &state.pubgrub,
+                            next_id,
                             index,
                             &version,
                             range,
-                            state
-                                .pubgrub
-                                .partial_solution
-                                .unchanging_term_for_package(next_id),
                             &state.python_requirement,
                             &self.selector,
                             &state.env,
