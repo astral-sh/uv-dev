@@ -2619,6 +2619,16 @@ fn lock_wheel_path_relock_hash_mismatch() -> Result<()> {
     let locked = context.read("uv.lock");
 
     archive.write_binary(&replacement)?;
+
+    // A rebuild with unchanged metadata passes `--check` even though sync rejects the wheel
+    // because its hash changed (astral-sh/uv#24024).
+    uv_snapshot!(context.filters(), context.lock().arg("--check").arg("--no-cache"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+    assert_eq!(context.read("uv.lock"), locked);
+
     pyproject.write_str(&context.read("pyproject.toml").replace(">=3.12", ">=3.12.1"))?;
     uv_snapshot!(context.filters(), context.lock().arg("--no-cache"), @"
     exit_code: 0 (success)
@@ -2656,6 +2666,126 @@ fn lock_wheel_path_relock_hash_mismatch() -> Result<()> {
         context.read("uv.lock"),
         locked.replace(&trusted_digest, &replacement_digest)
     );
+    Ok(())
+}
+
+/// Relock a direct URL wheel whose dependencies change without a change to its filename or version.
+#[cfg(feature = "test-universal")]
+#[tokio::test]
+async fn lock_wheel_url_relock_hash_mismatch() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let name = "demo-pkg".parse()?;
+    let version = "1.0.0".parse()?;
+    let (filename, original) = WheelBuilder::new(&name, &version)
+        .requires(&["leaf==1.0.0".parse()?])
+        .build();
+    let (_, rebuilt) = WheelBuilder::new(&name, &version)
+        .requires(&["leaf==2.0.0".parse()?])
+        .build();
+    let context = context
+        .with_filter((hex::encode(Sha256::digest(&original)), "[ORIGINAL_HASH]"))
+        .with_filter((hex::encode(Sha256::digest(&rebuilt)), "[REBUILT_HASH]"));
+    let server = PackageServer::new(&name).await;
+    server.serve(&filename, &original, None).await;
+
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    let leaf = "leaf".parse()?;
+    let (leaf_filename, wheel) = WheelBuilder::new(&leaf, &"1.0.0".parse()?).build();
+    wheels.child(leaf_filename).write_binary(&wheel)?;
+    let (leaf_filename, wheel) = WheelBuilder::new(&leaf, &"2.0.0".parse()?).build();
+    wheels.child(leaf_filename).write_binary(&wheel)?;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["demo-pkg"]
+
+        [tool.uv]
+        no-index = true
+        find-links = ["wheels"]
+
+        [tool.uv.sources]
+        demo-pkg = {{ url = "{}" }}
+    "#, server.file_url(&filename)})?;
+    context.lock().arg("--no-cache").assert().success();
+
+    server.serve(&filename, &rebuilt, None).await;
+
+    // Relocking records the rebuilt wheel's dependencies with the original wheel's hash,
+    // so the new lockfile cannot be installed (astral-sh/uv#24024).
+    uv_snapshot!(context.filters(), context.lock().arg("--no-cache"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Updated leaf v1.0.0 -> v2.0.0
+    ");
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(context.read("uv.lock"), @r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [[package]]
+        name = "demo-pkg"
+        version = "1.0.0"
+        source = { url = "http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl" }
+        dependencies = [
+            { name = "leaf" },
+        ]
+        wheels = [
+            { url = "http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl", hash = "sha256:[ORIGINAL_HASH]" },
+        ]
+
+        [package.metadata]
+        requires-dist = [{ name = "leaf", specifier = "==2.0.0" }]
+
+        [[package]]
+        name = "leaf"
+        version = "2.0.0"
+        source = { registry = "wheels" }
+        wheels = [
+            { path = "leaf-2.0.0-py3-none-any.whl" },
+        ]
+
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = { virtual = "." }
+        dependencies = [
+            { name = "demo-pkg" },
+        ]
+
+        [package.metadata]
+        requires-dist = [{ name = "demo-pkg", url = "http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl" }]
+        "#);
+    });
+
+    uv_snapshot!(context.filters(), context.sync().arg("--no-cache"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    error: Failed to download `demo-pkg @ http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl`
+      cause: Hash mismatch for `demo-pkg @ http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl`
+
+             Expected:
+               sha256:[ORIGINAL_HASH]
+
+             Computed:
+               sha256:[REBUILT_HASH]
+
+    hint: `demo-pkg` (v1.0.0) was included because `project` (v0.1.0) depends on `demo-pkg`
+    ");
     Ok(())
 }
 
