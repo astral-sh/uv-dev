@@ -34829,6 +34829,29 @@ fn lock_sources_with_interleaved_python_versions() -> Result<()> {
     Ok(())
 }
 
+/// Each source applies to some versions of Python 3.12, without overlapping.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_sources_with_distinct_python_patch_versions() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [tool.uv.sources]
+        example = [
+            { path = "one", marker = "python_full_version == '3.12.1'" },
+            { path = "two", marker = "python_full_version == '3.12.2'" },
+        ]
+        "#,
+    )?;
+    context.lock().arg("--offline").assert().success();
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_multiple_sources_conflict() -> Result<()> {

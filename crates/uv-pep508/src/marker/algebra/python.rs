@@ -4,6 +4,12 @@
 //! every interval at least one of two markers is always false, the two
 //! markers are disjoint. We also record where each marker is always true
 //! to handle complemented edges.
+//!
+//! These summaries also let us prove an overlap. An unset always-false bit
+//! means there is an accepting path within the bucket. At a Python decision,
+//! we count exactly the edges intersecting that bucket. The variable order
+//! guarantees that Python cannot be tested again below those edges. At any
+//! other decision, one accepting child suffices.
 
 use std::sync::LazyLock;
 
@@ -94,15 +100,33 @@ fn range_flags(node: &Node) -> usize {
 }
 
 impl NodeId {
-    #[inline]
-    pub(in crate::marker) fn separated_by_python(self, other: Self) -> bool {
+    // Return before starting the recursive comparison so these temporaries
+    // do not add to its stack usage.
+    #[inline(never)]
+    pub(in crate::marker) fn known_disjoint(self, other: Self) -> Option<bool> {
+        if let Some(answer) = self.is_disjoint_trivial(other) {
+            return Some(answer);
+        }
+
         // Normalizing two platform markers can intern a marker whose
         // spelling is visible in a later export.
         if self.0 & other.0 & super::platform::PLATFORM_KEY != 0 {
-            return false;
+            return None;
         }
-        let left = self.0 >> (WIDTH * usize::from(self.is_complement()));
-        let right = other.0 >> (WIDTH * usize::from(other.is_complement()));
-        (left | right) & ALWAYS_FALSE == ALWAYS_FALSE
+
+        let left = summary(self);
+        let right = summary(other);
+        if (left | right) & ALWAYS_FALSE == ALWAYS_FALSE {
+            return Some(true);
+        }
+
+        // If one marker always applies in a bucket, an accepting path
+        // through the other marker in that bucket witnesses an overlap.
+        let left_true = (left & ALWAYS_TRUE) >> WIDTH;
+        let right_true = (right & ALWAYS_TRUE) >> WIDTH;
+        if (left_true & !right) | (right_true & !left) != 0 {
+            return Some(false);
+        }
+        None
     }
 }
