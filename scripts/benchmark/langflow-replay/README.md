@@ -50,6 +50,10 @@ PyPI-only controls on the same simulator revision.
 
 ## Why this input is worth screening
 
+The interval-skipping prototype is **withdrawn**. Its conditional metadata
+counts below can help identify workloads. They don't establish a safe
+optimization or a speedup.
+
 Langflow Base requires Aiobotocore >=3.7,<4. Its AWS extra and the Amazon
 bundle both allow boto3 >=1.34.162,<2. In the lock, Cuga's boto3 edge
 doesn't apply on Python >=3.14.
@@ -64,7 +68,7 @@ botocore dependency. Several parents can then share a weaker dependency
 bound. The exclusions are conditional on a cap. Keep every certified parent
 selectable if the cap is lifted.
 
-To reproduce the table, [capture the certificate fixture](https://github.com/astral-sh/uv-dev/tree/ad59c07f5cc557a4cd692667eecb767177ba0d1d/scripts/benchmark/certified-intervals).
+To reproduce the table, [capture the certificate fixture](https://github.com/astral-sh/uv-dev/tree/abc848510dbed7708bf20b3c840bfb4c1b9b976f/scripts/benchmark/certified-intervals).
 From that directory, with the same `data` path, emit the results for these
 two caps. The substitution changes only the choice of rows printed.
 
