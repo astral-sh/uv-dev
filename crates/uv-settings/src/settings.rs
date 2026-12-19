@@ -8,10 +8,10 @@ use uv_cache_info::CacheKey;
 use uv_client::TlsCaStores;
 use uv_configuration::{
     AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackagesRequest, BuildIsolation,
-    CompileBytecodeRequest, ExcludeDependency, ExcludeNewerPackage, ForkStrategy, IndexStrategy,
-    KeyringProviderType, PackageNameSpecifier, PrereleaseMode, PrereleasePackage, ProxyUrl,
-    Reinstall, RequiredVersion, ResolutionMode, TargetTriple, TrustedHost, TrustedPublishing,
-    Upgrade, serialize_exclude_newer_package_with_spans,
+    BuildOptions, CompileBytecodeRequest, ExcludeDependency, ExcludeNewerPackage, ForkStrategy,
+    IndexStrategy, KeyringProviderType, PackageNameSpecifier, PackageSelector, PrereleaseMode,
+    PrereleasePackage, ProxyUrl, Reinstall, RequiredVersion, ResolutionMode, TargetTriple,
+    TrustedHost, TrustedPublishing, Upgrade, serialize_exclude_newer_package_with_spans,
 };
 use uv_distribution_types::{
     ConfigSettings, ExcludeNewerOverride, ExcludeNewerSpan, ExcludeNewerValue, ExtraBuildVariables,
@@ -34,6 +34,7 @@ use uv_workspace::pyproject::{
     BuildConstraintDependency, ExtraBuildDependencies, OverrideDependency,
 };
 
+use crate::combine::{append, if_both, keep_local};
 use crate::index_environment::{apply_artifact_base_urls, default_index_is_proxy};
 use crate::{
     Combine, EnvironmentOptions, FilesystemOptions, IndexSettingsError, ParsedOptions, TlsCaStore,
@@ -68,24 +69,31 @@ pub(crate) struct UvRequiredVersionToml {
 #[cfg_attr(feature = "schemars", schemars(!try_from))]
 pub struct Options {
     #[serde(flatten)]
+    #[combine(Combine::combine)]
     pub globals: GlobalOptions,
 
     #[serde(flatten)]
+    #[combine(Combine::combine)]
     pub top_level: ResolverInstallerSchema,
 
     #[serde(flatten)]
+    #[combine(Combine::combine)]
     pub install_mirrors: PythonInstallMirrors,
 
     #[serde(flatten)]
+    #[combine(Combine::combine)]
     pub publish: PublishOptions,
 
     #[serde(flatten)]
+    #[combine(Combine::combine)]
     pub add: AddOptions,
 
     #[option_group]
+    #[combine(if_both(AuditOptions::combine))]
     pub audit: Option<AuditOptions>,
 
     #[option_group]
+    #[combine(if_both(PipOptions::combine))]
     pub pip: Option<PipOptions>,
 
     /// The keys to consider when caching builds for the project.
@@ -130,60 +138,77 @@ pub struct Options {
             cache-keys = [{ file = "pyproject.toml" }, { file = "requirements.txt" }, { git = { commit = true } }]
         "#
     )]
+    #[combine(append)]
     pub cache_keys: Option<Vec<CacheKey>>,
 
     // NOTE(charlie): These fields are shared with `ToolUv` in
     // `crates/uv-workspace/src/pyproject.rs`. The documentation lives on that struct.
     // They're respected in both `pyproject.toml` and `uv.toml` files.
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(append)]
     pub override_dependencies: Option<Vec<OverrideDependency>>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(append)]
     pub exclude_dependencies: Option<Vec<ExcludeDependency>>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(append)]
     pub constraint_dependencies: Option<Vec<Requirement<VerbatimParsedUrl>>>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(append)]
     pub build_constraint_dependencies: Option<Vec<BuildConstraintDependency>>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(Option::or)]
     pub environments: Option<SupportedEnvironments>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(Option::or)]
     pub required_environments: Option<SupportedEnvironments>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(Option::or)]
     pub minimum_libc_version: Option<MinimumLibcVersion>,
 
     // NOTE(charlie): These fields should be kept in-sync with `ToolUv` in
     // `crates/uv-workspace/src/pyproject.rs`. The documentation lives on that struct.
     // They're only respected in `pyproject.toml` files, and should be rejected in `uv.toml` files.
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(keep_local)]
     pub(crate) conflicts: Option<serde::de::IgnoredAny>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(keep_local)]
     pub(crate) workspace: Option<serde::de::IgnoredAny>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(keep_local)]
     pub(crate) sources: Option<serde::de::IgnoredAny>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(keep_local)]
     pub(crate) dev_dependencies: Option<serde::de::IgnoredAny>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(keep_local)]
     pub(crate) default_groups: Option<serde::de::IgnoredAny>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(keep_local)]
     pub(crate) dependency_groups: Option<serde::de::IgnoredAny>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(keep_local)]
     pub(crate) managed: Option<serde::de::IgnoredAny>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(keep_local)]
     pub(crate) r#package: Option<serde::de::IgnoredAny>,
 
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(keep_local)]
     pub(crate) build_backend: Option<serde::de::IgnoredAny>,
 }
 
@@ -242,7 +267,7 @@ impl Options {
 }
 
 /// The CA stores selected by configuration files.
-#[derive(Debug, Clone, Default, OptionsMetadata)]
+#[derive(Debug, Clone, Copy, Default, OptionsMetadata)]
 #[cfg_attr(
     feature = "schemars",
     derive(schemars::JsonSchema),
@@ -319,15 +344,24 @@ impl TlsOptions {
         })
     }
 
-    /// Resolve the CA stores selected in the highest-priority configuration file.
-    pub fn resolve(&self) -> Option<TlsCaStores> {
-        self.tls_ca_store
-            .or_else(|| self.system_certs.map(TlsCaStores::from_system_certs))
+    /// An explicit CLI or environment selection replaces the file selection of CA stores.
+    pub fn resolve(self, invocation: Option<TlsCaStores>) -> Option<TlsCaStores> {
+        let selected = GlobalOptions::merge_tls(
+            Self {
+                tls_ca_store: invocation,
+                system_certs: None,
+            },
+            self,
+        );
+        selected
+            .tls_ca_store
+            .or_else(|| selected.system_certs.map(TlsCaStores::from_system_certs))
     }
 }
 
 /// Global settings, relevant to all invocations.
 #[derive(Debug, Clone, Default, Deserialize, CombineOptions, OptionsMetadata)]
+#[combine(share)]
 #[serde(try_from = "GlobalOptionsWire", rename_all = "kebab-case")]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(!try_from))]
@@ -345,8 +379,10 @@ pub struct GlobalOptions {
             required-version = ">=0.5.0"
         "#
     )]
+    #[combine(Option::or)]
     pub required_version: Option<RequiredVersion>,
     #[serde(flatten)]
+    #[combine(Combine::combine)]
     pub tls: TlsOptions,
     /// Disable network access, relying only on locally cached data and locally available files.
     #[option(
@@ -356,6 +392,7 @@ pub struct GlobalOptions {
             offline = true
         "#
     )]
+    #[combine(Option::or)]
     pub offline: Option<bool>,
     /// Avoid reading from or writing to the cache, instead using a temporary directory for the
     /// duration of the operation.
@@ -366,6 +403,7 @@ pub struct GlobalOptions {
             no-cache = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_cache: Option<bool>,
     /// Path to the cache directory.
     ///
@@ -379,10 +417,12 @@ pub struct GlobalOptions {
             cache-dir = "./.uv_cache"
         "#
     )]
+    #[combine(Option::or)]
     pub cache_dir: Option<PathBuf>,
 
     /// The user's preview configuration.
     #[serde(flatten)]
+    #[combine(Option::or)]
     pub preview: Option<PreviewOption>,
 
     /// Whether to prefer using Python installations that are already present on the system, or
@@ -395,6 +435,7 @@ pub struct GlobalOptions {
         "#,
         possible_values = true
     )]
+    #[combine(Option::or)]
     pub python_preference: Option<PythonPreference>,
     /// Whether to allow Python downloads.
     #[option(
@@ -405,6 +446,7 @@ pub struct GlobalOptions {
         "#,
         possible_values = true
     )]
+    #[combine(Option::or)]
     pub python_downloads: Option<PythonDownloads>,
     /// The maximum number of in-flight concurrent downloads that uv will perform at any given
     /// time.
@@ -415,6 +457,7 @@ pub struct GlobalOptions {
             concurrent-downloads = 4
         "#
     )]
+    #[combine(Option::or)]
     pub concurrent_downloads: Option<NonZeroUsize>,
     /// The maximum number of source distributions that uv will build concurrently at any given
     /// time.
@@ -427,6 +470,7 @@ pub struct GlobalOptions {
             concurrent-builds = 4
         "#
     )]
+    #[combine(Option::or)]
     pub concurrent_builds: Option<NonZeroUsize>,
     /// The number of threads used when installing and unzipping packages.
     ///
@@ -438,6 +482,7 @@ pub struct GlobalOptions {
             concurrent-installs = 4
         "#
     )]
+    #[combine(Option::or)]
     pub concurrent_installs: Option<NonZeroUsize>,
     /// The URL of the HTTP proxy to use.
     #[option(
@@ -448,6 +493,7 @@ pub struct GlobalOptions {
             http-proxy = "http://proxy.example.com"
         "#
     )]
+    #[combine(Option::or)]
     pub http_proxy: Option<ProxyUrl>,
     /// The URL of the HTTPS proxy to use.
     #[option(
@@ -458,6 +504,7 @@ pub struct GlobalOptions {
             https-proxy = "https://proxy.example.com"
         "#
     )]
+    #[combine(Option::or)]
     pub https_proxy: Option<ProxyUrl>,
     /// A list of hosts to exclude from proxying.
     #[option(
@@ -468,6 +515,7 @@ pub struct GlobalOptions {
             no-proxy = ["localhost", "127.0.0.1"]
         "#
     )]
+    #[combine(append)]
     pub no_proxy: Option<Vec<String>>,
     /// Allow insecure connections to host.
     ///
@@ -484,6 +532,7 @@ pub struct GlobalOptions {
             allow-insecure-host = ["localhost:8080"]
         "#
     )]
+    #[combine(append)]
     pub allow_insecure_host: Option<Vec<TrustedHost>>,
 }
 
@@ -600,39 +649,20 @@ fn rebase_indexes(
     Ok(())
 }
 
-/// Settings relevant to all installer operations.
-#[derive(Debug, Clone, Default, CombineOptions)]
-pub struct InstallerOptions {
-    index: Option<Vec<Index>>,
-    proxy_index: Option<Vec<ProxyIndex>>,
-    index_url: Option<PipIndex>,
-    extra_index_url: Option<Vec<PipExtraIndex>>,
-    no_index: Option<bool>,
-    find_links: Option<Vec<PipFindLinks>>,
-    index_strategy: Option<IndexStrategy>,
-    keyring_provider: Option<KeyringProviderType>,
-    config_settings: Option<ConfigSettings>,
-    exclude_newer: Option<ExcludeNewerOverride>,
-    link_mode: Option<LinkMode>,
-    compile_bytecode: Option<CompileBytecodeRequest>,
-    reinstall: Option<Reinstall>,
-    build_isolation: Option<BuildIsolation>,
-    no_build: Option<bool>,
-    no_build_package: Option<Vec<PackageName>>,
-    no_binary: Option<bool>,
-    no_binary_package: Option<Vec<PackageName>>,
-    no_sources: Option<bool>,
-    no_sources_package: Option<Vec<PackageName>>,
-}
-
 /// Settings shared by all operations that use package indexes.
 #[derive(Debug, Clone, Default, CombineOptions)]
 pub struct IndexOptions {
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub index: Option<Vec<Index>>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub proxy_index: Option<Vec<ProxyIndex>>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub index_url: Option<PipIndex>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub extra_index_url: Option<Vec<PipExtraIndex>>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_index: Option<bool>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub find_links: Option<Vec<PipFindLinks>>,
 }
 
@@ -785,34 +815,63 @@ impl Combine for Option<BuildPackageList> {
 
 /// Shared options for resolving and installing dependencies.
 #[derive(Debug, Clone, Default, CombineOptions)]
+#[combine(share)]
 pub struct ResolverInstallerOptions {
+    #[combine(Option::or)]
     pub variants_target: Option<SupportedVariantProperties>,
+    #[combine(Combine::combine)]
     pub indexes: IndexOptions,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub index_strategy: Option<IndexStrategy>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub keyring_provider: Option<KeyringProviderType>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub resolution: Option<ResolutionMode>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub prerelease: Option<PrereleaseMode>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub prerelease_package: Option<PrereleasePackage>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub fork_strategy: Option<ForkStrategy>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub dependency_metadata: Option<Vec<StaticMetadata>>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub config_settings: Option<ConfigSettings>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub config_settings_package: Option<PackageConfigSettings>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub require_build_hashes: Option<bool>,
+    #[combine(if_both(BuildIsolation::combine))]
     pub build_isolation: Option<BuildIsolation>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub extra_build_dependencies: Option<ExtraBuildDependencies>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub extra_build_variables: Option<ExtraBuildVariables>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub exclude_newer: Option<ExcludeNewerOverride>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub exclude_newer_package: Option<ExcludeNewerPackage>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub link_mode: Option<LinkMode>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub torch_backend: Option<TorchMode>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub compile_bytecode: Option<CompileBytecodeRequest>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_sources: Option<bool>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_sources_package: Option<Vec<PackageName>>,
+    #[combine(if_both(Upgrade::combine))]
     pub upgrade: Option<Upgrade>,
+    #[combine(if_both(Reinstall::combine))]
     pub reinstall: Option<Reinstall>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_build: Option<bool>,
+    #[combine(Combine::combine)]
     pub no_build_package: Option<BuildPackageList>,
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_binary: Option<bool>,
+    #[combine(Combine::combine)]
     pub no_binary_package: Option<BuildPackageList>,
 }
 
@@ -821,6 +880,14 @@ impl ResolverInstallerOptions {
     pub fn relative_to(mut self, root_dir: &Path) -> Result<Self, IndexUrlError> {
         self.indexes = self.indexes.relative_to(root_dir)?;
         Ok(self)
+    }
+}
+
+impl crate::EnvironmentOptions {
+    /// Like other CLI package selections, these names extend file declarations.
+    /// The environment supplies a list only when the CLI omits one.
+    pub fn no_sources_package(&self, cli: Option<Vec<PackageName>>) -> Option<Vec<PackageName>> {
+        cli.or_else(|| self.no_sources_package.clone())
     }
 }
 
@@ -915,6 +982,20 @@ impl From<ResolverInstallerSchema> for ResolverInstallerOptions {
 }
 
 impl ResolverInstallerSchema {
+    /// An explicit boolean supersedes its package list within the same configuration or script.
+    pub fn take_build_bans(&mut self) -> BuildOptions {
+        BuildOptions {
+            no_binary: PackageSelector::from_args(
+                self.no_binary.take(),
+                self.no_binary_package.take().unwrap_or_default(),
+            ),
+            no_build: PackageSelector::from_args(
+                self.no_build.take(),
+                self.no_build_package.take().unwrap_or_default(),
+            ),
+        }
+    }
+
     /// Resolve the [`ResolverInstallerSchema`] relative to the given root directory.
     fn relative_to(mut self, root_dir: &Path) -> Result<Self, IndexUrlError> {
         rebase_indexes(
@@ -931,6 +1012,7 @@ impl ResolverInstallerSchema {
 
 /// The JSON schema for the `[tool.uv]` section of a `pyproject.toml` file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, CombineOptions, OptionsMetadata)]
+#[combine(share)]
 #[serde(rename_all = "kebab-case")]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ResolverInstallerSchema {
@@ -970,6 +1052,7 @@ pub struct ResolverInstallerSchema {
             url = "https://download.pytorch.org/whl/cu130"
         "#
     )]
+    #[combine(append)]
     pub index: Option<Vec<Index>>,
     /// The proxy indexes to use when resolving and downloading packages.
     ///
@@ -994,6 +1077,7 @@ pub struct ResolverInstallerSchema {
             proxy-for = "pypi"
         "#
     )]
+    #[combine(append)]
     pub proxy_index: Option<Vec<ProxyIndex>>,
     /// The URL of the Python package index (by default: <https://pypi.org/simple>).
     ///
@@ -1011,6 +1095,7 @@ pub struct ResolverInstallerSchema {
             index-url = "https://test.pypi.org/simple"
         "#
     )]
+    #[combine(Option::or)]
     pub index_url: Option<PipIndex>,
     /// Extra URLs of package indexes to use, in addition to `--index-url`.
     ///
@@ -1032,6 +1117,7 @@ pub struct ResolverInstallerSchema {
             extra-index-url = ["https://download.pytorch.org/whl/cpu"]
         "#
     )]
+    #[combine(append)]
     pub extra_index_url: Option<Vec<PipExtraIndex>>,
     /// Ignore all registry indexes (e.g., PyPI), instead relying on direct URL dependencies and
     /// those provided via `--find-links`.
@@ -1042,6 +1128,7 @@ pub struct ResolverInstallerSchema {
             no-index = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_index: Option<bool>,
     /// Locations to search for candidate distributions, in addition to those found in the registry
     /// indexes.
@@ -1058,6 +1145,7 @@ pub struct ResolverInstallerSchema {
             find-links = ["https://download.pytorch.org/whl/torch_stable.html"]
         "#
     )]
+    #[combine(append)]
     pub find_links: Option<Vec<PipFindLinks>>,
     /// The strategy to use when resolving against multiple index URLs.
     ///
@@ -1073,6 +1161,7 @@ pub struct ResolverInstallerSchema {
         "#,
         possible_values = true
     )]
+    #[combine(Option::or)]
     pub index_strategy: Option<IndexStrategy>,
     /// Attempt to use `keyring` for authentication for index URLs.
     ///
@@ -1085,6 +1174,7 @@ pub struct ResolverInstallerSchema {
             keyring-provider = "subprocess"
         "#
     )]
+    #[combine(Option::or)]
     pub keyring_provider: Option<KeyringProviderType>,
     /// The strategy to use when selecting between the different compatible versions for a given
     /// package requirement.
@@ -1098,6 +1188,7 @@ pub struct ResolverInstallerSchema {
         "#,
         possible_values = true
     )]
+    #[combine(Option::or)]
     pub resolution: Option<ResolutionMode>,
     /// The strategy to use when considering pre-release versions.
     ///
@@ -1112,6 +1203,7 @@ pub struct ResolverInstallerSchema {
         "#,
         possible_values = true
     )]
+    #[combine(Option::or)]
     pub prerelease: Option<PrereleaseMode>,
     /// The strategy to use when considering pre-release versions for specific packages.
     ///
@@ -1124,6 +1216,7 @@ pub struct ResolverInstallerSchema {
             prerelease-package = { numpy = "allow", scipy = "disallow" }
         "#
     )]
+    #[combine(if_both(PrereleasePackage::combine))]
     pub prerelease_package: Option<PrereleasePackage>,
     /// The strategy to use when selecting multiple versions of a given package across Python
     /// versions and platforms.
@@ -1143,6 +1236,7 @@ pub struct ResolverInstallerSchema {
         "#,
         possible_values = true
     )]
+    #[combine(Option::or)]
     pub fork_strategy: Option<ForkStrategy>,
     /// Pre-defined static metadata for dependencies of the project (direct or transitive). When
     /// provided, enables the resolver to use the specified metadata instead of querying the
@@ -1166,6 +1260,7 @@ pub struct ResolverInstallerSchema {
             ]
         "#
     )]
+    #[combine(append)]
     pub dependency_metadata: Option<Vec<StaticMetadata>>,
     /// Settings to pass to the [PEP 517](https://peps.python.org/pep-0517/) build backend,
     /// specified as `KEY=VALUE` pairs.
@@ -1176,6 +1271,7 @@ pub struct ResolverInstallerSchema {
             config-settings = { editable_mode = "compat" }
         "#
     )]
+    #[combine(if_both(ConfigSettings::merge))]
     pub config_settings: Option<ConfigSettings>,
     /// Settings to pass to the [PEP 517](https://peps.python.org/pep-0517/) build backend for specific packages,
     /// specified as `KEY=VALUE` pairs.
@@ -1188,6 +1284,7 @@ pub struct ResolverInstallerSchema {
             config-settings-package = { numpy = { editable_mode = "compat" } }
         "#
     )]
+    #[combine(if_both(PackageConfigSettings::merge))]
     pub config_settings_package: Option<PackageConfigSettings>,
     /// Disable isolation when building source distributions.
     ///
@@ -1200,6 +1297,7 @@ pub struct ResolverInstallerSchema {
             no-build-isolation = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_build_isolation: Option<bool>,
 
     /// Require hashes for all build dependencies.
@@ -1219,6 +1317,7 @@ pub struct ResolverInstallerSchema {
         value_type = "bool",
         example = "require-build-hashes = true"
     )]
+    #[combine(Option::or)]
     pub require_build_hashes: Option<bool>,
 
     /// Disable isolation when building source distributions for a specific package.
@@ -1232,6 +1331,7 @@ pub struct ResolverInstallerSchema {
         no-build-isolation-package = ["package1", "package2"]
     "#
     )]
+    #[combine(append)]
     pub no_build_isolation_package: Option<Vec<PackageName>>,
     /// Additional build dependencies for packages.
     ///
@@ -1245,6 +1345,7 @@ pub struct ResolverInstallerSchema {
             extra-build-dependencies = { pytest = ["setuptools"] }
         "#
     )]
+    #[combine(if_both(ExtraBuildDependencies::combine))]
     pub extra_build_dependencies: Option<ExtraBuildDependencies>,
     /// Extra environment variables to set when building certain packages.
     ///
@@ -1257,6 +1358,7 @@ pub struct ResolverInstallerSchema {
             extra-build-variables = { flash-attn = { FLASH_ATTENTION_SKIP_CUDA_BUILD = "TRUE" } }
         "#
     )]
+    #[combine(if_both(ExtraBuildVariables::combine))]
     pub extra_build_variables: Option<ExtraBuildVariables>,
     /// Limit candidate packages to those that were uploaded prior to the given date.
     ///
@@ -1282,6 +1384,7 @@ pub struct ResolverInstallerSchema {
             exclude-newer = "2006-12-02T02:07:43Z"
         "#
     )]
+    #[combine(Option::or)]
     pub exclude_newer: Option<ExcludeNewerOverride>,
     /// Limit candidate packages for specific packages to those that were uploaded prior to the
     /// given date.
@@ -1306,6 +1409,7 @@ pub struct ResolverInstallerSchema {
             exclude-newer-package = { tqdm = "2022-04-04T00:00:00Z", markupsafe = false }
         "#
     )]
+    #[combine(if_both(ExcludeNewerPackage::combine))]
     pub exclude_newer_package: Option<ExcludeNewerPackage>,
     /// The method to use when installing packages from the global cache.
     ///
@@ -1324,6 +1428,7 @@ pub struct ResolverInstallerSchema {
         "#,
         possible_values = true
     )]
+    #[combine(Option::or)]
     pub link_mode: Option<LinkMode>,
     /// Compile Python files to bytecode after installation.
     ///
@@ -1343,6 +1448,7 @@ pub struct ResolverInstallerSchema {
         "#
     )]
     #[cfg_attr(feature = "schemars", schemars(with = "Option<bool>"))]
+    #[combine(Option::or)]
     pub compile_bytecode: Option<CompileBytecodeRequest>,
     /// Ignore the `tool.uv.sources` table when resolving dependencies. Used to lock against the
     /// standards-compliant, publishable package metadata, as opposed to using any local or Git
@@ -1354,6 +1460,7 @@ pub struct ResolverInstallerSchema {
             no-sources = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_sources: Option<bool>,
     /// Ignore `tool.uv.sources` for the specified packages.
     #[option(
@@ -1363,6 +1470,7 @@ pub struct ResolverInstallerSchema {
             no-sources-package = ["ruff"]
         "#
     )]
+    #[combine(append)]
     pub no_sources_package: Option<Vec<PackageName>>,
     /// Allow package upgrades, ignoring pinned versions in any existing output file.
     #[option(
@@ -1372,6 +1480,7 @@ pub struct ResolverInstallerSchema {
             upgrade = true
         "#
     )]
+    #[combine(Option::or)]
     pub upgrade: Option<bool>,
     /// Allow upgrades for a specific package, ignoring pinned versions in any existing output
     /// file.
@@ -1384,6 +1493,7 @@ pub struct ResolverInstallerSchema {
             upgrade-package = ["ruff"]
         "#
     )]
+    #[combine(append)]
     pub upgrade_package: Option<Vec<Requirement<VerbatimParsedUrl>>>,
     /// Reinstall all packages, regardless of whether they're already installed. Implies `refresh`.
     #[option(
@@ -1393,6 +1503,7 @@ pub struct ResolverInstallerSchema {
             reinstall = true
         "#
     )]
+    #[combine(Option::or)]
     pub reinstall: Option<bool>,
     /// Reinstall a specific package, regardless of whether it's already installed. Implies
     /// `refresh-package`.
@@ -1403,6 +1514,7 @@ pub struct ResolverInstallerSchema {
             reinstall-package = ["ruff"]
         "#
     )]
+    #[combine(append)]
     pub reinstall_package: Option<Vec<PackageName>>,
     /// Don't build source distributions.
     ///
@@ -1417,6 +1529,7 @@ pub struct ResolverInstallerSchema {
             no-build = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_build: Option<bool>,
     /// Don't build source distributions for a specific package.
     ///
@@ -1428,6 +1541,7 @@ pub struct ResolverInstallerSchema {
             no-build-package = ["ruff"]
         "#
     )]
+    #[combine(append)]
     pub no_build_package: Option<Vec<PackageName>>,
     /// Don't install pre-built wheels.
     ///
@@ -1440,6 +1554,7 @@ pub struct ResolverInstallerSchema {
             no-binary = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_binary: Option<bool>,
     /// Don't install pre-built wheels for a specific package.
     #[option(
@@ -1449,6 +1564,7 @@ pub struct ResolverInstallerSchema {
             no-binary-package = ["ruff"]
         "#
     )]
+    #[combine(append)]
     pub no_binary_package: Option<Vec<PackageName>>,
     /// The backend to use when fetching packages in the PyTorch ecosystem.
     ///
@@ -1471,6 +1587,7 @@ pub struct ResolverInstallerSchema {
             torch-backend = "auto"
         "#
     )]
+    #[combine(Option::or)]
     pub torch_backend: Option<TorchMode>,
 }
 
@@ -1494,6 +1611,7 @@ pub struct PythonInstallMirrors {
             python-install-mirror = "https://github.com/astral-sh/python-build-standalone/releases/download"
         "#
     )]
+    #[combine(Option::or)]
     pub python_install_mirror: Option<String>,
     /// Mirror URL to use for downloading managed PyPy installations.
     ///
@@ -1511,6 +1629,7 @@ pub struct PythonInstallMirrors {
             pypy-install-mirror = "https://downloads.python.org/pypy"
         "#
     )]
+    #[combine(Option::or)]
     pub pypy_install_mirror: Option<String>,
     /// Mirror URL to use for downloading managed GraalPy installations.
     ///
@@ -1527,6 +1646,7 @@ pub struct PythonInstallMirrors {
             graalpy-install-mirror = "https://github.com/oracle/graalpython/releases/download"
         "#
     )]
+    #[combine(Option::or)]
     pub graalpy_install_mirror: Option<String>,
     /// Mirror URL to use for downloading managed Pyodide installations.
     ///
@@ -1543,6 +1663,7 @@ pub struct PythonInstallMirrors {
             pyodide-install-mirror = "https://github.com/pyodide/pyodide/releases/download"
         "#
     )]
+    #[combine(Option::or)]
     pub pyodide_install_mirror: Option<String>,
 
     /// URL pointing to JSON of custom Python installations.
@@ -1554,6 +1675,7 @@ pub struct PythonInstallMirrors {
             python-downloads-json-url = "/etc/uv/python-downloads.json"
         "#
     )]
+    #[combine(Option::or)]
     pub python_downloads_json_url: Option<String>,
 }
 
@@ -1567,19 +1689,6 @@ impl PythonInstallMirrors {
             pyodide: self.pyodide_install_mirror.as_deref(),
         }
     }
-
-    #[must_use]
-    pub fn combine(self, other: Self) -> Self {
-        Self {
-            python_install_mirror: self.python_install_mirror.or(other.python_install_mirror),
-            pypy_install_mirror: self.pypy_install_mirror.or(other.pypy_install_mirror),
-            graalpy_install_mirror: self.graalpy_install_mirror.or(other.graalpy_install_mirror),
-            pyodide_install_mirror: self.pyodide_install_mirror.or(other.pyodide_install_mirror),
-            python_downloads_json_url: self
-                .python_downloads_json_url
-                .or(other.python_downloads_json_url),
-        }
-    }
 }
 
 /// Settings that are specific to the `uv pip` command-line interface.
@@ -1587,6 +1696,7 @@ impl PythonInstallMirrors {
 /// These values will be ignored when running commands outside the `uv pip` namespace (e.g.,
 /// `uv lock`, `uvx`).
 #[derive(Debug, Clone, Default, Deserialize, CombineOptions, OptionsMetadata)]
+#[combine(share)]
 #[serde(rename_all = "kebab-case")]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(deny_unknown_fields))]
@@ -1610,6 +1720,7 @@ pub struct PipOptions {
             python = "3.10"
         "#
     )]
+    #[combine(Option::or)]
     pub python: Option<String>,
     /// Install packages into the system Python environment.
     ///
@@ -1627,6 +1738,7 @@ pub struct PipOptions {
         "#
     )]
     #[cfg_attr(feature = "schemars", schemars(with = "Option<bool>"))]
+    #[combine(Option::or)]
     pub system: Option<SystemPythonRequest>,
     /// Allow uv to modify an `EXTERNALLY-MANAGED` Python installation.
     ///
@@ -1642,6 +1754,7 @@ pub struct PipOptions {
         "#
     )]
     #[cfg_attr(feature = "schemars", schemars(with = "Option<bool>"))]
+    #[combine(Option::or)]
     pub break_system_packages: Option<BreakSystemPackagesRequest>,
     /// Install packages into the specified directory, rather than into the virtual or system Python
     /// environment. The packages will be installed at the top-level of the directory.
@@ -1652,6 +1765,7 @@ pub struct PipOptions {
             target = "./target"
         "#
     )]
+    #[combine(Option::or)]
     pub target: Option<PathBuf>,
     /// Install packages into `lib`, `bin`, and other top-level folders under the specified
     /// directory, as if a virtual environment were present at that location.
@@ -1667,12 +1781,15 @@ pub struct PipOptions {
             prefix = "./prefix"
         "#
     )]
+    #[combine(Option::or)]
     pub prefix: Option<PathBuf>,
     #[serde(skip)]
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub index: Option<Vec<Index>>,
     #[serde(skip)]
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub proxy_index: Option<Vec<ProxyIndex>>,
     /// The URL of the Python package index (by default: <https://pypi.org/simple>).
     ///
@@ -1688,6 +1805,7 @@ pub struct PipOptions {
             index-url = "https://test.pypi.org/simple"
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub index_url: Option<PipIndex>,
     /// Extra URLs of package indexes to use, in addition to `--index-url`.
     ///
@@ -1706,6 +1824,7 @@ pub struct PipOptions {
             extra-index-url = ["https://download.pytorch.org/whl/cpu"]
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub extra_index_url: Option<Vec<PipExtraIndex>>,
     /// Ignore all registry indexes (e.g., PyPI), instead relying on direct URL dependencies and
     /// those provided via `--find-links`.
@@ -1716,6 +1835,7 @@ pub struct PipOptions {
             no-index = true
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_index: Option<bool>,
     /// Locations to search for candidate distributions, in addition to those found in the registry
     /// indexes.
@@ -1732,6 +1852,7 @@ pub struct PipOptions {
             find-links = ["https://download.pytorch.org/whl/torch_stable.html"]
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub find_links: Option<Vec<PipFindLinks>>,
     /// The strategy to use when resolving against multiple index URLs.
     ///
@@ -1747,6 +1868,7 @@ pub struct PipOptions {
         "#,
         possible_values = true
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub index_strategy: Option<IndexStrategy>,
     /// Attempt to use `keyring` for authentication for index URLs.
     ///
@@ -1759,6 +1881,7 @@ pub struct PipOptions {
             keyring-provider = "subprocess"
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub keyring_provider: Option<KeyringProviderType>,
     /// Don't build source distributions.
     ///
@@ -1774,6 +1897,7 @@ pub struct PipOptions {
             no-build = true
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_build: Option<bool>,
     /// Don't install pre-built wheels.
     ///
@@ -1789,6 +1913,7 @@ pub struct PipOptions {
             no-binary = ["ruff"]
         "#
     )]
+    #[combine(append_before_resets_legacy)]
     pub no_binary: Option<Vec<PackageNameSpecifier>>,
     /// Only use pre-built wheels; don't build source distributions.
     ///
@@ -1806,6 +1931,7 @@ pub struct PipOptions {
             only-binary = ["ruff"]
         "#
     )]
+    #[combine(append_before_resets_legacy)]
     pub only_binary: Option<Vec<PackageNameSpecifier>>,
     /// Disable isolation when building source distributions.
     ///
@@ -1818,6 +1944,7 @@ pub struct PipOptions {
             no-build-isolation = true
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_build_isolation: Option<bool>,
     /// Require hashes for all build dependencies in `uv pip` commands.
     ///
@@ -1830,6 +1957,7 @@ pub struct PipOptions {
             require-build-hashes = true
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub require_build_hashes: Option<bool>,
     /// Disable isolation when building source distributions for a specific package.
     ///
@@ -1842,6 +1970,7 @@ pub struct PipOptions {
             no-build-isolation-package = ["package1", "package2"]
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_build_isolation_package: Option<Vec<PackageName>>,
     /// Additional build dependencies for packages.
     ///
@@ -1855,6 +1984,7 @@ pub struct PipOptions {
             extra-build-dependencies = { pytest = ["setuptools"] }
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub extra_build_dependencies: Option<ExtraBuildDependencies>,
     /// Extra environment variables to set when building certain packages.
     ///
@@ -1867,6 +1997,7 @@ pub struct PipOptions {
             extra-build-variables = { flash-attn = { FLASH_ATTENTION_SKIP_CUDA_BUILD = "TRUE" } }
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub extra_build_variables: Option<ExtraBuildVariables>,
     /// Validate the Python environment, to detect packages with missing dependencies and other
     /// issues.
@@ -1877,6 +2008,7 @@ pub struct PipOptions {
             strict = true
         "#
     )]
+    #[combine(Option::or)]
     pub strict: Option<bool>,
     /// Include optional dependencies from the specified extra; may be provided more than once.
     ///
@@ -1888,6 +2020,7 @@ pub struct PipOptions {
             extra = ["dev", "docs"]
         "#
     )]
+    #[combine(append)]
     pub extra: Option<Vec<ExtraName>>,
     /// Include all optional dependencies.
     ///
@@ -1899,6 +2032,7 @@ pub struct PipOptions {
             all-extras = true
         "#
     )]
+    #[combine(Option::or)]
     pub all_extras: Option<bool>,
     /// Exclude the specified optional dependencies if `all-extras` is supplied.
     #[option(
@@ -1909,6 +2043,7 @@ pub struct PipOptions {
             no-extra = ["dev", "docs"]
         "#
     )]
+    #[combine(append)]
     pub no_extra: Option<Vec<ExtraName>>,
     /// Ignore package dependencies, instead only add those packages explicitly listed
     /// on the command line to the resulting requirements file.
@@ -1919,6 +2054,7 @@ pub struct PipOptions {
             no-deps = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_deps: Option<bool>,
     /// Include the following dependency groups.
     #[option(
@@ -1928,6 +2064,7 @@ pub struct PipOptions {
             group = ["dev", "docs"]
         "#
     )]
+    #[combine(append)]
     pub group: Option<Vec<PipGroupName>>,
     /// Allow `uv pip sync` with empty requirements, which will clear the environment of all
     /// packages.
@@ -1938,6 +2075,7 @@ pub struct PipOptions {
             allow-empty-requirements = true
         "#
     )]
+    #[combine(Option::or)]
     pub allow_empty_requirements: Option<bool>,
     /// The strategy to use when selecting between the different compatible versions for a given
     /// package requirement.
@@ -1951,6 +2089,7 @@ pub struct PipOptions {
         "#,
         possible_values = true
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub resolution: Option<ResolutionMode>,
     /// The strategy to use when considering pre-release versions.
     ///
@@ -1965,9 +2104,11 @@ pub struct PipOptions {
         "#,
         possible_values = true
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub prerelease: Option<PrereleaseMode>,
     #[serde(skip)]
     #[cfg_attr(feature = "schemars", schemars(skip))]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub prerelease_package: Option<PrereleasePackage>,
     /// The strategy to use when selecting multiple versions of a given package across Python
     /// versions and platforms.
@@ -1987,6 +2128,7 @@ pub struct PipOptions {
         "#,
         possible_values = true
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub fork_strategy: Option<ForkStrategy>,
     /// Pre-defined static metadata for dependencies of the project (direct or transitive). When
     /// provided, enables the resolver to use the specified metadata instead of querying the
@@ -2010,6 +2152,7 @@ pub struct PipOptions {
             ]
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub dependency_metadata: Option<Vec<StaticMetadata>>,
     /// Write the requirements generated by `uv pip compile` to the given `requirements.txt` file.
     ///
@@ -2022,6 +2165,7 @@ pub struct PipOptions {
             output-file = "requirements.txt"
         "#
     )]
+    #[combine(Option::or)]
     pub output_file: Option<PathBuf>,
     /// Include extras in the output file.
     ///
@@ -2035,6 +2179,7 @@ pub struct PipOptions {
             no-strip-extras = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_strip_extras: Option<bool>,
     /// Include environment markers in the output file generated by `uv pip compile`.
     ///
@@ -2047,6 +2192,7 @@ pub struct PipOptions {
             no-strip-markers = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_strip_markers: Option<bool>,
     /// Exclude comment annotations indicating the source of each package from the output file
     /// generated by `uv pip compile`.
@@ -2057,6 +2203,7 @@ pub struct PipOptions {
             no-annotate = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_annotate: Option<bool>,
     /// Exclude the comment header at the top of output file generated by `uv pip compile`.
     #[option(
@@ -2066,6 +2213,7 @@ pub struct PipOptions {
             no-header = true
         "#
     )]
+    #[combine(Option::or)]
     pub no_header: Option<bool>,
     /// The header comment to include at the top of the output file generated by `uv pip compile`.
     ///
@@ -2077,6 +2225,7 @@ pub struct PipOptions {
             custom-compile-command = "./custom-uv-compile.sh"
         "#
     )]
+    #[combine(Option::or)]
     pub custom_compile_command: Option<String>,
     /// Include distribution hashes in the output file.
     #[option(
@@ -2086,6 +2235,7 @@ pub struct PipOptions {
             generate-hashes = true
         "#
     )]
+    #[combine(Option::or)]
     pub generate_hashes: Option<bool>,
     /// Settings to pass to the [PEP 517](https://peps.python.org/pep-0517/) build backend,
     /// specified as `KEY=VALUE` pairs.
@@ -2096,6 +2246,7 @@ pub struct PipOptions {
             config-settings = { editable_mode = "compat" }
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub config_settings: Option<ConfigSettings>,
     /// Settings to pass to the [PEP 517](https://peps.python.org/pep-0517/) build backend for specific packages,
     /// specified as `KEY=VALUE` pairs.
@@ -2106,6 +2257,7 @@ pub struct PipOptions {
             config-settings-package = { numpy = { editable_mode = "compat" } }
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub config_settings_package: Option<PackageConfigSettings>,
     /// The minimum Python version that should be supported by the resolved requirements (e.g.,
     /// `3.8` or `3.8.17`).
@@ -2119,6 +2271,7 @@ pub struct PipOptions {
             python-version = "3.8"
         "#
     )]
+    #[combine(Option::or)]
     pub python_version: Option<PythonVersion>,
     /// The platform for which requirements should be resolved.
     ///
@@ -2132,6 +2285,7 @@ pub struct PipOptions {
             python-platform = "x86_64-unknown-linux-gnu"
         "#
     )]
+    #[combine(Option::or)]
     pub python_platform: Option<TargetTriple>,
     /// Perform a universal resolution, attempting to generate a single `requirements.txt` output
     /// file that is compatible with all operating systems, architectures, and Python
@@ -2147,6 +2301,7 @@ pub struct PipOptions {
             universal = true
         "#
     )]
+    #[combine(Option::or)]
     pub universal: Option<bool>,
     /// Limit candidate packages to those that were uploaded prior to a given point in time.
     ///
@@ -2172,6 +2327,7 @@ pub struct PipOptions {
             exclude-newer = "2006-12-02T02:07:43Z"
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub exclude_newer: Option<ExcludeNewerOverride>,
     /// Limit candidate packages for specific packages to those that were uploaded prior to the given date.
     ///
@@ -2195,6 +2351,7 @@ pub struct PipOptions {
             exclude-newer-package = { tqdm = "2022-04-04T00:00:00Z", markupsafe = false }
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub exclude_newer_package: Option<ExcludeNewerPackage>,
     /// Specify a package to omit from the output resolution. Its dependencies will still be
     /// included in the resolution. Equivalent to pip-compile's `--unsafe-package` option.
@@ -2205,6 +2362,7 @@ pub struct PipOptions {
             no-emit-package = ["ruff"]
         "#
     )]
+    #[combine(append)]
     pub no_emit_package: Option<Vec<PackageName>>,
     /// Include `--index-url` and `--extra-index-url` entries in the output file generated by `uv pip compile`.
     #[option(
@@ -2214,6 +2372,7 @@ pub struct PipOptions {
             emit-index-url = true
         "#
     )]
+    #[combine(Option::or)]
     pub emit_index_url: Option<bool>,
     /// Include `--find-links` entries in the output file generated by `uv pip compile`.
     #[option(
@@ -2223,6 +2382,7 @@ pub struct PipOptions {
             emit-find-links = true
         "#
     )]
+    #[combine(Option::or)]
     pub emit_find_links: Option<bool>,
     /// Include `--no-binary` and `--only-binary` entries in the output file generated by `uv pip compile`.
     #[option(
@@ -2232,6 +2392,7 @@ pub struct PipOptions {
             emit-build-options = true
         "#
     )]
+    #[combine(Option::or)]
     pub emit_build_options: Option<bool>,
     /// Whether to emit a marker string indicating the conditions under which the set of pinned
     /// dependencies is valid.
@@ -2246,6 +2407,7 @@ pub struct PipOptions {
             emit-marker-expression = true
         "#
     )]
+    #[combine(Option::or)]
     pub emit_marker_expression: Option<bool>,
     /// Include comment annotations indicating the index used to resolve each package (e.g.,
     /// `# from https://pypi.org/simple`).
@@ -2256,6 +2418,7 @@ pub struct PipOptions {
             emit-index-annotation = true
         "#
     )]
+    #[combine(Option::or)]
     pub emit_index_annotation: Option<bool>,
     /// The style of the annotation comments included in the output file, used to indicate the
     /// source of each package.
@@ -2267,6 +2430,7 @@ pub struct PipOptions {
         "#,
         possible_values = true
     )]
+    #[combine(Option::or)]
     pub annotation_style: Option<AnnotationStyle>,
     /// The method to use when installing packages from the global cache.
     ///
@@ -2285,6 +2449,7 @@ pub struct PipOptions {
         "#,
         possible_values = true
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub link_mode: Option<LinkMode>,
     /// Compile Python files to bytecode after installation.
     ///
@@ -2304,6 +2469,7 @@ pub struct PipOptions {
         "#
     )]
     #[cfg_attr(feature = "schemars", schemars(with = "Option<bool>"))]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub compile_bytecode: Option<CompileBytecodeRequest>,
     /// Require a matching hash for each requirement.
     ///
@@ -2324,6 +2490,7 @@ pub struct PipOptions {
             require-hashes = true
         "#
     )]
+    #[combine(Option::or)]
     pub require_hashes: Option<bool>,
     /// Validate any hashes provided in the requirements file.
     ///
@@ -2337,6 +2504,7 @@ pub struct PipOptions {
             verify-hashes = true
         "#
     )]
+    #[combine(Option::or)]
     pub verify_hashes: Option<bool>,
     /// Ignore the `tool.uv.sources` table when resolving dependencies. Used to lock against the
     /// standards-compliant, publishable package metadata, as opposed to using any local or Git
@@ -2348,6 +2516,7 @@ pub struct PipOptions {
             no-sources = true
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_sources: Option<bool>,
     /// Ignore `tool.uv.sources` for the specified packages.
     #[option(
@@ -2357,6 +2526,7 @@ pub struct PipOptions {
             no-sources-package = ["ruff"]
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub no_sources_package: Option<Vec<PackageName>>,
     /// Allow package upgrades, ignoring pinned versions in any existing output file.
     #[option(
@@ -2366,6 +2536,7 @@ pub struct PipOptions {
             upgrade = true
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub upgrade: Option<bool>,
     /// Allow upgrades for a specific package, ignoring pinned versions in any existing output
     /// file.
@@ -2378,6 +2549,7 @@ pub struct PipOptions {
             upgrade-package = ["ruff"]
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub upgrade_package: Option<Vec<Requirement<VerbatimParsedUrl>>>,
     /// Reinstall all packages, regardless of whether they're already installed. Implies `refresh`.
     #[option(
@@ -2387,6 +2559,7 @@ pub struct PipOptions {
             reinstall = true
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub reinstall: Option<bool>,
     /// Reinstall a specific package, regardless of whether it's already installed. Implies
     /// `refresh-package`.
@@ -2397,6 +2570,7 @@ pub struct PipOptions {
             reinstall-package = ["ruff"]
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub reinstall_package: Option<Vec<PackageName>>,
     /// The backend to use when fetching packages in the PyTorch ecosystem.
     ///
@@ -2419,7 +2593,17 @@ pub struct PipOptions {
             torch-backend = "auto"
         "#
     )]
+    #[combine(policy_from = ResolverInstallerSchema)]
     pub torch_backend: Option<TorchMode>,
+}
+
+/// A lower-priority list can clear higher-priority bans because uv interprets
+/// its `:none:` after appending. Requirements files use a separate per-line rule.
+fn append_before_resets_legacy(
+    higher: Option<Vec<PackageNameSpecifier>>,
+    lower: Option<Vec<PackageNameSpecifier>>,
+) -> Option<Vec<PackageNameSpecifier>> {
+    append(higher, lower)
 }
 
 impl PipOptions {
@@ -2437,45 +2621,10 @@ impl PipOptions {
     }
 }
 
-impl From<ResolverInstallerSchema> for InstallerOptions {
-    fn from(value: ResolverInstallerSchema) -> Self {
-        Self {
-            index: value.index,
-            proxy_index: value.proxy_index,
-            index_url: value.index_url,
-            extra_index_url: value.extra_index_url,
-            no_index: value.no_index,
-            find_links: value.find_links,
-            index_strategy: value.index_strategy,
-            keyring_provider: value.keyring_provider,
-            config_settings: value.config_settings,
-            exclude_newer: value.exclude_newer,
-            link_mode: value.link_mode,
-            compile_bytecode: value.compile_bytecode,
-            reinstall: Reinstall::from_args(
-                value.reinstall,
-                value.reinstall_package.unwrap_or_default(),
-            ),
-            build_isolation: BuildIsolation::from_args(
-                value.no_build_isolation,
-                value.no_build_isolation_package.unwrap_or_default(),
-            ),
-            no_build: value.no_build,
-            no_build_package: value.no_build_package,
-            no_binary: value.no_binary,
-            no_binary_package: value.no_binary_package,
-            no_sources: value.no_sources,
-            no_sources_package: value.no_sources_package,
-        }
-    }
-}
-
 /// The options persisted alongside an installed tool.
 ///
 /// A subset of [`ResolverInstallerSchema`] that omits proxy indexes, upgrades, and reinstalls.
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, CombineOptions, OptionsMetadata,
-)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, OptionsMetadata)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ToolOptions {
@@ -3062,6 +3211,7 @@ pub struct PublishOptions {
             publish-url = "https://test.pypi.org/legacy/"
         "#
     )]
+    #[combine(Option::or)]
     pub publish_url: Option<SafeUrl>,
 
     /// Configure trusted publishing.
@@ -3077,6 +3227,7 @@ pub struct PublishOptions {
             trusted-publishing = "always"
         "#
     )]
+    #[combine(Option::or)]
     pub trusted_publishing: Option<TrustedPublishing>,
 
     /// Control when to generate PEP 740 publish attestations.
@@ -3094,6 +3245,7 @@ pub struct PublishOptions {
             attestations = "always"
         "#
     )]
+    #[combine(Option::or)]
     pub attestations: Option<Attestations>,
 
     /// Check an index URL for existing files to skip duplicate uploads.
@@ -3116,6 +3268,7 @@ pub struct PublishOptions {
             check-url = "https://test.pypi.org/simple"
         "#
     )]
+    #[combine(Option::or)]
     pub check_url: Option<IndexUrl>,
 }
 
@@ -3141,6 +3294,7 @@ pub struct AddOptions {
         "#,
         possible_values = true
     )]
+    #[combine(Option::or)]
     pub add_bounds: Option<AddBoundsKind>,
 }
 
@@ -3156,6 +3310,7 @@ pub struct AuditOptions {
             malware-check = true
         "#
     )]
+    #[combine(Option::or)]
     pub malware_check: Option<bool>,
 
     /// The vulnerability service URL to use for automatic malware checks.
@@ -3166,6 +3321,7 @@ pub struct AuditOptions {
             malware-check-url = "https://example.com"
         "#
     )]
+    #[combine(Option::or)]
     pub malware_check_url: Option<SafeUrl>,
 
     /// A list of vulnerability IDs to ignore during auditing.
@@ -3179,6 +3335,7 @@ pub struct AuditOptions {
             ignore = ["PYSEC-2022-43017", "GHSA-5239-wwwm-4pmq"]
         "#
     )]
+    #[combine(append)]
     pub ignore: Option<Vec<String>>,
 
     /// A list of vulnerability IDs to ignore during auditing, but only while no fix is available.
@@ -3193,6 +3350,7 @@ pub struct AuditOptions {
             ignore-until-fixed = ["PYSEC-2022-43017"]
         "#
     )]
+    #[combine(append)]
     pub ignore_until_fixed: Option<Vec<String>>,
 }
 

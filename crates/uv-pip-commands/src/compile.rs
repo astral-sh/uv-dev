@@ -12,8 +12,8 @@ use tracing::debug;
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
-    BuildIsolation, BuildOptions, Concurrency, Constraints, ExcludeDependency, ExtrasSpecification,
-    HashCheckingMode, IndexStrategy, NoBinary, NoBuild, NoSources, Override, PipCompileFormat,
+    BuildIsolation, Concurrency, Constraints, ExcludeDependency, ExtrasSpecification,
+    HashCheckingMode, IndexStrategy, NoSources, Override, PackageSelector, PipCompileFormat,
     Reinstall, Upgrade,
 };
 use uv_configuration::{KeyringProviderType, TargetTriple};
@@ -46,7 +46,7 @@ use uv_resolver::{
     InMemoryIndex, OptionsBuilder, Prerelease, PythonRequirement, ResolutionMode,
     ResolverEnvironment,
 };
-use uv_settings::{PipIndexOptions, PythonInstallMirrors};
+use uv_settings::{PipBuildInputs, PipIndexOptions, PythonInstallMirrors};
 use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode, TorchStrategy};
 use uv_types::{HashStrategy, SourceTreeEditablePolicy};
@@ -115,7 +115,7 @@ pub async fn pip_compile(
     build_isolation: BuildIsolation,
     extra_build_dependencies: &ExtraBuildDependencies,
     extra_build_variables: &ExtraBuildVariables,
-    build_options: BuildOptions,
+    build_inputs: PipBuildInputs,
     install_mirrors: PythonInstallMirrors,
     mut python_version: Option<PythonVersion>,
     python_platform: Option<TargetTriple>,
@@ -224,8 +224,7 @@ pub async fn pip_compile(
         no_index,
         require_hashes: _,
         find_links,
-        no_binary,
-        no_build,
+        build_directives,
     } = RequirementsSpecification::from_sources(
         requirements,
         constraints,
@@ -341,14 +340,14 @@ pub async fn pip_compile(
     );
 
     if let Some(python_version) = python_version.as_ref() {
-        // If the requested version does not match the version we're using warn the user
-        // _unless_ they have not specified a patch version and that is the only difference
-        // _or_ if builds are disabled
         let matches_without_patch = {
             python_version.major() == interpreter.python_major()
                 && python_version.minor() == interpreter.python_minor()
         };
-        if no_build.is_none()
+        // Warn if the automatically selected build interpreter differs from the target
+        // version at the requested precision. Only build bans from the requirements
+        // inputs suppress this warning, even if they name just one package.
+        if build_directives.no_build().is_none()
             && python.is_none()
             && python_version.version() != interpreter.python_version()
             && (python_version.patch().is_some() || !matches_without_patch)
@@ -360,6 +359,8 @@ pub async fn pip_compile(
             );
         }
     }
+
+    let build_options = build_inputs.resolve(build_directives);
 
     // Create the shared state.
     let state = SharedState::default();
@@ -477,9 +478,6 @@ pub async fn pip_compile(
         debug!("Inserting Git reference into resolver: `{reference:?}` at `{sha}`");
         state.git().insert(reference, sha);
     }
-
-    // Combine the `--no-binary` and `--no-build` flags from the requirements files.
-    let build_options = build_options.combine(no_binary, no_build);
 
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, &cache, &index_locations).await?;
@@ -683,21 +681,21 @@ pub async fn pip_compile(
             if include_build_options {
                 // pip clears earlier exceptions when it reads `:all:`, so emit global
                 // restrictions before any package names.
-                if let NoBinary::All = build_options.no_binary() {
+                if let PackageSelector::All = &build_options.no_binary {
                     writeln!(writer, "--no-binary :all:")?;
                     wrote_preamble = true;
                 }
-                if let NoBuild::All = build_options.no_build() {
+                if let PackageSelector::All = &build_options.no_build {
                     writeln!(writer, "--only-binary :all:")?;
                     wrote_preamble = true;
                 }
-                if let NoBinary::Packages(packages) = build_options.no_binary() {
+                if let PackageSelector::Packages(packages) = &build_options.no_binary {
                     for package in packages {
                         writeln!(writer, "--no-binary {package}")?;
                         wrote_preamble = true;
                     }
                 }
-                if let NoBuild::Packages(packages) = build_options.no_build() {
+                if let PackageSelector::Packages(packages) = &build_options.no_build {
                     for package in packages {
                         writeln!(writer, "--only-binary {package}")?;
                         wrote_preamble = true;

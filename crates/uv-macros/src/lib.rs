@@ -1,3 +1,4 @@
+mod combine_options;
 mod debug_no_inline;
 mod deserialize_untagged;
 mod options_metadata;
@@ -163,41 +164,79 @@ fn impl_preview_metadata(input: &DeriveInput) -> syn::Result<proc_macro2::TokenS
     })
 }
 
-#[proc_macro_derive(CombineOptions)]
+/// Combine two partial settings structs, passing the higher-priority value first.
+///
+/// In a schema, each field supplies a Rust function in `#[combine(function)]`. For example,
+/// `#[combine(Option::or)]` selects the first explicit value, including an empty
+/// list or `Some(false)`. Use `#[combine(Combine::combine)]` to recurse into a
+/// settings group.
+///
+/// `#[combine(share)]` makes a schema's typed merge functions available in the crate.
+/// A field opts into the rule for its namesake with `#[combine(policy_from = Schema)]`.
+/// This shares the decision for two explicit values. Source order, normalization and
+/// defaults are up to the caller.
+///
+/// Removing a shared rule breaks its callers at compile time.
+///
+/// ```compile_fail,E0599
+/// # trait Combine { fn combine(self, lower: Self) -> Self; }
+/// #[derive(uv_macros::CombineOptions)]
+/// #[combine(share)]
+/// struct Schema {}
+///
+/// #[derive(uv_macros::CombineOptions)]
+/// struct Receipt {
+///     #[combine(policy_from = Schema)]
+///     index: Option<String>,
+/// }
+/// # fn main() {}
+/// ```
+///
+/// The projected field must also have the same type.
+///
+/// ```compile_fail,E0308
+/// # trait Combine { fn combine(self, lower: Self) -> Self; }
+/// #[derive(uv_macros::CombineOptions)]
+/// #[combine(share)]
+/// struct Schema {
+///     #[combine(Option::or)]
+///     index: Option<String>,
+/// }
+///
+/// #[derive(uv_macros::CombineOptions)]
+/// struct Receipt {
+///     #[combine(policy_from = Schema)]
+///     index: Option<Vec<String>>,
+/// }
+/// # fn main() {}
+/// ```
+///
+/// In the schema itself, a new option requires a policy even when its type has a merge implementation.
+///
+/// ```compile_fail
+/// trait Combine {
+///     fn combine(self, lower: Self) -> Self;
+/// }
+///
+/// type Mirrors = Option<Vec<String>>;
+///
+/// impl Combine for Mirrors {
+///     fn combine(self, lower: Self) -> Self { self.or(lower) }
+/// }
+///
+/// #[derive(uv_macros::CombineOptions)]
+/// #[combine(share)]
+/// struct Settings {
+///     mirrors: Mirrors,
+/// }
+/// # fn main() {}
+/// ```
+#[proc_macro_derive(CombineOptions, attributes(combine))]
 pub fn derive_combine(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    impl_combine(&input)
-}
-
-fn impl_combine(ast: &DeriveInput) -> TokenStream {
-    let name = &ast.ident;
-    let fields = if let syn::Data::Struct(syn::DataStruct {
-        fields: syn::Fields::Named(ref fields),
-        ..
-    }) = ast.data
-    {
-        &fields.named
-    } else {
-        unimplemented!();
-    };
-
-    let combines = fields.iter().map(|f| {
-        let name = &f.ident;
-        quote! {
-            #name: self.#name.combine(other.#name)
-        }
-    });
-
-    let stream = quote! {
-        impl crate::Combine for #name {
-            fn combine(self, other: #name) -> #name {
-                #name {
-                    #(#combines),*
-                }
-            }
-        }
-    };
-    stream.into()
+    combine_options::derive_impl(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 fn get_doc_comment(attrs: &[Attribute]) -> String {

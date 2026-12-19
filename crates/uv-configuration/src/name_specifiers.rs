@@ -7,7 +7,7 @@ use uv_normalize::PackageName;
 /// A specifier used for (e.g.) pip's `--no-binary` flag.
 ///
 /// This is a superset of the package name format, allowing for special values `:all:` and `:none:`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageNameSpecifier {
     All,
     None,
@@ -78,42 +78,66 @@ impl schemars::JsonSchema for PackageNameSpecifier {
     }
 }
 
-/// A repeated specifier used for (e.g.) pip's `--no-binary` flag.
-///
-/// This is a superset of the package name format, allowing for special values `:all:` and `:none:`.
-#[derive(Debug, Clone)]
-pub enum PackageNameSpecifiers {
-    All,
+/// An installation restriction, as also written to compiled requirements.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum PackageSelector {
+    #[default]
     None,
+    All,
     Packages(Vec<PackageName>),
 }
 
-impl PackageNameSpecifiers {
-    pub(crate) fn from_iter(specifiers: impl Iterator<Item = PackageNameSpecifier>) -> Self {
-        let mut packages = Vec::new();
-        let mut all: bool = false;
+impl From<PackageNameSpecifier> for PackageSelector {
+    fn from(specifier: PackageNameSpecifier) -> Self {
+        match specifier {
+            PackageNameSpecifier::All => Self::All,
+            PackageNameSpecifier::None => Self::None,
+            PackageNameSpecifier::Package(name) => Self::Packages(vec![name]),
+        }
+    }
+}
 
-        for specifier in specifiers {
+impl PackageSelector {
+    /// In the project syntax either boolean value supersedes the package list.
+    pub fn from_args(all: Option<bool>, names: Vec<PackageName>) -> Self {
+        match all {
+            Some(true) => Self::All,
+            Some(false) => Self::None,
+            None if names.is_empty() => Self::None,
+            None => Self::Packages(names),
+        }
+    }
+
+    /// Pip specifiers accumulate after the last reset. An independent build ban
+    /// (e.g. `--no-build`) still applies after `--only-binary :none:`.
+    pub fn from_pip_args(list: Vec<PackageNameSpecifier>, all: bool) -> Self {
+        if all {
+            return Self::All;
+        }
+        let mut names = Vec::new();
+        for specifier in list.into_iter().rev() {
             match specifier {
-                PackageNameSpecifier::None => {
-                    packages.clear();
-                    all = false;
-                }
-                PackageNameSpecifier::All => {
-                    all = true;
-                }
-                PackageNameSpecifier::Package(name) => {
-                    packages.push(name);
-                }
+                PackageNameSpecifier::None => break,
+                PackageNameSpecifier::All => return Self::All,
+                PackageNameSpecifier::Package(name) => names.push(name),
             }
         }
+        names.reverse();
+        Self::from_args(None, names)
+    }
 
-        if all {
-            Self::All
-        } else if packages.is_empty() {
-            Self::None
-        } else {
-            Self::Packages(packages)
+    /// Accumulate independent bans. Names retain their order for emission.
+    pub(crate) fn extend(&mut self, other: Self) {
+        match (&mut *self, other) {
+            (Self::All, _) | (_, Self::None) => {}
+            (_, Self::All) => *self = Self::All,
+            (Self::None, Self::Packages(names)) => *self = Self::Packages(names),
+            (Self::Packages(names), Self::Packages(more)) => names.extend(more),
         }
+    }
+
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
     }
 }

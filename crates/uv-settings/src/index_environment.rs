@@ -151,7 +151,7 @@ impl std::fmt::Debug for PipIndexOptions {
 
 impl EnvironmentOptions {
     /// Validate the command settings, retaining the declarations for requirements files.
-    pub fn pip_indexes(
+    pub(crate) fn pip_indexes(
         &self,
         indexes: IndexOptions,
     ) -> Result<PipIndexOptions, IndexSettingsError> {

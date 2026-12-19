@@ -2245,8 +2245,7 @@ fn warn_on_requirements_txt_setting(spec: &RequirementsSpecification, settings: 
         extra_index_urls,
         no_index,
         find_links,
-        no_binary,
-        no_build,
+        build_directives,
         ..
     } = spec;
 
@@ -2292,14 +2291,16 @@ fn warn_on_requirements_txt_setting(spec: &RequirementsSpecification, settings: 
         }
     }
 
-    if !no_binary.is_none() && settings.build_options.no_binary() != no_binary {
+    let no_binary = build_directives.no_binary();
+    if !no_binary.is_none() && no_binary != &settings.build_options.no_binary {
         warn_user_once!(
             "Ignoring `--no-binary` setting from requirements file";
             hint: requirements_setting_hint("no-binary"),
         );
     }
 
-    if !no_build.is_none() && settings.build_options.no_build() != no_build {
+    let no_build = build_directives.no_build();
+    if !no_build.is_none() && no_build != &settings.build_options.no_build {
         warn_user_once!(
             "Ignoring `--only-binary` setting from requirements file";
             hint: requirements_setting_hint("no-build"),
