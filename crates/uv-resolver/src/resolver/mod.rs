@@ -442,8 +442,15 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut selected_versions = FxHashMap::<_, (Range<Version>, Version)>::default();
         'FORK: while let Some(fork) = forked_states.pop() {
-            let mut selected_versions = FxHashMap::<_, (Range<Version>, Version)>::default();
+            // Choices apply only within one environment. Keep the allocation
+            // unless recent forks used less than a quarter of its capacity.
+            if selected_versions.capacity() > 4 * selected_versions.len() {
+                selected_versions = FxHashMap::default();
+            } else {
+                selected_versions.clear();
+            }
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
@@ -524,13 +531,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
-                            drop(selected_versions);
                             let (resolution, mut arena) = state.into_resolution();
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);
                             } else {
                                 // Release the final arena before merging the completed graph.
                                 arena = IncompatibilityArena::default();
+                                selected_versions = FxHashMap::default();
                             }
                             incompatibility_arena = arena;
 
