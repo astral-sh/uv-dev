@@ -22149,7 +22149,6 @@ fn check_locked_version_violates_constraint_for_active_extra() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: The metadata-free check found the lockfile up to date, but the regular check did not: Locked `iniconfig==2.0.0` does not satisfy `<2`.
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
       cause: Locked `iniconfig==2.0.0` does not satisfy `<2`.
 
@@ -22200,7 +22199,6 @@ fn check_locked_version_violates_direct_constraint_with_recursive_extra() -> Res
     uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: The metadata-free check found the lockfile up to date, but the regular check did not: Locked `idna==3.6` does not satisfy `<3`.
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
       cause: Locked `idna==3.6` does not satisfy `<3`.
 

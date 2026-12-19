@@ -11,7 +11,7 @@ use uv_configuration::{
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{DependencyMetadata, Requirement, RequirementScope, RequirementSource};
 use uv_normalize::{ExtraName, PackageName};
-use uv_pep440::VersionSpecifiers;
+use uv_pep440::{Version, VersionSpecifiers};
 use uv_pep508::MarkerTree;
 use uv_pypi_types::{ConflictItem, ConflictSet};
 use uv_resolver_types::universal_marker::encode_conflict_item;
@@ -62,7 +62,7 @@ pub(super) struct VersionChecker<'lock, 'settings> {
     /// Normalized constraints that matched the manifest, checked alongside dependency requirements.
     constraints: Constraints,
     /// Overrides and exclusions that determine the effective requirements in each scope.
-    modifiers: &'settings DependencyModifiers,
+    modifiers: DependencyModifiers,
     /// Restores parent conditions omitted from locked edge markers. Compute this at most once
     /// per validation, for a potential version mismatch on an edge or when multiple locked
     /// entries share a name. The traversal follows a section's dependencies only under marker
@@ -71,25 +71,31 @@ pub(super) struct VersionChecker<'lock, 'settings> {
 }
 
 impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
-    /// Check that resolved versions satisfy their declarations and that selections are unique.
-    pub(super) fn check(
+    pub(super) fn new(
         lock: &'lock Lock,
         workspace_members: &'settings BTreeMap<PackageName, WorkspaceMember>,
         dependency_metadata: &'settings DependencyMetadata,
         constraints: Constraints,
-        modifiers: &'settings DependencyModifiers,
-    ) -> Option<LockSatisfactionError> {
-        let checker = Self {
+        modifiers: DependencyModifiers,
+    ) -> Self {
+        Self {
             lock,
             workspace_members,
             dependency_metadata,
             constraints,
             modifiers,
             reachability: OnceCell::new(),
-        };
-        checker
-            .find_mismatch()
-            .or_else(|| checker.find_conflicting_selections())
+        }
+    }
+
+    pub(super) fn modifiers(&self) -> &DependencyModifiers {
+        &self.modifiers
+    }
+
+    /// Check that resolved versions satisfy their declarations and that selections are unique.
+    pub(super) fn check(&self) -> Option<LockSatisfactionError> {
+        self.find_mismatch()
+            .or_else(|| self.find_conflicting_selections())
     }
 
     fn find_mismatch(&self) -> Option<LockSatisfactionError> {
@@ -168,20 +174,12 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
             }
             let index = PackageIndex(index);
             let mut prepared_requires_dist = None;
-            for context in iter::once(DependencyContext::Production)
-                .chain(
-                    package
-                        .optional_dependencies
-                        .keys()
-                        .map(DependencyContext::Extra),
-                )
-                .chain(
-                    package
-                        .dependency_groups
-                        .keys()
-                        .map(DependencyContext::Group),
-                )
-            {
+            for context in package.requires_dist_contexts().chain(
+                package
+                    .dependency_groups
+                    .keys()
+                    .map(DependencyContext::Group),
+            ) {
                 let dependencies = context.dependencies(package);
                 if dependencies.is_empty() {
                     continue;
@@ -205,28 +203,61 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
                 ) {
                     return Some(mismatch);
                 }
-                if !has_constraints {
-                    continue;
-                }
-
-                for dependency in dependencies {
-                    let target = self.lock.package(dependency.index);
-                    if let Some(mismatch) = self.check_constraints(target, |constraint| {
-                        let marker = self.constraint_marker(
-                            constraint,
-                            context,
-                            package,
-                            requires_dist,
-                            &target.id.name,
-                        );
-                        self.edge_marker(index, context, dependency, marker)
-                    }) {
-                        return Some(mismatch);
-                    }
+                if has_constraints
+                    && let Some(mismatch) = self.check_section_constraints(
+                        index,
+                        context,
+                        package.id.version.as_ref(),
+                        requires_dist,
+                    )
+                {
+                    return Some(mismatch);
                 }
             }
         }
         None
+    }
+
+    /// Without recorded declarations the lock only establishes constraints that hold
+    /// regardless of the parent extra. Revisit production and optional edges with the
+    /// current declarations before flattening obscures which extra introduced each edge.
+    pub(super) fn check_extra_constraints(
+        &self,
+        index: PackageIndex,
+        version: Option<&Version>,
+        requires_dist: &[Requirement],
+    ) -> Option<LockSatisfactionError> {
+        self.constraints.requirements().next()?;
+        self.lock
+            .package(index)
+            .requires_dist_contexts()
+            .find_map(|context| {
+                self.check_section_constraints(index, context, version, Some(requires_dist))
+            })
+    }
+
+    fn check_section_constraints(
+        &self,
+        index: PackageIndex,
+        context: DependencyContext<'lock>,
+        version: Option<&Version>,
+        requires_dist: Option<&[Requirement]>,
+    ) -> Option<LockSatisfactionError> {
+        let package = self.lock.package(index);
+        context.dependencies(package).iter().find_map(|dependency| {
+            let target = self.lock.package(dependency.index);
+            self.check_constraints(target, |constraint| {
+                let marker = self.constraint_marker(
+                    constraint,
+                    context,
+                    &package.id.name,
+                    version,
+                    requires_dist,
+                    &target.id.name,
+                );
+                self.edge_marker(index, context, dependency, marker)
+            })
+        })
     }
 
     fn check_requirements(
@@ -265,7 +296,7 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
                 package.id.version.as_ref(),
                 requirements,
                 context,
-                self.modifiers,
+                &self.modifiers,
             )
         };
         let section_requirements;
@@ -377,10 +408,14 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
         &self,
         constraint: MarkerTree,
         context: DependencyContext<'_>,
-        parent: &Package,
+        parent: &PackageName,
+        version: Option<&Version>,
         requires_dist: Option<&[Requirement]>,
         dependency: &PackageName,
     ) -> MarkerTree {
+        // TODO(konsti): Follow recursive extras when evaluating constraints. If `all` starts
+        // including `sub`, the flattened edges can stay the same even though a constraint
+        // scoped to `sub` now applies to a dependency locked under `all`.
         let section_marker = applicable_marker(constraint, context, ExtraProvenance::Known);
         let guaranteed = applicable_marker(constraint, context, ExtraProvenance::Unknown);
         if section_marker == guaranteed {
@@ -389,15 +424,15 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
         let Some(requires_dist) = requires_dist else {
             return guaranteed;
         };
-        let scope = match &parent.id.version {
-            Some(version) => DependencyModifierScope::Package(&parent.id.name, version),
-            None if self.modifiers.has_scoped_package(&parent.id.name) => return guaranteed,
+        let scope = match version {
+            Some(version) => DependencyModifierScope::Package(parent, version),
+            None if self.modifiers.has_scoped_package(parent) => return guaranteed,
             None => DependencyModifierScope::Global,
         };
         let mut has_recursive_extra = false;
         let mut direct_marker = MarkerTree::FALSE;
         for requirement in self.modifiers.apply(scope, requires_dist) {
-            if requirement.name == parent.id.name && !requirement.extras.is_empty() {
+            if requirement.name == *parent && !requirement.extras.is_empty() {
                 has_recursive_extra = true;
             }
             if requirement.name == *dependency {
@@ -526,7 +561,7 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
     fn roots(&self) -> LockRoots<'lock, '_> {
         LockRoots {
             lock: self.lock,
-            modifiers: self.modifiers,
+            modifiers: &self.modifiers,
         }
     }
 
@@ -538,6 +573,16 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
                 .filter_map(|name| self.lock.workspace_members.get(name).copied());
             self.roots().compute_reachability(members)
         })
+    }
+}
+
+impl Package {
+    fn requires_dist_contexts(&self) -> impl Iterator<Item = DependencyContext<'_>> {
+        iter::once(DependencyContext::Production).chain(
+            self.optional_dependencies
+                .keys()
+                .map(DependencyContext::Extra),
+        )
     }
 }
 
