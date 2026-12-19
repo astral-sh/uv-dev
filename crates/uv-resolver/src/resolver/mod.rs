@@ -14,7 +14,7 @@ use either::Either;
 use futures::{FutureExt, StreamExt};
 use itertools::Itertools;
 use papaya::{HashMap, ResizeMode};
-use pubgrub::{ConflictId, Id, IncompatibilityArena, Ranges, State, Term};
+use pubgrub::{ConflictId, Id, IncompatibilityArena, Ranges, State, Term, VersionSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 use tokio::sync::mpsc::{self, Receiver};
 use tokio::sync::oneshot;
@@ -508,7 +508,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         // Choose a package.
                         // We aren't allowed to use the term intersection as it would extend the
                         // mutable borrow of `state`.
-                        let retry_base = state.conflict_tracker.retry_base.take();
+                        let retry_base = state.take_base_retry();
                         let Some((highest_priority_pkg, _)) =
                             state.pubgrub.partial_solution.pick_highest_priority_pkg(
                                 |id, _range| {
@@ -605,6 +605,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 // TODO(charlie): Remove as many usages of `next_package` as we can.
                 let next_id = state.next;
                 let next_package = &state.pubgrub.package_store[state.next];
+                if let PubGrubPackageInner::Extra { .. } | PubGrubPackageInner::Marker { .. } =
+                    &**next_package
+                {
+                    state.conflict_tracker.last_proxy = Some(next_id);
+                }
 
                 let source =
                     PackageSource::from_fork(next_package, &state.fork_urls, &state.fork_indexes);
@@ -3271,6 +3276,23 @@ impl<'index> ForkState<'index> {
         )
     }
 
+    /// Retry the base first only if doing so respects the exclusions learned for the proxy.
+    fn take_base_retry(&mut self) -> Option<Id<PubGrubPackage>> {
+        let base = self.conflict_tracker.retry_base.take()?;
+        let proxy = self.conflict_tracker.last_proxy?;
+        if self.pubgrub.package_store[base].name() != self.pubgrub.package_store[proxy].name() {
+            return None;
+        }
+        let solution = &self.pubgrub.partial_solution;
+        let (Some(Term::Positive(base_range)), Some(Term::Positive(proxy_range))) = (
+            solution.term_intersection_for_package(base),
+            solution.term_intersection_for_package(proxy),
+        ) else {
+            return None;
+        };
+        base_range.subset_of(proxy_range).then_some(base)
+    }
+
     fn record_conflict(
         &mut self,
         affected: Id<PubGrubPackage>,
@@ -4353,6 +4375,9 @@ struct ConflictTracker {
     /// PubGrub already popped the rejected base, so we can set the tiebreaker when it is
     /// requeued. Limit this to one entry because a later conflict may be in an extra.
     retry_base: Option<Id<PubGrubPackage>>,
+    /// Most recently selected extra or marker proxy. Keeping one avoids scanning the base
+    /// package's dependencies after every direct rejection.
+    last_proxy: Option<Id<PubGrubPackage>>,
     /// How often a decision on the package was discarded due to another package decided earlier.
     affected: FxHashMap<Id<PubGrubPackage>, usize>,
     /// Package(s) to be prioritized after the next unit propagation

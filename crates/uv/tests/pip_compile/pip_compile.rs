@@ -457,6 +457,72 @@ fn compile_constraints_many_versions() -> Result<()> {
     Ok(())
 }
 
+/// The storage pin rules out the latest reader releases. Retrying the extra proxy first would
+/// discard the independent decision every time the reader's base rejects that pin.
+#[test]
+fn compile_base_conflict_behind_extra() -> Result<()> {
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.entry.versions]
+        "1" = { requires = ["reader[doc]>=1"] }
+
+        [packages.storage.versions]
+        "1" = { requires = ["shared==1"] }
+
+        [packages.independent.versions]
+        "1" = {}
+
+        [packages.shared.versions]
+        "1" = {}
+        "2" = {}
+
+        [packages.converter.versions]
+        "1" = {}
+
+        [packages.reader.versions]
+        "1" = { requires = ["shared>=1"], extras = { doc = ["converter"] } }
+        "2" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "3" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "4" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "5" = { requires = ["shared>=2"], extras = { doc = [] } }
+    "#})?;
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("entry==1\nstorage==1\nindependent==1\n")?;
+
+    let output = context
+        .pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--no-annotate")
+        .env(EnvVars::RUST_LOG, "uv_resolver::resolver=trace")
+        .assert()
+        .success();
+    let stdout = String::from_utf8_lossy(&output.get_output().stdout);
+    insta::assert_snapshot!(stdout, @"
+    converter==1
+    entry==1
+    independent==1
+    reader==1
+    shared==1
+    storage==1
+    ");
+
+    // Count decisions even when uv reuses a candidate without searching the index again.
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    let visits = stderr
+        .matches("Chose package for decision: independent.")
+        .count();
+    assert!(
+        (1..=3).contains(&visits),
+        "expected at most two replays of independent, saw {visits} decisions:\n{stderr}"
+    );
+    Ok(())
+}
+
 /// Resolve a package from a `requirements.in` file, with an inline constraint.
 #[test]
 fn compile_constraints_inline() -> Result<()> {
