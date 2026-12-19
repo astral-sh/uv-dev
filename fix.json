@@ -1,0 +1,11 @@
+{
+  "outcome": "fixed",
+  "summary": "`uv audit` attributed PyPI advisories to unrelated local packages with the same name and version. The shared audit now excludes direct local paths from OSV queries while still following their dependencies. The updated project regression and tool lockfile test verify that local packages no longer receive those advisories.",
+  "validation": [
+    "Seven focused debug-profile integration tests passed, covering project and tool lockfile round trips and index-backed findings.",
+    "The original NumPy reproduction exited 0 with uv 0.14.0 and CPython 3.15.3 against the default OSV service.",
+    "A frozen audit of an editable dependency queried OSV only for its transitive registry dependency.",
+    "Rust formatting and git diff checks passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3735"
+}
