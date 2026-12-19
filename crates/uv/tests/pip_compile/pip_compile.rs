@@ -457,6 +457,73 @@ fn compile_constraints_many_versions() -> Result<()> {
     Ok(())
 }
 
+/// The proxy pins each attempted reader release. The entry package's lower bound survives
+/// every backtrack, so ordered prefetch should stop before the older releases it excludes.
+#[test]
+fn compile_prefetch_retains_transitive_lower_bound() -> Result<()> {
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.entry.versions]
+        "1" = { requires = ["reader[doc]>=5"] }
+
+        [packages.storage.versions]
+        "1" = { requires = ["shared==1"] }
+
+        [packages.shared.versions]
+        "1" = {}
+        "2" = {}
+
+        [packages.reader.versions]
+        "1" = {}
+        "2" = {}
+        "3" = {}
+        "4" = {}
+        "5" = { requires = ["shared>=1"], extras = { doc = [] } }
+        "6" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "7" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "8" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "9" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "10" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "11" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "12" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "13" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "14" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "15" = { requires = ["shared>=2"], extras = { doc = [] } }
+    "#})?;
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("entry==1\nstorage==1\n")?;
+
+    let output = context
+        .pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--no-annotate")
+        .env(
+            EnvVars::RUST_LOG,
+            "uv_resolver::resolver::batch_prefetch=trace",
+        )
+        .assert()
+        .success();
+    let stdout = String::from_utf8_lossy(&output.get_output().stdout);
+    insta::assert_snapshot!(stdout, @"
+    entry==1
+    reader==5
+    shared==1
+    storage==1
+    ");
+
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    assert!(
+        stderr.contains("Stopping ordered prefetch for reader before 4 "),
+        "expected prefetch to stop at the first excluded release:\n{stderr}"
+    );
+    Ok(())
+}
+
 /// Resolve a package from a `requirements.in` file, with an inline constraint.
 #[test]
 fn compile_constraints_inline() -> Result<()> {

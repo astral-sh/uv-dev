@@ -1,4 +1,5 @@
 use std::cmp::min;
+use std::ops::{Bound, RangeBounds};
 use std::sync::Arc;
 
 use itertools::Itertools;
@@ -18,6 +19,28 @@ use uv_distribution_types::{IndexCapabilities, IndexMetadata};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pep508::MarkerTree;
+
+struct PrefetchConstraints<'a> {
+    permanent: Option<&'a Term<Range<Version>>>,
+    observed: Option<(Bound<&'a Version>, Bound<&'a Version>)>,
+}
+
+impl<'a> PrefetchConstraints<'a> {
+    fn new(state: &'a State<UvDependencyProvider>, package: Id<PubGrubPackage>) -> Self {
+        let solution = &state.partial_solution;
+        let observed = match solution.term_at_shallowest_backtrack(package) {
+            Some(Term::Positive(range)) if !range.is_singleton_constraint() => {
+                range.bounding_range()
+            }
+            // A parent may pin a different release on each attempt, as in botocore.
+            Some(Term::Positive(_) | Term::Negative(_)) | None => None,
+        };
+        Self {
+            permanent: solution.unchanging_term_for_package(package),
+            observed,
+        }
+    }
+}
 
 enum BatchPrefetchStrategy {
     /// Go through the next versions assuming the existing selection and its constraints
@@ -116,7 +139,7 @@ impl BatchPrefetcher {
 
         self.prefetch_runner.send_prefetch(
             name,
-            state.partial_solution.unchanging_term_for_package(package),
+            PrefetchConstraints::new(state, package),
             total_prefetch,
             &versions_response,
             phase,
@@ -194,7 +217,7 @@ impl BatchPrefetcherRunner {
     fn send_prefetch(
         &self,
         name: &PackageName,
-        unchangeable_constraints: Option<&Term<Range<Version>>>,
+        constraints: PrefetchConstraints<'_>,
         total_prefetch: usize,
         versions_response: &Arc<VersionsResponse>,
         mut phase: BatchPrefetchStrategy,
@@ -241,7 +264,7 @@ impl BatchPrefetcherRunner {
                     // If we have constraints from root, don't go beyond those. Example: We are
                     // prefetching for foo 1.60 and have a dependency for `foo>=1.50`, so we should
                     // only prefetch 1.60 to 1.50, knowing 1.49 will always be rejected.
-                    if let Some(unchangeable_constraints) = &unchangeable_constraints {
+                    if let Some(unchangeable_constraints) = constraints.permanent {
                         range = match unchangeable_constraints {
                             Term::Positive(constraints) => range.intersection(constraints),
                             Term::Negative(negative_constraints) => {
@@ -253,6 +276,21 @@ impl BatchPrefetcherRunner {
                     VersionMap::check_proxy_mapping_errors(version_map)?;
 
                     if let Some(candidate) = candidate {
+                        // Once the ordered fallback passes this bound, every remaining request
+                        // is for a version ruled out at the shallowest jump so far. A future
+                        // shallower jump may still demand those versions. Check after selection
+                        // so prerelease and index policies see the same candidates.
+                        if constraints
+                            .observed
+                            .is_some_and(|bounds| !bounds.contains(candidate.version()))
+                        {
+                            trace!(
+                                "Stopping ordered prefetch for {name} before {} \
+                                 (outside the retained range)",
+                                candidate.version()
+                            );
+                            break;
+                        }
                         phase = BatchPrefetchStrategy::InOrder {
                             previous: candidate.version().clone(),
                         };
