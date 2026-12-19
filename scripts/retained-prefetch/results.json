@@ -1,0 +1,3344 @@
+{
+  "policy": {
+    "checks": 100000,
+    "pauses": 4713
+  },
+  "table": [
+    {
+      "scenario": "dify",
+      "cache": "cold",
+      "solve": {
+        "attempts": 160,
+        "distinct": 158,
+        "baseReads": 25,
+        "jumps": 24,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 464,
+        "modeledDrainedMs": 576,
+        "requests": 42,
+        "bytes": 688128,
+        "unconsumed": 14,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 464,
+        "modeledDrainedMs": 488,
+        "requests": 31,
+        "bytes": 507904,
+        "unconsumed": 3,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 464,
+        "modeledDrainedMs": 488,
+        "requests": 31,
+        "bytes": 507904,
+        "unconsumed": 3,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "dify",
+      "cache": "revalidated",
+      "solve": {
+        "attempts": 160,
+        "distinct": 158,
+        "baseReads": 25,
+        "jumps": 24,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 262.625,
+        "modeledDrainedMs": 302.625,
+        "requests": 42,
+        "bytes": 10752,
+        "unconsumed": 14,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 262.625,
+        "modeledDrainedMs": 263,
+        "requests": 31,
+        "bytes": 7936,
+        "unconsumed": 3,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 262.625,
+        "modeledDrainedMs": 263,
+        "requests": 31,
+        "bytes": 7936,
+        "unconsumed": 3,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "dify",
+      "cache": "fresh",
+      "solve": {
+        "attempts": 160,
+        "distinct": 158,
+        "baseReads": 25,
+        "jumps": 24,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 14,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 3,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 3,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "broadTos",
+      "cache": "cold",
+      "solve": {
+        "attempts": 176,
+        "distinct": 174,
+        "baseReads": 25,
+        "jumps": 24,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 584,
+        "modeledDrainedMs": 696,
+        "requests": 58,
+        "bytes": 950272,
+        "unconsumed": 14,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 584,
+        "modeledDrainedMs": 608,
+        "requests": 47,
+        "bytes": 770048,
+        "unconsumed": 3,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 584,
+        "modeledDrainedMs": 608,
+        "requests": 47,
+        "bytes": 770048,
+        "unconsumed": 3,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "broadTos",
+      "cache": "revalidated",
+      "solve": {
+        "attempts": 176,
+        "distinct": 174,
+        "baseReads": 25,
+        "jumps": 24,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 302.75,
+        "modeledDrainedMs": 342.75,
+        "requests": 58,
+        "bytes": 14848,
+        "unconsumed": 14,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 302.75,
+        "modeledDrainedMs": 303.125,
+        "requests": 47,
+        "bytes": 12032,
+        "unconsumed": 3,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 302.75,
+        "modeledDrainedMs": 303.125,
+        "requests": 47,
+        "bytes": 12032,
+        "unconsumed": 3,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "broadTos",
+      "cache": "fresh",
+      "solve": {
+        "attempts": 176,
+        "distinct": 174,
+        "baseReads": 25,
+        "jumps": 24,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 14,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 3,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 3,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "noExtras",
+      "cache": "cold",
+      "solve": {
+        "attempts": 31,
+        "distinct": 28,
+        "baseReads": 25,
+        "jumps": 2,
+        "manual": 1,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 504,
+        "modeledDrainedMs": 616,
+        "requests": 42,
+        "bytes": 688128,
+        "unconsumed": 14,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 504,
+        "modeledDrainedMs": 528,
+        "requests": 31,
+        "bytes": 507904,
+        "unconsumed": 3,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 504,
+        "modeledDrainedMs": 528,
+        "requests": 31,
+        "bytes": 507904,
+        "unconsumed": 3,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "noExtras",
+      "cache": "revalidated",
+      "solve": {
+        "attempts": 31,
+        "distinct": 28,
+        "baseReads": 25,
+        "jumps": 2,
+        "manual": 1,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 302.625,
+        "modeledDrainedMs": 342.625,
+        "requests": 42,
+        "bytes": 10752,
+        "unconsumed": 14,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 302.625,
+        "modeledDrainedMs": 303,
+        "requests": 31,
+        "bytes": 7936,
+        "unconsumed": 3,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 302.625,
+        "modeledDrainedMs": 303,
+        "requests": 31,
+        "bytes": 7936,
+        "unconsumed": 3,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "noExtras",
+      "cache": "fresh",
+      "solve": {
+        "attempts": 31,
+        "distinct": 28,
+        "baseReads": 25,
+        "jumps": 2,
+        "manual": 1,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 14,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 3,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 3,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "compatible",
+      "cache": "cold",
+      "solve": {
+        "attempts": 14,
+        "distinct": 14,
+        "baseReads": 1,
+        "jumps": 0,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 92,
+        "modeledDrainedMs": 92,
+        "requests": 4,
+        "bytes": 65536,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 92,
+        "modeledDrainedMs": 92,
+        "requests": 4,
+        "bytes": 65536,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 92,
+        "modeledDrainedMs": 92,
+        "requests": 4,
+        "bytes": 65536,
+        "unconsumed": 0,
+        "actions": []
+      }
+    },
+    {
+      "scenario": "compatible",
+      "cache": "revalidated",
+      "solve": {
+        "attempts": 14,
+        "distinct": 14,
+        "baseReads": 1,
+        "jumps": 0,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 60.5,
+        "modeledDrainedMs": 60.5,
+        "requests": 4,
+        "bytes": 1024,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 60.5,
+        "modeledDrainedMs": 60.5,
+        "requests": 4,
+        "bytes": 1024,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 60.5,
+        "modeledDrainedMs": 60.5,
+        "requests": 4,
+        "bytes": 1024,
+        "unconsumed": 0,
+        "actions": []
+      }
+    },
+    {
+      "scenario": "compatible",
+      "cache": "fresh",
+      "solve": {
+        "attempts": 14,
+        "distinct": 14,
+        "baseReads": 1,
+        "jumps": 0,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 0,
+        "actions": []
+      }
+    },
+    {
+      "scenario": "exactPair",
+      "cache": "cold",
+      "solve": {
+        "attempts": 53,
+        "distinct": 51,
+        "baseReads": 0,
+        "jumps": 24,
+        "manual": 1,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 728,
+        "modeledDrainedMs": 728,
+        "requests": 51,
+        "bytes": 835584,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 728,
+        "modeledDrainedMs": 728,
+        "requests": 51,
+        "bytes": 835584,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 728,
+        "modeledDrainedMs": 728,
+        "requests": 51,
+        "bytes": 835584,
+        "unconsumed": 0,
+        "actions": []
+      }
+    },
+    {
+      "scenario": "exactPair",
+      "cache": "revalidated",
+      "solve": {
+        "attempts": 53,
+        "distinct": 51,
+        "baseReads": 0,
+        "jumps": 24,
+        "manual": 1,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 403.625,
+        "modeledDrainedMs": 403.625,
+        "requests": 51,
+        "bytes": 13056,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 403.625,
+        "modeledDrainedMs": 403.625,
+        "requests": 51,
+        "bytes": 13056,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 403.625,
+        "modeledDrainedMs": 403.625,
+        "requests": 51,
+        "bytes": 13056,
+        "unconsumed": 0,
+        "actions": []
+      }
+    },
+    {
+      "scenario": "exactPair",
+      "cache": "fresh",
+      "solve": {
+        "attempts": 53,
+        "distinct": 51,
+        "baseReads": 0,
+        "jumps": 24,
+        "manual": 1,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 0,
+        "actions": []
+      }
+    },
+    {
+      "scenario": "moving",
+      "cache": "cold",
+      "solve": {
+        "attempts": 82,
+        "distinct": 79,
+        "baseReads": 37,
+        "jumps": 36,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 568,
+        "modeledDrainedMs": 568,
+        "requests": 41,
+        "bytes": 671744,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 888,
+        "modeledDrainedMs": 888,
+        "requests": 41,
+        "bytes": 671744,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 580,
+        "modeledDrainedMs": 580,
+        "requests": 41,
+        "bytes": 671744,
+        "unconsumed": 0,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 16,
+            "sent": [
+              17,
+              16
+            ]
+          },
+          {
+            "event": "resume",
+            "p": "base",
+            "cursor": 16,
+            "sent": [
+              15,
+              14,
+              13,
+              12,
+              11,
+              10,
+              9,
+              8,
+              7,
+              6,
+              5,
+              4,
+              3,
+              2,
+              1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "moving",
+      "cache": "revalidated",
+      "solve": {
+        "attempts": 82,
+        "distinct": 79,
+        "baseReads": 37,
+        "jumps": 36,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 302.5,
+        "modeledDrainedMs": 302.5,
+        "requests": 41,
+        "bytes": 10496,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 584.25,
+        "modeledDrainedMs": 584.25,
+        "requests": 41,
+        "bytes": 10496,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 303.25,
+        "modeledDrainedMs": 303.25,
+        "requests": 41,
+        "bytes": 10496,
+        "unconsumed": 0,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 16,
+            "sent": [
+              17,
+              16
+            ]
+          },
+          {
+            "event": "resume",
+            "p": "base",
+            "cursor": 16,
+            "sent": [
+              15,
+              14,
+              13,
+              12,
+              11,
+              10,
+              9,
+              8,
+              7,
+              6,
+              5,
+              4,
+              3,
+              2,
+              1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "moving",
+      "cache": "fresh",
+      "solve": {
+        "attempts": 82,
+        "distinct": 79,
+        "baseReads": 37,
+        "jumps": 36,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 0,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 16,
+            "sent": [
+              17,
+              16
+            ]
+          },
+          {
+            "event": "resume",
+            "p": "base",
+            "cursor": 16,
+            "sent": [
+              15,
+              14,
+              13,
+              12,
+              11,
+              10,
+              9,
+              8,
+              7,
+              6,
+              5,
+              4,
+              3,
+              2,
+              1
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "twoClusters",
+      "cache": "cold",
+      "solve": {
+        "attempts": 612,
+        "distinct": 316,
+        "baseReads": 0,
+        "jumps": 48,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 972,
+        "modeledDrainedMs": 1084,
+        "requests": 84,
+        "bytes": 1376256,
+        "unconsumed": 28,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 884,
+        "modeledDrainedMs": 908,
+        "requests": 62,
+        "bytes": 1015808,
+        "unconsumed": 6,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 884,
+        "modeledDrainedMs": 908,
+        "requests": 62,
+        "bytes": 1015808,
+        "unconsumed": 6,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base-0",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          },
+          {
+            "event": "suspend",
+            "p": "base-1",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "twoClusters",
+      "cache": "revalidated",
+      "solve": {
+        "attempts": 612,
+        "distinct": 316,
+        "baseReads": 0,
+        "jumps": 48,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 505.125,
+        "modeledDrainedMs": 545.125,
+        "requests": 84,
+        "bytes": 21504,
+        "unconsumed": 28,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 485.125,
+        "modeledDrainedMs": 485.5,
+        "requests": 62,
+        "bytes": 15872,
+        "unconsumed": 6,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 485.125,
+        "modeledDrainedMs": 485.5,
+        "requests": 62,
+        "bytes": 15872,
+        "unconsumed": 6,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base-0",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          },
+          {
+            "event": "suspend",
+            "p": "base-1",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "twoClusters",
+      "cache": "fresh",
+      "solve": {
+        "attempts": 612,
+        "distinct": 316,
+        "baseReads": 0,
+        "jumps": 48,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 28,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 6,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 6,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base-0",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          },
+          {
+            "event": "suspend",
+            "p": "base-1",
+            "cursor": 42,
+            "sent": [
+              56,
+              54,
+              52,
+              50,
+              48,
+              46,
+              44,
+              42
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "storageOne",
+      "cache": "cold",
+      "solve": {
+        "attempts": 36,
+        "distinct": 33,
+        "baseReads": 14,
+        "jumps": 13,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 356,
+        "modeledDrainedMs": 356,
+        "requests": 19,
+        "bytes": 311296,
+        "unconsumed": 1,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 384,
+        "modeledDrainedMs": 384,
+        "requests": 18,
+        "bytes": 294912,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 364,
+        "modeledDrainedMs": 364,
+        "requests": 19,
+        "bytes": 311296,
+        "unconsumed": 1,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 6,
+            "sent": [
+              10,
+              8,
+              6
+            ]
+          },
+          {
+            "event": "resume",
+            "p": "base",
+            "cursor": 6,
+            "sent": [
+              4,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "storageOne",
+      "cache": "revalidated",
+      "solve": {
+        "attempts": 36,
+        "distinct": 33,
+        "baseReads": 14,
+        "jumps": 13,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 222.125,
+        "modeledDrainedMs": 222.125,
+        "requests": 19,
+        "bytes": 4864,
+        "unconsumed": 1,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 242.25,
+        "modeledDrainedMs": 242.25,
+        "requests": 18,
+        "bytes": 4608,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 222.25,
+        "modeledDrainedMs": 222.25,
+        "requests": 19,
+        "bytes": 4864,
+        "unconsumed": 1,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 6,
+            "sent": [
+              10,
+              8,
+              6
+            ]
+          },
+          {
+            "event": "resume",
+            "p": "base",
+            "cursor": 6,
+            "sent": [
+              4,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "storageOne",
+      "cache": "fresh",
+      "solve": {
+        "attempts": 36,
+        "distinct": 33,
+        "baseReads": 14,
+        "jumps": 13,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 1,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 0,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 1,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 6,
+            "sent": [
+              10,
+              8,
+              6
+            ]
+          },
+          {
+            "event": "resume",
+            "p": "base",
+            "cursor": 6,
+            "sent": [
+              4,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "storageTwo",
+      "cache": "cold",
+      "solve": {
+        "attempts": 28,
+        "distinct": 26,
+        "baseReads": 11,
+        "jumps": 10,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 312,
+        "modeledDrainedMs": 344,
+        "requests": 18,
+        "bytes": 294912,
+        "unconsumed": 4,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 312,
+        "modeledDrainedMs": 328,
+        "requests": 16,
+        "bytes": 262144,
+        "unconsumed": 2,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 312,
+        "modeledDrainedMs": 328,
+        "requests": 16,
+        "bytes": 262144,
+        "unconsumed": 2,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 6,
+            "sent": [
+              10,
+              8,
+              6
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "storageTwo",
+      "cache": "revalidated",
+      "solve": {
+        "attempts": 28,
+        "distinct": 26,
+        "baseReads": 11,
+        "jumps": 10,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 201.75,
+        "modeledDrainedMs": 202.25,
+        "requests": 18,
+        "bytes": 4608,
+        "unconsumed": 4,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 201.75,
+        "modeledDrainedMs": 202,
+        "requests": 16,
+        "bytes": 4096,
+        "unconsumed": 2,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 201.75,
+        "modeledDrainedMs": 202,
+        "requests": 16,
+        "bytes": 4096,
+        "unconsumed": 2,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 6,
+            "sent": [
+              10,
+              8,
+              6
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "storageTwo",
+      "cache": "fresh",
+      "solve": {
+        "attempts": 28,
+        "distinct": 26,
+        "baseReads": 11,
+        "jumps": 10,
+        "manual": 0,
+        "aliasClauses": 0
+      },
+      "stock": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 4,
+        "actions": []
+      },
+      "trim": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 2,
+        "actions": []
+      },
+      "resume": {
+        "modeledDemandMs": 0,
+        "modeledDrainedMs": 0,
+        "requests": 0,
+        "bytes": 0,
+        "unconsumed": 2,
+        "actions": [
+          {
+            "event": "suspend",
+            "p": "base",
+            "cursor": 6,
+            "sent": [
+              10,
+              8,
+              6
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "moving": {
+    "cold/trim": {
+      "n": 4356,
+      "win": 0,
+      "loss": 2460,
+      "maxRatio": 2.3066722668906756,
+      "worst": {
+        "n": 39,
+        "k": 18,
+        "slots": 128,
+        "rate": 1048576,
+        "ref": 260.40625,
+        "trial": 600.671875
+      }
+    },
+    "cold/resume": {
+      "n": 4356,
+      "win": 0,
+      "loss": 1316,
+      "maxRatio": 1.071293199554069,
+      "worst": {
+        "n": 30,
+        "k": 9,
+        "slots": 8,
+        "rate": 1048576,
+        "ref": 280.3125,
+        "trial": 300.296875
+      }
+    },
+    "warm/trim": {
+      "n": 4356,
+      "win": 0,
+      "loss": 2460,
+      "maxRatio": 2.3076763450411555,
+      "worst": {
+        "n": 39,
+        "k": 18,
+        "slots": 128,
+        "rate": 1048576,
+        "ref": 260.00634765625,
+        "trial": 600.010498046875
+      }
+    },
+    "warm/resume": {
+      "n": 4356,
+      "win": 0,
+      "loss": 1308,
+      "maxRatio": 1.0714264539192606,
+      "worst": {
+        "n": 30,
+        "k": 9,
+        "slots": 8,
+        "rate": 1048576,
+        "ref": 280.0048828125,
+        "trial": 300.004638671875
+      }
+    }
+  },
+  "bandwidth": {
+    "shared": [
+      {
+        "scenario": "dify",
+        "cache": "cold",
+        "solve": {
+          "attempts": 160,
+          "distinct": 158,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 349.375,
+          "modeledDrainedMs": 404.0625,
+          "requests": 42,
+          "bytes": 688128,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 349.375,
+          "modeledDrainedMs": 361.09375,
+          "requests": 31,
+          "bytes": 507904,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 349.375,
+          "modeledDrainedMs": 361.09375,
+          "requests": 31,
+          "bytes": 507904,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "dify",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 160,
+          "distinct": 158,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 241.708984375,
+          "modeledDrainedMs": 261.64794921875,
+          "requests": 42,
+          "bytes": 10752,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 241.708984375,
+          "modeledDrainedMs": 241.89208984375,
+          "requests": 31,
+          "bytes": 7936,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 241.708984375,
+          "modeledDrainedMs": 241.89208984375,
+          "requests": 31,
+          "bytes": 7936,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "dify",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 160,
+          "distinct": 158,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "broadTos",
+        "cache": "cold",
+        "solve": {
+          "attempts": 176,
+          "distinct": 174,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 407.96875,
+          "modeledDrainedMs": 462.65625,
+          "requests": 58,
+          "bytes": 950272,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 407.96875,
+          "modeledDrainedMs": 419.6875,
+          "requests": 47,
+          "bytes": 770048,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 407.96875,
+          "modeledDrainedMs": 419.6875,
+          "requests": 47,
+          "bytes": 770048,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "broadTos",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 176,
+          "distinct": 174,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 261.708984375,
+          "modeledDrainedMs": 281.64794921875,
+          "requests": 58,
+          "bytes": 14848,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 261.708984375,
+          "modeledDrainedMs": 261.89208984375,
+          "requests": 47,
+          "bytes": 12032,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 261.708984375,
+          "modeledDrainedMs": 261.89208984375,
+          "requests": 47,
+          "bytes": 12032,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "broadTos",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 176,
+          "distinct": 174,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "exactPair",
+        "cache": "cold",
+        "solve": {
+          "attempts": 53,
+          "distinct": 51,
+          "baseReads": 0,
+          "jumps": 24,
+          "manual": 1,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 527.96875,
+          "modeledDrainedMs": 527.96875,
+          "requests": 51,
+          "bytes": 835584,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 527.96875,
+          "modeledDrainedMs": 527.96875,
+          "requests": 51,
+          "bytes": 835584,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 527.96875,
+          "modeledDrainedMs": 527.96875,
+          "requests": 51,
+          "bytes": 835584,
+          "unconsumed": 0,
+          "actions": []
+        }
+      },
+      {
+        "scenario": "exactPair",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 53,
+          "distinct": 51,
+          "baseReads": 0,
+          "jumps": 24,
+          "manual": 1,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 382.0751953125,
+          "modeledDrainedMs": 382.0751953125,
+          "requests": 51,
+          "bytes": 13056,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 382.0751953125,
+          "modeledDrainedMs": 382.0751953125,
+          "requests": 51,
+          "bytes": 13056,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 382.0751953125,
+          "modeledDrainedMs": 382.0751953125,
+          "requests": 51,
+          "bytes": 13056,
+          "unconsumed": 0,
+          "actions": []
+        }
+      },
+      {
+        "scenario": "exactPair",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 53,
+          "distinct": 51,
+          "baseReads": 0,
+          "jumps": 24,
+          "manual": 1,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        }
+      },
+      {
+        "scenario": "moving",
+        "cache": "cold",
+        "solve": {
+          "attempts": 82,
+          "distinct": 79,
+          "baseReads": 37,
+          "jumps": 36,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 400.15625,
+          "modeledDrainedMs": 400.15625,
+          "requests": 41,
+          "bytes": 671744,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 720.15625,
+          "modeledDrainedMs": 720.15625,
+          "requests": 41,
+          "bytes": 671744,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 416.25,
+          "modeledDrainedMs": 416.25,
+          "requests": 41,
+          "bytes": 671744,
+          "unconsumed": 0,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                17,
+                16
+              ]
+            },
+            {
+              "event": "resume",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                15,
+                14,
+                13,
+                12,
+                11,
+                10,
+                9,
+                8,
+                7,
+                6,
+                5,
+                4,
+                3,
+                2,
+                1
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "moving",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 82,
+          "distinct": 79,
+          "baseReads": 37,
+          "jumps": 36,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 261.5869140625,
+          "modeledDrainedMs": 261.5869140625,
+          "requests": 41,
+          "bytes": 10496,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 562.50244140625,
+          "modeledDrainedMs": 562.50244140625,
+          "requests": 41,
+          "bytes": 10496,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 262.44140625,
+          "modeledDrainedMs": 262.44140625,
+          "requests": 41,
+          "bytes": 10496,
+          "unconsumed": 0,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                17,
+                16
+              ]
+            },
+            {
+              "event": "resume",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                15,
+                14,
+                13,
+                12,
+                11,
+                10,
+                9,
+                8,
+                7,
+                6,
+                5,
+                4,
+                3,
+                2,
+                1
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "moving",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 82,
+          "distinct": 79,
+          "baseReads": 37,
+          "jumps": 36,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                17,
+                16
+              ]
+            },
+            {
+              "event": "resume",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                15,
+                14,
+                13,
+                12,
+                11,
+                10,
+                9,
+                8,
+                7,
+                6,
+                5,
+                4,
+                3,
+                2,
+                1
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "perResponse": [
+      {
+        "scenario": "dify",
+        "cache": "cold",
+        "solve": {
+          "attempts": 160,
+          "distinct": 158,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 310.78125,
+          "requests": 42,
+          "bytes": 688128,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
+          "requests": 31,
+          "bytes": 507904,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
+          "requests": 31,
+          "bytes": 507904,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "dify",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 160,
+          "distinct": 158,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 260.79345703125,
+          "requests": 42,
+          "bytes": 10752,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
+          "requests": 31,
+          "bytes": 7936,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
+          "requests": 31,
+          "bytes": 7936,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "dify",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 160,
+          "distinct": 158,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "broadTos",
+        "cache": "cold",
+        "solve": {
+          "attempts": 176,
+          "distinct": 174,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 310.78125,
+          "modeledDrainedMs": 334.6875,
+          "requests": 58,
+          "bytes": 950272,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 310.78125,
+          "modeledDrainedMs": 310.78125,
+          "requests": 47,
+          "bytes": 770048,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 310.78125,
+          "modeledDrainedMs": 310.78125,
+          "requests": 47,
+          "bytes": 770048,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "broadTos",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 176,
+          "distinct": 174,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 260.79345703125,
+          "modeledDrainedMs": 280.8544921875,
+          "requests": 58,
+          "bytes": 14848,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 260.79345703125,
+          "modeledDrainedMs": 260.79345703125,
+          "requests": 47,
+          "bytes": 12032,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 260.79345703125,
+          "modeledDrainedMs": 260.79345703125,
+          "requests": 47,
+          "bytes": 12032,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "broadTos",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 176,
+          "distinct": 174,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "exactPair",
+        "cache": "cold",
+        "solve": {
+          "attempts": 53,
+          "distinct": 51,
+          "baseReads": 0,
+          "jumps": 24,
+          "manual": 1,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 454.21875,
+          "modeledDrainedMs": 454.21875,
+          "requests": 51,
+          "bytes": 835584,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 454.21875,
+          "modeledDrainedMs": 454.21875,
+          "requests": 51,
+          "bytes": 835584,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 454.21875,
+          "modeledDrainedMs": 454.21875,
+          "requests": 51,
+          "bytes": 835584,
+          "unconsumed": 0,
+          "actions": []
+        }
+      },
+      {
+        "scenario": "exactPair",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 53,
+          "distinct": 51,
+          "baseReads": 0,
+          "jumps": 24,
+          "manual": 1,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 381.15966796875,
+          "modeledDrainedMs": 381.15966796875,
+          "requests": 51,
+          "bytes": 13056,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 381.15966796875,
+          "modeledDrainedMs": 381.15966796875,
+          "requests": 51,
+          "bytes": 13056,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 381.15966796875,
+          "modeledDrainedMs": 381.15966796875,
+          "requests": 51,
+          "bytes": 13056,
+          "unconsumed": 0,
+          "actions": []
+        }
+      },
+      {
+        "scenario": "exactPair",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 53,
+          "distinct": 51,
+          "baseReads": 0,
+          "jumps": 24,
+          "manual": 1,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        }
+      },
+      {
+        "scenario": "moving",
+        "cache": "cold",
+        "solve": {
+          "attempts": 82,
+          "distinct": 79,
+          "baseReads": 37,
+          "jumps": 36,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 310.78125,
+          "modeledDrainedMs": 310.78125,
+          "requests": 41,
+          "bytes": 671744,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 669.375,
+          "modeledDrainedMs": 669.375,
+          "requests": 41,
+          "bytes": 671744,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 310.78125,
+          "modeledDrainedMs": 310.78125,
+          "requests": 41,
+          "bytes": 671744,
+          "unconsumed": 0,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                17,
+                16
+              ]
+            },
+            {
+              "event": "resume",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                15,
+                14,
+                13,
+                12,
+                11,
+                10,
+                9,
+                8,
+                7,
+                6,
+                5,
+                4,
+                3,
+                2,
+                1
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "moving",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 82,
+          "distinct": 79,
+          "baseReads": 37,
+          "jumps": 36,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 260.79345703125,
+          "modeledDrainedMs": 260.79345703125,
+          "requests": 41,
+          "bytes": 10496,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 561.708984375,
+          "modeledDrainedMs": 561.708984375,
+          "requests": 41,
+          "bytes": 10496,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 260.79345703125,
+          "modeledDrainedMs": 260.79345703125,
+          "requests": 41,
+          "bytes": 10496,
+          "unconsumed": 0,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                17,
+                16
+              ]
+            },
+            {
+              "event": "resume",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                15,
+                14,
+                13,
+                12,
+                11,
+                10,
+                9,
+                8,
+                7,
+                6,
+                5,
+                4,
+                3,
+                2,
+                1
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "moving",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 82,
+          "distinct": 79,
+          "baseReads": 37,
+          "jumps": 36,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                17,
+                16
+              ]
+            },
+            {
+              "event": "resume",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                15,
+                14,
+                13,
+                12,
+                11,
+                10,
+                9,
+                8,
+                7,
+                6,
+                5,
+                4,
+                3,
+                2,
+                1
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "uncongested": [
+      {
+        "scenario": "dify",
+        "cache": "cold",
+        "solve": {
+          "attempts": 160,
+          "distinct": 158,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
+          "requests": 42,
+          "bytes": 688128,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
+          "requests": 31,
+          "bytes": 507904,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
+          "requests": 31,
+          "bytes": 507904,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "dify",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 160,
+          "distinct": 158,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
+          "requests": 42,
+          "bytes": 10752,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
+          "requests": 31,
+          "bytes": 7936,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
+          "requests": 31,
+          "bytes": 7936,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "dify",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 160,
+          "distinct": 158,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "broadTos",
+        "cache": "cold",
+        "solve": {
+          "attempts": 176,
+          "distinct": 174,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
+          "requests": 58,
+          "bytes": 950272,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
+          "requests": 47,
+          "bytes": 770048,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
+          "requests": 47,
+          "bytes": 770048,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "broadTos",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 176,
+          "distinct": 174,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
+          "requests": 58,
+          "bytes": 14848,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
+          "requests": 47,
+          "bytes": 12032,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
+          "requests": 47,
+          "bytes": 12032,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "broadTos",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 176,
+          "distinct": 174,
+          "baseReads": 25,
+          "jumps": 24,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 14,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 3,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 42,
+              "sent": [
+                56,
+                54,
+                52,
+                50,
+                48,
+                46,
+                44,
+                42
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "exactPair",
+        "cache": "cold",
+        "solve": {
+          "attempts": 53,
+          "distinct": 51,
+          "baseReads": 0,
+          "jumps": 24,
+          "manual": 1,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 454.21875,
+          "modeledDrainedMs": 454.21875,
+          "requests": 51,
+          "bytes": 835584,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 454.21875,
+          "modeledDrainedMs": 454.21875,
+          "requests": 51,
+          "bytes": 835584,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 454.21875,
+          "modeledDrainedMs": 454.21875,
+          "requests": 51,
+          "bytes": 835584,
+          "unconsumed": 0,
+          "actions": []
+        }
+      },
+      {
+        "scenario": "exactPair",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 53,
+          "distinct": 51,
+          "baseReads": 0,
+          "jumps": 24,
+          "manual": 1,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 381.15966796875,
+          "modeledDrainedMs": 381.15966796875,
+          "requests": 51,
+          "bytes": 13056,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 381.15966796875,
+          "modeledDrainedMs": 381.15966796875,
+          "requests": 51,
+          "bytes": 13056,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 381.15966796875,
+          "modeledDrainedMs": 381.15966796875,
+          "requests": 51,
+          "bytes": 13056,
+          "unconsumed": 0,
+          "actions": []
+        }
+      },
+      {
+        "scenario": "exactPair",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 53,
+          "distinct": 51,
+          "baseReads": 0,
+          "jumps": 24,
+          "manual": 1,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        }
+      },
+      {
+        "scenario": "moving",
+        "cache": "cold",
+        "solve": {
+          "attempts": 82,
+          "distinct": 79,
+          "baseReads": 37,
+          "jumps": 36,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 310.78125,
+          "modeledDrainedMs": 310.78125,
+          "requests": 41,
+          "bytes": 671744,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 669.375,
+          "modeledDrainedMs": 669.375,
+          "requests": 41,
+          "bytes": 671744,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 310.78125,
+          "modeledDrainedMs": 310.78125,
+          "requests": 41,
+          "bytes": 671744,
+          "unconsumed": 0,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                17,
+                16
+              ]
+            },
+            {
+              "event": "resume",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                15,
+                14,
+                13,
+                12,
+                11,
+                10,
+                9,
+                8,
+                7,
+                6,
+                5,
+                4,
+                3,
+                2,
+                1
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "moving",
+        "cache": "revalidated",
+        "solve": {
+          "attempts": 82,
+          "distinct": 79,
+          "baseReads": 37,
+          "jumps": 36,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 260.79345703125,
+          "modeledDrainedMs": 260.79345703125,
+          "requests": 41,
+          "bytes": 10496,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 561.708984375,
+          "modeledDrainedMs": 561.708984375,
+          "requests": 41,
+          "bytes": 10496,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 260.79345703125,
+          "modeledDrainedMs": 260.79345703125,
+          "requests": 41,
+          "bytes": 10496,
+          "unconsumed": 0,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                17,
+                16
+              ]
+            },
+            {
+              "event": "resume",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                15,
+                14,
+                13,
+                12,
+                11,
+                10,
+                9,
+                8,
+                7,
+                6,
+                5,
+                4,
+                3,
+                2,
+                1
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "scenario": "moving",
+        "cache": "fresh",
+        "solve": {
+          "attempts": 82,
+          "distinct": 79,
+          "baseReads": 37,
+          "jumps": 36,
+          "manual": 0,
+          "aliasClauses": 0
+        },
+        "stock": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "trim": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": []
+        },
+        "resume": {
+          "modeledDemandMs": 0,
+          "modeledDrainedMs": 0,
+          "requests": 0,
+          "bytes": 0,
+          "unconsumed": 0,
+          "actions": [
+            {
+              "event": "suspend",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                17,
+                16
+              ]
+            },
+            {
+              "event": "resume",
+              "p": "base",
+              "cursor": 16,
+              "sent": [
+                15,
+                14,
+                13,
+                12,
+                11,
+                10,
+                9,
+                8,
+                7,
+                6,
+                5,
+                4,
+                3,
+                2,
+                1
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

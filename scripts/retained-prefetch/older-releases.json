@@ -1,0 +1,86 @@
+[
+  {
+    "version": "0.21.2",
+    "declaredPython": "requires-python = \">=3.11, <3.14\"",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.21.2/pyproject.toml",
+    "blob": "bfb82dfe96071bdc196c37b9dff4556aa3b4d04e"
+  },
+  {
+    "version": "0.21.1",
+    "declaredPython": "requires-python = \">=3.11, <3.14\"",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.21.1/pyproject.toml",
+    "blob": "6173be18c2344f9e92725b6342adf47eea3b2185"
+  },
+  {
+    "version": "0.21.0",
+    "declaredPython": "requires-python = \">=3.11, <3.14\"",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.21.0/pyproject.toml",
+    "blob": "6173be18c2344f9e92725b6342adf47eea3b2185"
+  },
+  {
+    "version": "0.20.8",
+    "declaredPython": "requires-python = \">=3.11, <3.14\"",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.20.8/pyproject.toml",
+    "blob": "b20e1cea6e05ea4eda69200268cda324a8aafb23"
+  },
+  {
+    "version": "0.20.6",
+    "declaredPython": "requires-python = \">=3.11, <3.14\"",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.20.6/pyproject.toml",
+    "blob": "e1ca5574099a60a9c3840ffc01d54d8a4e494d32"
+  },
+  {
+    "version": "0.20.2",
+    "declaredPython": "requires-python = \">=3.11, <3.14\"",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.20.2/pyproject.toml",
+    "blob": "e1ca5574099a60a9c3840ffc01d54d8a4e494d32"
+  },
+  {
+    "version": "0.18.32",
+    "declaredPython": "python_requires=\">=3.10.0\",",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.18.32/setup.py",
+    "blob": "f59c80fb4c2a4d3eb2f921ffe66dcbdb89a42bdc"
+  },
+  {
+    "version": "0.18.31",
+    "declaredPython": "python_requires=\">=3.10.0\",",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.18.31/setup.py",
+    "blob": "f59c80fb4c2a4d3eb2f921ffe66dcbdb89a42bdc"
+  },
+  {
+    "version": "0.18.27",
+    "declaredPython": "python_requires=\">=3.10.0\",",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.18.27/setup.py",
+    "blob": "041e86b9e65a646631dadc422ba01065974a9196"
+  },
+  {
+    "version": "0.18.26",
+    "declaredPython": "python_requires=\">=3.10.0\",",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.18.26/setup.py",
+    "blob": "041e86b9e65a646631dadc422ba01065974a9196"
+  },
+  {
+    "version": "0.18.24",
+    "declaredPython": "python_requires=\">=3.10.0\",",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.18.24/setup.py",
+    "blob": "041e86b9e65a646631dadc422ba01065974a9196"
+  },
+  {
+    "version": "0.18.21",
+    "declaredPython": "python_requires=\">=3.10.0\",",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.18.21/setup.py",
+    "blob": "041e86b9e65a646631dadc422ba01065974a9196"
+  },
+  {
+    "version": "0.18.20",
+    "declaredPython": "python_requires=\">=3.10.0\",",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.18.20/setup.py",
+    "blob": "041e86b9e65a646631dadc422ba01065974a9196"
+  },
+  {
+    "version": "0.18.18",
+    "declaredPython": "python_requires=\">=3.10.0\",",
+    "source": "https://github.com/Unstructured-IO/unstructured/blob/0.18.18/setup.py",
+    "blob": "041e86b9e65a646631dadc422ba01065974a9196"
+  }
+]
