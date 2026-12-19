@@ -397,7 +397,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
         let root = PubGrubPackage::from(PubGrubPackageInner::Root(self.project.clone()));
         let pubgrub = State::init(root.clone(), MIN_VERSION.clone());
-        let downloads = self.sidecar_prefetch.as_ref().map(SidecarPrefetch::downloads);
+        let downloads = self
+            .sidecar_prefetch
+            .as_ref()
+            .map(|prefetch| prefetch.downloads().observe());
         let prefetcher = BatchPrefetcher::new(self.capabilities.clone(), requests.clone());
         let mut state = ForkState::new(
             pubgrub,

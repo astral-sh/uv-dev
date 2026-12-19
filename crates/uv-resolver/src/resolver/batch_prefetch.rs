@@ -15,7 +15,7 @@ use crate::resolver::lookahead::Trigger;
 use crate::resolver::requests::{MetadataRequest, MetadataRequests};
 use crate::version_map::VersionMap;
 use crate::{PythonRequirement, ResolveError, ResolverEnvironment, VersionsResponse};
-use uv_client::RecentSidecarDownloads;
+use uv_client::SidecarObserver;
 use uv_distribution_types::{BuiltDist, Dist, IndexCapabilities, IndexMetadata};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
@@ -79,7 +79,7 @@ impl BatchPrefetcher {
     /// Prefetch a large number of versions if we already unsuccessfully tried many versions.
     pub(crate) fn prefetch_batches(
         &mut self,
-        downloads: Option<&RecentSidecarDownloads>,
+        downloads: Option<SidecarObserver<'_>>,
         next: &PubGrubPackage,
         index: Option<&IndexMetadata>,
         version: &Version,

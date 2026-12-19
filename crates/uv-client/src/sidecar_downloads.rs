@@ -1,84 +1,131 @@
-use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use rustc_hash::FxHashMap;
 use uv_distribution_types::IndexUrl;
 use uv_normalize::PackageName;
 
-type Key = (PackageName, IndexUrl);
+#[derive(Debug)]
+struct Download {
+    index: IndexUrl,
+    sequence: usize,
+}
 
-/// Recent package/index pairs for which a sidecar body was downloaded and validated.
-///
-/// Used to schedule optional reads. The body of a second release might already
-/// be cached, and another download might displace an entry before it is read.
+/// The last index that served a validated sidecar body for each package name.
 #[derive(Debug, Default)]
-pub struct RecentSidecarDownloads(OnceLock<Mutex<VecDeque<Key>>>);
+pub struct RecentSidecarDownloads {
+    writes: AtomicUsize,
+    latest: Mutex<FxHashMap<PackageName, Download>>,
+}
+
+/// Only consider downloads observed since the current solve began.
+#[derive(Clone, Copy, Debug)]
+pub struct SidecarObserver<'a> {
+    downloads: &'a RecentSidecarDownloads,
+    start: usize,
+}
 
 impl RecentSidecarDownloads {
-    const CAPACITY: usize = 16;
+    const CAPACITY: usize = 1024;
 
-    /// Has this client seen any sidecar downloads? Fresh cache hits leave
-    /// the history uninitialized, so this check needs no lock.
-    pub fn observed_any(&self) -> bool {
-        self.0.get().is_some()
-    }
-
-    /// Whether a recent download matched this package and original index.
-    pub fn contains(&self, name: &PackageName, index: &IndexUrl) -> bool {
-        self.0.get().is_some_and(|recent| {
-            recent
-                .lock()
-                .unwrap()
-                .iter()
-                .rev()
-                .any(|(n, i)| n == name && i == index)
-        })
+    pub fn observe(&self) -> SidecarObserver<'_> {
+        SidecarObserver {
+            downloads: self,
+            start: self.writes.load(Ordering::Relaxed),
+        }
     }
 
     pub(crate) fn record(&self, name: &PackageName, index: &IndexUrl) {
-        let recent = self
-            .0
-            .get_or_init(|| Mutex::new(VecDeque::with_capacity(Self::CAPACITY)));
-        let mut recent = recent.lock().unwrap();
-        let key = if let Some(pos) = recent.iter().rposition(|(n, i)| n == name && i == index) {
-            recent.remove(pos).expect("entry at the matched position")
-        } else {
-            if recent.len() == Self::CAPACITY {
-                recent.pop_front();
+        let mut latest = self.latest.lock().unwrap();
+        let sequence = self.writes.load(Ordering::Relaxed).saturating_add(1);
+        if let Some(previous) = latest.get_mut(name) {
+            if previous.index != *index {
+                previous.index.clone_from(index);
             }
-            (name.clone(), index.clone())
-        };
-        recent.push_back(key);
+            previous.sequence = sequence;
+        } else {
+            // Bound memory in long-lived clients. A missing entry suppresses
+            // optional work until the next download for that name.
+            if latest.len() == Self::CAPACITY {
+                latest.clear();
+            }
+            latest.insert(
+                name.clone(),
+                Download {
+                    index: index.clone(),
+                    sequence,
+                },
+            );
+        }
+        // Writers are serialized by the mutex. A reader racing this store
+        // may miss a scheduling hint. The entries themselves are always read
+        // under the mutex.
+        self.writes.store(sequence, Ordering::Relaxed);
+    }
+}
+
+impl SidecarObserver<'_> {
+    /// Cache hits leave the counter unchanged, even on a reused client.
+    pub fn observed_any(&self) -> bool {
+        self.downloads.writes.load(Ordering::Relaxed) > self.start
+    }
+
+    pub fn contains(&self, name: &PackageName, index: &IndexUrl) -> bool {
+        self.downloads
+            .latest
+            .lock()
+            .unwrap()
+            .get(name)
+            .is_some_and(|entry| entry.sequence > self.start && entry.index == *index)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use uv_distribution_types::IndexUrl;
     use uv_normalize::PackageName;
 
     use super::RecentSidecarDownloads;
 
+    fn package(i: usize) -> PackageName {
+        PackageName::from_owned(format!("package-{i}")).unwrap()
+    }
+
     #[test]
-    fn evicts_the_least_recent_distinct_download() {
+    fn overlapping_observers_on_a_shared_client() {
         let history = RecentSidecarDownloads::default();
-        let a: IndexUrl = "https://a.example/simple".parse().unwrap();
-        let b: IndexUrl = "https://b.example/simple".parse().unwrap();
-        let name = |i| PackageName::from_owned(format!("project-{i}")).unwrap();
-        assert!(!history.observed_any());
-        assert!(!history.contains(&name(0), &a));
+        let a = "https://a.example/simple".parse().unwrap();
+        let b = "https://b.example/simple".parse().unwrap();
+        let first = history.observe();
+        history.record(&package(0), &a);
 
-        for i in 0..RecentSidecarDownloads::CAPACITY {
-            history.record(&name(i), &a);
+        let second = history.observe();
+        assert!(first.contains(&package(0), &a));
+        assert!(!second.observed_any());
+        history.record(&package(1), &a);
+        assert!(second.observed_any());
+        assert!(!second.contains(&package(0), &a));
+        assert!(second.contains(&package(1), &a));
+
+        history.record(&package(0), &b);
+        for observer in [first, second] {
+            assert!(observer.contains(&package(0), &b));
+            assert!(!observer.contains(&package(0), &a));
         }
-        assert!(history.observed_any());
-        assert!(!history.contains(&name(0), &b));
+    }
 
-        // Refresh the oldest download, then add a different index for it.
-        history.record(&name(0), &a);
-        history.record(&name(0), &b);
-        assert!(history.contains(&name(0), &a));
-        assert!(history.contains(&name(0), &b));
-        assert!(!history.contains(&name(1), &a));
-        assert!(history.contains(&name(2), &a));
+    #[test]
+    fn bound_the_number_of_names() {
+        let history = RecentSidecarDownloads::default();
+        let index = "https://a.example/simple".parse().unwrap();
+        let observer = history.observe();
+        let limit = RecentSidecarDownloads::CAPACITY;
+        for i in 0..limit {
+            history.record(&package(i), &index);
+        }
+        history.record(&package(0), &index);
+        assert!(observer.contains(&package(1), &index));
+        history.record(&package(limit), &index);
+        assert!(!observer.contains(&package(1), &index));
+        assert!(observer.contains(&package(limit), &index));
     }
 }
