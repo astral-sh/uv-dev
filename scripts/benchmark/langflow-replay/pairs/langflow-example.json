@@ -1,0 +1,32 @@
+{
+  "source": "/bench/langflow",
+  "project": ".",
+  "provenance": {
+    "sourceRevision": "88770aee543fbe1106261313777231a764e38bf1",
+    "stockRevision": "3f339bd8176a51e7cc1d810b81a0dac46e79b722",
+    "candidateRevision": null,
+    "toolchain": "1.100.0",
+    "profile": "release",
+    "image": "REPLACE_WITH_PINNED_IMAGE_DIGEST",
+    "buildFlags": "REPLACE_WITH_ACTUAL_BUILD_COMMAND_AND_ENV"
+  },
+  "mode": "targeted",
+  "package": "boto3",
+  "cutoff": "2026-10-21T00:00:00Z",
+  "python": "/bench/cpython-3.14.0/bin/python3.14",
+  "stock": "/bench/bin/stock/uv",
+  "candidate": null,
+  "path": "/usr/local/bin:/usr/bin:/bin",
+  "simDir": "/bench/langflow-replay/replay",
+  "fixture": "/bench/frozen-langflow",
+  "snapshotSha": "REPLACE_WITH_SHA256",
+  "tls": "/tmp/replay-tls",
+  "outputParent": "/bench/results",
+  "cache": "cold",
+  "warmSeedWaitMs": 0,
+  "blocks": 8,
+  "reverse": false,
+  "timeoutMs": 180000,
+  "simSha256Sums": "8240e0c496902324b9a7b9a85e6f583b03b2a889992a235317c06e43b6ddedb2",
+  "langflowCPU": true
+}
