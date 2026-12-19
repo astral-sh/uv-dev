@@ -105,6 +105,7 @@ mod batch_prefetch;
 mod derivation;
 mod environment;
 mod fork_map;
+mod idle;
 mod index;
 mod indexes;
 mod package_source;
@@ -472,6 +473,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             Ok(conflicts) => {
                                 for (affected, incompatibility) in conflicts {
+                                    if let Some(plan) = self.index.plan() {
+                                        plan.note_conflict();
+                                    }
                                     // Conflict tracking: If there was a conflict, track affected and
                                     // culprit for all root cause incompatibilities
                                     state.record_conflict(affected, None, &incompatibility);
@@ -2310,12 +2314,22 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         provider: Arc<Provider>,
         request_stream: Receiver<Request>,
     ) -> Result<(), ResolveError> {
-        let mut response_stream = ReceiverStream::new(request_stream)
-            .map(|request| self.process_request(request, &*provider).boxed_local())
-            // Allow as many futures as possible to start in the background.
-            // Backpressure is provided by at a more granular level by `DistributionDatabase`
-            // and `SourceDispatch`, as well as the bounded request channel.
-            .buffer_unordered(usize::MAX);
+        let process = |request| self.process_request(request, &*provider).boxed_local();
+        let inbox;
+        let mut response_stream = if let Some(plan) = self.index.plan() {
+            inbox = idle::Inbox::default();
+            idle::stream(request_stream, &process, &self.index, plan, &inbox)
+                .boxed_local()
+                .left_stream()
+        } else {
+            ReceiverStream::new(request_stream)
+                .map(process)
+                // Allow as many futures as possible to start in the background.
+                // Backpressure is provided by `DistributionDatabase` and
+                // `SourceDispatch`, as well as the bounded request channel.
+                .buffer_unordered(usize::MAX)
+                .right_stream()
+        };
 
         while let Some(response) = response_stream.next().await {
             match response? {

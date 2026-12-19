@@ -864,6 +864,12 @@ impl EnvVars {
     pub const UV_INTERNAL__TEST_AVAILABLE_VERSION_CUTOFF: &'static str =
         "UV_INTERNAL__TEST_AVAILABLE_VERSION_CUTOFF";
 
+    /// Set to `1` to permit speculative index requests for previously locked PyPI
+    /// package names after a conflict. This can disclose names from dependencies
+    /// that are no longer required. Use only with public registry fixtures.
+    #[attr_hidden]
+    pub const UV_INTERNAL__PREFETCH_LOCKED_PYPI: &'static str = "UV_INTERNAL__PREFETCH_LOCKED_PYPI";
+
     /// Path to system-level configuration directory on Unix systems.
     #[attr_added_in("0.4.26")]
     pub const XDG_CONFIG_DIRS: &'static str = "XDG_CONFIG_DIRS";

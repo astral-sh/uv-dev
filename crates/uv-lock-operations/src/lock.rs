@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tracing::debug;
 
 use uv_cache::{Cache, Refresh};
@@ -13,7 +13,7 @@ use uv_configuration::{
 use uv_dispatch::{BuildDispatch, UniversalState};
 use uv_distribution::{DistributionDatabase, FirstPartyPackages, LoweredExtraBuildDependencies};
 use uv_distribution_types::{
-    HashOutput, NameRequirementSpecification, RequiresPython, ResolutionRecorder,
+    HashOutput, IndexUrl, NameRequirementSpecification, RequiresPython, ResolutionRecorder,
     UnresolvedRequirementSpecification,
 };
 use uv_git::ResolvedRepositoryReference;
@@ -1045,6 +1045,34 @@ async fn do_lock(
                 LockTarget::Script(_) => None,
             };
 
+            let index_with_hints = if upgrade.is_none() || recorder.is_some() {
+                None
+            } else {
+                state.index().with_upgrade_hints(&concurrency.downloads_semaphore, || {
+                    let locations = client.index_locations();
+                    let mut indexes = locations.indexes();
+                    if options.torch_backend.is_some()
+                        || locations.explicit_indexes().next().is_some()
+                        || locations.proxy_indexes().next().is_some()
+                        || locations.flat_indexes().next().is_some()
+                        || !matches!(indexes.next().map(|index| index.url()), Some(IndexUrl::Pypi(_)))
+                        || indexes.next().is_some()
+                    {
+                        return Vec::new();
+                    }
+                    match existing_lock.as_ref() {
+                        Some(
+                            ValidatedLock::Versions(lock, _)
+                            | ValidatedLock::Preferable(lock, _)
+                            | ValidatedLock::Unusable(lock, LockMismatchReason::Upgrade),
+                        ) => locked_order(lock),
+                        Some(ValidatedLock::Satisfies(_) | ValidatedLock::Unusable(..)) | None => {
+                            Vec::new()
+                        }
+                    }
+                })
+            };
+
             // Resolve the requirements.
             let resolution = uv_resolve_operations::resolve(
                 member_requirements
@@ -1085,7 +1113,7 @@ async fn do_lock(
                 conflicts.clone(),
                 &client,
                 &flat_index,
-                state.index(),
+                index_with_hints.as_ref().unwrap_or(state.index()),
                 &build_dispatch,
                 concurrency,
                 options,
@@ -1170,4 +1198,40 @@ async fn do_lock(
             }
         }
     }
+}
+
+/// Walk the previous lock in breadth-first order. A page is useful when any
+/// version or extra is selected, so take the union of their outgoing edges.
+fn locked_order(lock: &Lock) -> Vec<PackageName> {
+    let mut edges = FxHashMap::<_, Vec<_>>::default();
+    let mut seen = FxHashSet::default();
+    let mut queue = Vec::with_capacity(lock.packages().len());
+    for package in lock.packages() {
+        // Starting from every non-PyPI name also excludes ambiguous names from
+        // the hints if the lock has multiple sources for the same name.
+        if !package.is_from_pypi_registry() && seen.insert(package.name()) {
+            queue.push(package.name());
+        }
+        edges.entry(package.name()).or_default().extend(
+            package
+                .dependencies()
+                .iter()
+                .chain(package.optional_dependencies().values().flatten())
+                .chain(package.resolved_dependency_groups().values().flatten())
+                .map(|dependency| dependency.package_name()),
+        );
+    }
+    let roots = queue.len();
+    let mut cursor = 0;
+    while let Some(name) = queue.get(cursor) {
+        if let Some(dependencies) = edges.remove(name) {
+            for dependency in dependencies {
+                if edges.contains_key(dependency) && seen.insert(dependency) {
+                    queue.push(dependency);
+                }
+            }
+        }
+        cursor += 1;
+    }
+    queue.into_iter().skip(roots).cloned().collect()
 }
