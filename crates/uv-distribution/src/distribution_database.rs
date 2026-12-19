@@ -1864,6 +1864,12 @@ impl<'a> ManagedClient<'a> {
         self.unmanaged.connectivity().is_offline()
     }
 
+    /// Check for spare capacity before starting an optional metadata read.
+    /// Leave a permit for the next demand. The read still takes the normal permit.
+    pub fn has_spare_capacity(&self) -> bool {
+        self.control.available_permits() >= 2
+    }
+
     /// Return the indexes configured for the underlying registry client.
     pub fn index_locations(&self) -> &IndexLocations {
         self.unmanaged.index_locations()

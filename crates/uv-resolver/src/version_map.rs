@@ -369,6 +369,38 @@ impl<'a> VersionMapDistHandle<'a> {
         }
     }
 
+    /// Materialize an optional prediction without recording a lazy proxy error
+    /// or warning about files the solver may never consider.
+    pub(crate) fn for_prediction(&self, version: &Version) -> Option<&'a PrioritizedDist> {
+        let VersionMapDistHandleInner::Lazy { lazy, dist } = self.inner else {
+            return None;
+        };
+        if lazy.index_route.is_proxied()
+            || dist.flat.is_some()
+            || !lazy.hasher.allows_package(&lazy.package_name, version)
+        {
+            return None;
+        }
+        let simple = dist.simple.as_ref()?;
+        let datum = lazy.simple_metadata.datum(simple.datum_index)?;
+        // Inlined metadata requires no fetch. For byte-heavy releases with many
+        // wheels, wait for demand before materializing all the file descriptors.
+        if datum.metadata.is_some() || datum.files.wheels.len() != 1 {
+            return None;
+        }
+        if lazy.included_version_cutoff.is_some()
+            && datum
+                .files
+                .wheels
+                .iter()
+                .chain(datum.files.source_dists.iter())
+                .any(|file| file.upload_time_utc_ms().is_none())
+        {
+            return None;
+        }
+        self.prioritized_dist()
+    }
+
     /// Returns a prioritized distribution from this handle.
     pub(crate) fn prioritized_dist(&self) -> Option<&'a PrioritizedDist> {
         match self.inner {

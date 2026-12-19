@@ -1,4 +1,5 @@
 use std::cmp::min;
+use std::iter::{once, once_with};
 use std::sync::Arc;
 
 use itertools::Itertools;
@@ -10,10 +11,11 @@ use uv_resolver_types::PackageNodeKind;
 use crate::candidate_selector::CandidateSelector;
 use crate::prioritized_distribution::CompatibleDist;
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
+use crate::resolver::lookahead::Trigger;
 use crate::resolver::requests::{MetadataRequest, MetadataRequests};
 use crate::version_map::VersionMap;
 use crate::{PythonRequirement, ResolveError, ResolverEnvironment, VersionsResponse};
-use uv_distribution_types::{IndexCapabilities, IndexMetadata};
+use uv_distribution_types::{BuiltDist, Dist, IndexCapabilities, IndexMetadata};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pep508::MarkerTree;
@@ -45,6 +47,7 @@ pub(crate) struct BatchPrefetcher {
     // Types to determine whether we need to prefetch.
     tried_versions: FxHashMap<PackageName, FxHashSet<Version>>,
     last_prefetch: FxHashMap<PackageName, usize>,
+    refill_on: FxHashMap<PackageName, Version>,
     // Types to execute the prefetch.
     prefetch_runner: BatchPrefetcherRunner,
 }
@@ -64,6 +67,7 @@ impl BatchPrefetcher {
         Self {
             tried_versions: FxHashMap::default(),
             last_prefetch: FxHashMap::default(),
+            refill_on: FxHashMap::default(),
             prefetch_runner: BatchPrefetcherRunner {
                 capabilities,
                 requests,
@@ -94,9 +98,24 @@ impl BatchPrefetcher {
 
         let (num_tried, do_prefetch) = self.should_prefetch(next);
         if !do_prefetch {
-            return Ok(());
+            // Start once we see a second choice in search order. In particular, thawing
+            // an old lock preference to the latest release is no signal of a walk.
+            let refill = match num_tried {
+                1 => self.tried_versions[name].iter().any(|previous| {
+                    if selector.use_highest_version(name, env) {
+                        version < previous
+                    } else {
+                        version > previous
+                    }
+                }),
+                // At 40 the batches start to overlap on their own.
+                2..40 => self.refill_on.get(name) == Some(version),
+                _ => false,
+            };
+            if !refill {
+                return Ok(());
+            }
         }
-        let total_prefetch = min(num_tried, 50);
 
         // This is immediate, we already fetched the version map.
         let versions_response = self
@@ -105,23 +124,48 @@ impl BatchPrefetcher {
             .request_package(name, index)?
             .wait();
 
-        let phase = BatchPrefetchStrategy::Compatible {
-            compatible: current_range.clone(),
-            previous: version.clone(),
+        let trigger = if do_prefetch {
+            let phase = BatchPrefetchStrategy::Compatible {
+                compatible: current_range.clone(),
+                previous: version.clone(),
+            };
+            self.last_prefetch.insert(name.clone(), num_tried);
+            self.prefetch_runner.send_prefetch(
+                name,
+                unchangeable_constraints,
+                min(num_tried, 50),
+                &versions_response,
+                phase,
+                python_requirement,
+                selector,
+                env,
+            )?
+        } else {
+            Self::next_prediction(
+                &versions_response,
+                version,
+                current_range,
+                unchangeable_constraints,
+                python_requirement,
+                selector.use_highest_version(name, env),
+            )
+            .and_then(|(version, dist)| {
+                let trigger = if num_tried == 1 {
+                    Trigger::SecondChoice
+                } else {
+                    Trigger::Refill
+                };
+                self.prefetch_runner
+                    .requests
+                    .predict(dist, trigger)
+                    .then_some(version)
+            })
         };
-
-        self.last_prefetch.insert(name.clone(), num_tried);
-
-        self.prefetch_runner.send_prefetch(
-            name,
-            unchangeable_constraints,
-            total_prefetch,
-            &versions_response,
-            phase,
-            python_requirement,
-            selector,
-            env,
-        )?;
+        if let Some(trigger) = trigger {
+            self.refill_on.insert(name.clone(), trigger);
+        } else {
+            self.refill_on.remove(name);
+        }
 
         Ok(())
     }
@@ -184,6 +228,79 @@ impl BatchPrefetcher {
             .join(", ");
         debug!("Tried {total_versions} versions: {counts}");
     }
+
+    /// Predict one more release when demand reaches the end of a batch. The
+    /// next batch can then start without waiting for its first download.
+    fn next_prediction(
+        response: &VersionsResponse,
+        version: &Version,
+        current_range: &Range<Version>,
+        unchanging: Option<&Term<Range<Version>>>,
+        python_requirement: &PythonRequirement,
+        highest: bool,
+    ) -> Option<(Version, Dist)> {
+        let VersionsResponse::Found(maps) = response else {
+            return None;
+        };
+        let [map] = maps.as_slice() else {
+            return None;
+        };
+        let after = if highest {
+            Range::strictly_lower_than(version.clone())
+        } else {
+            Range::strictly_higher_than(version.clone())
+        };
+        // An exact pin can move with each release of its parent.
+        let compatible = once(after.intersection(current_range));
+        let fallback = once_with(move || match unchanging {
+            Some(Term::Positive(root)) => after.intersection(root),
+            Some(Term::Negative(root)) => after.difference(root),
+            None => after,
+        });
+        for range in compatible.chain(fallback) {
+            if range.bounding_range().is_none() {
+                continue;
+            }
+            let mut candidates = map.iter(&range);
+            // Bound speculative search even on fragmented ranges.
+            for _ in 0..8 {
+                let next = if highest {
+                    candidates.next_back()
+                } else {
+                    candidates.next()
+                };
+                let Some((version, handle)) = next else {
+                    break;
+                };
+                if version.any_prerelease() || !range.contains(version) {
+                    continue;
+                }
+                let prioritized = handle.for_prediction(version)?;
+                // A whole-release yank can create a gap in a lockstep walk.
+                // Look past releases that need no metadata to reject.
+                let Some(dist) = prioritized.get() else {
+                    continue;
+                };
+                let CompatibleDist::CompatibleWheel { wheel, .. } = &dist else {
+                    return None;
+                };
+                if wheel.filename.variant().is_some()
+                    || wheel.file.dist_info_metadata.as_ref()?.is_empty()
+                    || wheel.file.hashes.is_empty()
+                    || !satisfies_python(&dist, python_requirement)
+                    || !matches!(
+                        wheel.file.location.to_url().ok()?.scheme(),
+                        "http" | "https"
+                    )
+                {
+                    return None;
+                }
+                let prediction = Dist::Built(BuiltDist::Registry(prioritized.built_dist()?));
+                return Some((version.clone(), prediction));
+            }
+        }
+        None
+    }
 }
 
 impl BatchPrefetcherRunner {
@@ -199,13 +316,14 @@ impl BatchPrefetcherRunner {
         python_requirement: &PythonRequirement,
         selector: &CandidateSelector,
         env: &ResolverEnvironment,
-    ) -> Result<(), ResolveError> {
+    ) -> Result<Option<Version>, ResolveError> {
         let VersionsResponse::Found(version_map) = &**versions_response else {
-            return Ok(());
+            return Ok(None);
         };
 
         let mut prefetch_count = 0;
-        for _ in 0..total_prefetch {
+        let mut trigger = None;
+        for slot in 0..total_prefetch {
             let candidate = match phase {
                 BatchPrefetchStrategy::Compatible {
                     compatible,
@@ -277,7 +395,7 @@ impl BatchPrefetcherRunner {
                 || self.capabilities.supports_range_requests(&wheel.index))
             {
                 debug!("Abandoning prefetch for {wheel} due to missing registry capabilities");
-                return Ok(());
+                return Ok(None);
             }
 
             // Avoid prefetching for distributions that don't satisfy the Python requirement.
@@ -297,6 +415,9 @@ impl BatchPrefetcherRunner {
                 dist
             );
             prefetch_count += 1;
+            if total_prefetch < 40 && slot + 1 == total_prefetch {
+                trigger = Some(candidate.version().clone());
+            }
 
             self.requests
                 .enqueue_metadata(MetadataRequest::Resolved(dist))?;
@@ -308,7 +429,7 @@ impl BatchPrefetcherRunner {
             _ => debug!("Prefetched {prefetch_count} `{name}` versions"),
         }
 
-        Ok(())
+        Ok(trigger)
     }
 }
 

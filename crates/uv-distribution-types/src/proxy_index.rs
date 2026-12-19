@@ -353,8 +353,7 @@ impl IndexRoute {
     }
 
     /// Return whether this index is routed through a configured proxy.
-    #[cfg(test)]
-    fn is_proxied(&self) -> bool {
+    pub fn is_proxied(&self) -> bool {
         self.proxy.is_some()
     }
 

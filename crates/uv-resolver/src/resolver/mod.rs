@@ -79,6 +79,7 @@ pub(crate) use crate::resolver::fork_map::{ForkMap, ForkSet};
 pub use crate::resolver::index::InMemoryIndex;
 use crate::resolver::index::ParsedVariantsJsonResponse;
 use crate::resolver::indexes::Indexes;
+use crate::resolver::lookahead::{Lookahead, Trigger};
 use crate::resolver::package_source::PackageSource;
 pub use crate::resolver::provider::{
     DefaultResolverProvider, MetadataResponse, PackageVersionsResult, ResolverProvider,
@@ -109,6 +110,7 @@ mod environment;
 mod fork_map;
 mod index;
 mod indexes;
+mod lookahead;
 mod package_source;
 mod provider;
 mod reporter;
@@ -336,7 +338,11 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
             MetadataRequests::new(state.index.clone(), request_sink, state.recorder.clone());
 
         // Run the fetcher.
-        let requests_fut = state.clone().fetch(provider.clone(), request_stream).fuse();
+        let lookahead = Lookahead::new();
+        let requests_fut = state
+            .clone()
+            .fetch(provider.clone(), request_stream, &lookahead)
+            .fuse();
 
         // Spawn the PubGrub solver on a dedicated thread.
         let solver = state.clone();
@@ -351,7 +357,11 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
             })
             .unwrap();
 
-        let resolve_fut = async move { rx.await.map_err(|_| ResolveError::ChannelClosed) };
+        let resolve_fut = async {
+            let result = rx.await;
+            lookahead.close();
+            result.map_err(|_| ResolveError::ChannelClosed)
+        };
 
         // Wait for both to complete.
         let ((), resolution) = tokio::try_join!(requests_fut, resolve_fut)?;
@@ -2303,9 +2313,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         self: Arc<Self>,
         provider: Arc<Provider>,
         request_stream: Receiver<Request>,
+        lookahead: &Lookahead,
     ) -> Result<(), ResolveError> {
         let mut response_stream = ReceiverStream::new(request_stream)
-            .map(|request| self.process_request(request, &*provider).boxed_local())
+            .map(|request| {
+                self.process_request(request, &*provider, lookahead)
+                    .boxed_local()
+            })
             // Allow as many futures as possible to start in the background.
             // Backpressure is provided by at a more granular level by `DistributionDatabase`
             // and `SourceDispatch`, as well as the bounded request channel.
@@ -2369,6 +2383,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         &self,
         request: Request,
         provider: &Provider,
+        lookahead: &Lookahead,
     ) -> Result<Option<Response>, ResolveError> {
         match request {
             // TODO(konsti): This read stands in for a request to evaluate arbitrary providers
@@ -2444,6 +2459,20 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             }
 
             // Fetch distribution metadata from the distribution database.
+            Request::Predict(dist, trigger) => {
+                if !self.dependency_mode.is_transitive() || !provider.may_predict_metadata() {
+                    return Ok(None);
+                }
+                if self
+                    .index
+                    .distributions()
+                    .get_registered(dist.distribution_id())
+                    .is_none()
+                {
+                    lookahead.prefetch(provider, dist, trigger).boxed_local().await;
+                }
+                Ok(None)
+            }
             Request::Dist(dist) => {
                 if let Some(version) = dist.version() {
                     if let Some(index) = dist.index() {
@@ -2492,10 +2521,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     }
                 }
 
-                let metadata = provider
-                    .get_or_build_wheel_metadata(&dist)
-                    .boxed_local()
-                    .await?;
+                let metadata = lookahead.get(provider, &dist).boxed_local().await?;
 
                 if let MetadataResponse::Found(metadata) = &metadata {
                     if &metadata.metadata.name != dist.name() {
@@ -2670,10 +2696,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                     let response = match dist {
                         ResolvedDist::Installable { dist, .. } => {
-                            let metadata = provider
-                                .get_or_build_wheel_metadata(&dist)
-                                .boxed_local()
-                                .await?;
+                            let metadata = lookahead.get(provider, &dist).boxed_local().await?;
 
                             Response::Dist {
                                 dist: (*dist).clone(),
@@ -3669,6 +3692,8 @@ pub(crate) enum Request {
     Package(PackageName, Option<IndexMetadata>),
     /// A request to fetch the metadata for a built or source distribution.
     Dist(Dist),
+    /// An optional sidecar read without a registered consumer.
+    Predict(Dist, Trigger),
     /// A request to fetch the metadata from an already-installed distribution.
     Installed(InstalledDist),
     /// A request to fetch variant metadata for a selected version.
@@ -3724,6 +3749,9 @@ impl Display for Request {
         match self {
             Self::Package(package_name, _) => {
                 write!(f, "Versions {package_name}")
+            }
+            Self::Predict(dist, _) => {
+                write!(f, "Predict metadata `{dist}`")
             }
             Self::Dist(dist) => {
                 write!(f, "Metadata `{dist}`")

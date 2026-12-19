@@ -378,6 +378,120 @@ fn empty_ssl_cert_file_lock() -> Result<()> {
     Ok(())
 }
 
+/// Fetch five sidecars before an ordinary batch can start. Version 3 must promote
+/// an in-flight success, version 2 must retry a failed prediction, and version 1
+/// must remain unclaimed. Each response after the first waits for the next GET,
+/// so issuing a request after its result is needed would block the solve.
+#[test]
+#[cfg(feature = "test-python")]
+fn metadata_lookahead_promotes_only_requested_successes() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let filename = |version| format!("choice-{version}.0-py3-none-any.whl");
+    let metadata = |version| {
+        let requires = if version > 2 {
+            "Requires-Python: >=4\n"
+        } else {
+            ""
+        };
+        format!("Metadata-Version: 2.3\nName: choice\nVersion: {version}.0\n{requires}\n")
+    };
+    let mut files: Vec<_> = (1..=5)
+        .map(|version| {
+            let filename = filename(version);
+            json!({
+                "filename": filename,
+                "url": format!("/{filename}"),
+                "hashes": {"sha256": hex::encode(Sha256::digest(&filename))},
+                "core-metadata": {"sha256": hex::encode(Sha256::digest(metadata(version)))},
+            })
+        })
+        .collect();
+    // Predicting past a fully yanked release requires no request for its metadata.
+    let yanked = "choice-3.5-py3-none-any.whl";
+    files.push(json!({
+        "filename": yanked,
+        "url": format!("/{yanked}"),
+        "hashes": {},
+        "yanked": true,
+    }));
+    let simple = json!({"name": "choice", "files": files}).to_string();
+    let counts = Arc::new(<[AtomicUsize; 5]>::default());
+    let observed = counts.clone();
+    let gates: Arc<[tokio::sync::Notify; 5]> = Arc::default();
+    let timeouts = Arc::new(AtomicUsize::new(0));
+    let observed_timeouts = timeouts.clone();
+    let (server, _guard) = streaming_server(move |request| {
+        let path = request.uri().path();
+        if path == "/choice/" {
+            return hyper::Response::builder()
+                .header(CONTENT_TYPE, "application/vnd.pypi.simple.v1+json")
+                .body(http_body_util::Full::new(Bytes::from(simple.clone())).boxed());
+        }
+        let Some(version) = path
+            .strip_prefix("/choice-")
+            .and_then(|path| path.strip_suffix(".0-py3-none-any.whl.metadata"))
+            .and_then(|version| version.parse::<usize>().ok())
+            .filter(|version| (1..=5).contains(version))
+        else {
+            return hyper::Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(http_body_util::Full::new(Bytes::new()).boxed());
+        };
+        if version < 5 {
+            gates[version].notify_one();
+        }
+        let attempt = observed[version - 1].fetch_add(1, Ordering::SeqCst);
+        if version == 2 && attempt == 0 {
+            return hyper::Response::builder()
+                .status(StatusCode::BAD_REQUEST)
+                .body(http_body_util::Full::new(Bytes::new()).boxed());
+        }
+
+        let (send, recv) = tokio::sync::mpsc::channel(1);
+        let gates = gates.clone();
+        let timeouts = observed_timeouts.clone();
+        let data = Bytes::from(metadata(version));
+        tokio::spawn(async move {
+            if version < 5
+                && tokio::time::timeout(Duration::from_secs(10), gates[version - 1].notified())
+                    .await
+                    .is_err()
+            {
+                timeouts.fetch_add(1, Ordering::SeqCst);
+            }
+            let _ = send.send(Ok(Frame::data(data))).await;
+        });
+        hyper::Response::builder()
+            .header("Cache-Control", "no-store")
+            .body(StreamBody::new(ReceiverStream::new(recv)).boxed())
+    });
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("choice\n")?;
+    uv_snapshot!(context.filters(), context
+        .pip_compile()
+        .arg("requirements.in")
+        .arg("--default-index")
+        .arg(server)
+        .arg("--no-header")
+        .arg("--no-annotate")
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env(EnvVars::UV_CONCURRENT_DOWNLOADS, "4")
+        .env(EnvVars::UV_HTTP_TIMEOUT, "60"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    choice==2.0
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    let requests = counts.each_ref().map(|count| count.load(Ordering::SeqCst));
+    assert_eq!(requests, [1, 2, 1, 1, 1]);
+    assert_eq!(timeouts.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
 /// Invalid explicit certificate files disable the default trust roots rather than being ignored.
 #[tokio::test]
 async fn invalid_ssl_cert_file_warns_default_roots_are_disabled() {
