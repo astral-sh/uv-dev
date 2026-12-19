@@ -8408,6 +8408,63 @@ fn invalid_metadata_backtrack() -> Result<()> {
     Ok(())
 }
 
+/// Five releases with invalid metadata still count towards the first prefetch batch.
+#[tokio::test]
+async fn prefetch_after_unavailable_metadata() -> Result<()> {
+    use std::fmt::Write;
+
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+
+    // Releases 7 through 3 are unavailable. The solver accepts release 2 and
+    // should also fetch release 1 as part of the batch triggered by that choice.
+    let mut page = String::new();
+    for version in 1..=7 {
+        let file = format!("ladder-{version}-py3-none-any.whl");
+        writeln!(
+            page,
+            "<a href=\"/{file}\" data-core-metadata=\"true\">{file}</a>"
+        )?;
+        let invalid = if version >= 3 {
+            "Requires-Dist: >=\n"
+        } else {
+            ""
+        };
+        let metadata =
+            format!("Metadata-Version: 2.3\nName: ladder\nVersion: {version}\n{invalid}\n");
+        Mock::given(method("GET"))
+            .and(path(format!("/{file}.metadata")))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(metadata, "text/plain"))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/simple/ladder/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(page, "text/html"))
+        .mount(&server)
+        .await;
+
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("ladder")?;
+    let result = context
+        .pip_compile()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .arg("requirements.in")
+        .arg("--no-header")
+        .arg("--no-annotate")
+        .arg("--index-url")
+        .arg(format!("{}/simple", server.uri()))
+        .assert()
+        .success();
+    let requirements = String::from_utf8_lossy(&result.get_output().stdout);
+    insta::assert_snapshot!(requirements.trim_end(), @"ladder==2");
+    server.verify().await;
+    Ok(())
+}
+
 /// Resolve nested `-r` requirements files with relative paths.
 #[test]
 fn compile_relative_subfile() -> Result<()> {
