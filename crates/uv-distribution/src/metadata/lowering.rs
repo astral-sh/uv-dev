@@ -1052,9 +1052,13 @@ fn path_source(
         if package == Some(true) {
             return Err(LoweringError::PackagedFile(url.to_string()));
         }
+        let ext = DistExtension::from_path(&install_path)
+            .map_err(|err| ParsedUrlError::MissingExtensionPath(path.to_path_buf(), err))?;
+        if package == Some(false) {
+            Source::warn_ignored_archive_package(&url);
+        }
         Ok(RequirementSource::Path {
-            ext: DistExtension::from_path(&install_path)
-                .map_err(|err| ParsedUrlError::MissingExtensionPath(path.to_path_buf(), err))?,
+            ext,
             install_path: install_path.into_boxed_path(),
             url,
         })

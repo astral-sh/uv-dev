@@ -38,6 +38,7 @@ use uv_pypi_types::{
 use uv_redacted::SafeUrl;
 use uv_redacted::policy::Raw;
 use uv_toml::deserialize_unique_map;
+use uv_warnings::warn_user_once;
 
 use crate::DefaultGroupsError;
 
@@ -1763,6 +1764,13 @@ impl uv_errors::Hinted for SourceError {
 }
 
 impl Source {
+    /// Warn that a local archive source cannot be made virtual with `package = false`.
+    pub fn warn_ignored_archive_package(url: &SafeUrl) {
+        warn_user_once!(
+            "Ignoring `package = false` for archive source `{url}`. Only local directories can be virtual dependencies"
+        );
+    }
+
     pub fn from_requirement(
         name: &PackageName,
         source: RequirementSource,
