@@ -555,6 +555,109 @@ fn check_metadata_lookahead(warm_prefix: bool) -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[cfg(feature = "test-python")]
+fn metadata_window_refills_without_changing_the_selected_version() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let filename = |version| format!("window-{version}.0-py3-none-any.whl");
+    let metadata = |version| {
+        let requires = if version > 6 {
+            "Requires-Python: >=4\n"
+        } else {
+            ""
+        };
+        format!("Metadata-Version: 2.3\nName: window\nVersion: {version}.0\n{requires}\n")
+    };
+    let files: Vec<_> = (1..=8)
+        .map(|version| {
+            let filename = filename(version);
+            json!({
+                "filename": filename,
+                "url": format!("/{filename}"),
+                "hashes": {"sha256": hex::encode(Sha256::digest(&filename))},
+                "core-metadata": {"sha256": hex::encode(Sha256::digest(metadata(version)))},
+            })
+        })
+        .collect();
+    let simple = json!({"name": "window", "files": files}).to_string();
+    let counts = Arc::new(<[AtomicUsize; 8]>::default());
+    let observed = counts.clone();
+    let (started, seen) = tokio::sync::watch::channel([false; 4]);
+    let timeouts = Arc::new(AtomicUsize::new(0));
+    let observed_timeouts = timeouts.clone();
+    let (server, _guard) = streaming_server(move |request| {
+        let path = request.uri().path();
+        if path == "/window/" {
+            return hyper::Response::builder()
+                .header(CONTENT_TYPE, "application/vnd.pypi.simple.v1+json")
+                .body(http_body_util::Full::new(Bytes::from(simple.clone())).boxed());
+        }
+        let Some(version) = path
+            .strip_prefix("/window-")
+            .and_then(|path| path.strip_suffix(".0-py3-none-any.whl.metadata"))
+            .and_then(|version| version.parse::<usize>().ok())
+            .filter(|version| (1..=8).contains(version))
+        else {
+            return hyper::Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(http_body_util::Full::new(Bytes::new()).boxed());
+        };
+        observed[version - 1].fetch_add(1, Ordering::SeqCst);
+        if (2..=5).contains(&version) {
+            started.send_modify(|seen| seen[version - 2] = true);
+        }
+
+        let (send, recv) = tokio::sync::mpsc::channel(1);
+        let mut seen = seen.clone();
+        let timeouts = observed_timeouts.clone();
+        let data = Bytes::from(metadata(version));
+        tokio::spawn(async move {
+            // The second choice waits for its second successor. The compatible
+            // third choice waits for all four successors, none of which is needed.
+            let ready = seen.wait_for(|seen| match version {
+                7 => seen[3],
+                6 => *seen == [true; 4],
+                _ => true,
+            });
+            if tokio::time::timeout(Duration::from_secs(10), ready)
+                .await
+                .is_err()
+            {
+                timeouts.fetch_add(1, Ordering::SeqCst);
+            }
+            let _ = send.send(Ok(Frame::data(data))).await;
+        });
+        hyper::Response::builder()
+            .header("Cache-Control", "no-store")
+            .body(StreamBody::new(ReceiverStream::new(recv)).boxed())
+    });
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("window\n")?;
+    uv_snapshot!(context.filters(), context
+        .pip_compile()
+        .arg("requirements.in")
+        .arg("--default-index")
+        .arg(server)
+        .arg("--no-header")
+        .arg("--no-annotate")
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env(EnvVars::UV_CONCURRENT_DOWNLOADS, "8")
+        .env(EnvVars::UV_HTTP_TIMEOUT, "60"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    window==6.0
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    let requests = counts.each_ref().map(|count| count.load(Ordering::SeqCst));
+    assert_eq!(requests, [0, 1, 1, 1, 1, 1, 1, 1]);
+    assert_eq!(timeouts.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
 /// Invalid explicit certificate files disable the default trust roots rather than being ignored.
 #[tokio::test]
 async fn invalid_ssl_cert_file_warns_default_roots_are_disabled() {

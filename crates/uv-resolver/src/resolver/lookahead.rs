@@ -19,6 +19,7 @@ type Predictions = FxHashMap<DistributionId, Prediction>;
 pub(crate) enum Trigger {
     Startup,
     Refill,
+    Further,
 }
 
 /// Metadata that has no registered consumer yet. A normal request can claim a receiver
@@ -54,6 +55,8 @@ impl Lookahead {
             // prediction budget. Reserve two places for walks already in progress.
             let limit = match trigger {
                 Trigger::Startup => Self::MAX_UNCLAIMED - 2,
+                // Leave four spaces for immediate successors and refills.
+                Trigger::Further => Self::MAX_UNCLAIMED - 4,
                 Trigger::Refill => Self::MAX_UNCLAIMED,
             };
             if predictions.len() >= limit {

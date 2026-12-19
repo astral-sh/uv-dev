@@ -1,5 +1,5 @@
 use std::cmp::min;
-use std::iter::{once, once_with};
+use std::iter::{from_fn, once, once_with};
 use std::sync::Arc;
 
 use itertools::Itertools;
@@ -13,10 +13,10 @@ use crate::prioritized_distribution::CompatibleDist;
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
 use crate::resolver::lookahead::Trigger;
 use crate::resolver::requests::{MetadataRequest, MetadataRequests};
-use crate::version_map::VersionMap;
+use crate::version_map::{VersionMap, VersionMapDistHandle};
 use crate::{PythonRequirement, ResolveError, ResolverEnvironment, VersionsResponse};
 use uv_client::SidecarObserver;
-use uv_distribution_types::{BuiltDist, Dist, IndexCapabilities, IndexMetadata};
+use uv_distribution_types::{BuiltDist, Dist, IndexCapabilities, IndexMetadata, Name};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pep508::MarkerTree;
@@ -145,16 +145,15 @@ impl BatchPrefetcher {
                 if !downloads.contains(name, map.index()?) {
                     return None;
                 }
-                let (version, dist) = Self::next_prediction(
+                self.prefetch_runner.predict_window(
                     map,
                     version,
                     current_range,
                     unchangeable_constraints,
                     python_requirement,
                     highest,
-                )?;
-                trace!("Offering sidecar prediction for: {name}=={version}");
-                requests.predict(dist, trigger).then_some(version)
+                    trigger,
+                )
             })
         };
         if let Some(trigger) = trigger {
@@ -250,17 +249,21 @@ impl BatchPrefetcher {
         });
         advancing.then_some(Trigger::Startup)
     }
+}
 
-    /// Predict one more release when demand reaches the end of a batch. The
-    /// next batch can then start without waiting for its first download.
-    fn next_prediction(
+impl BatchPrefetcherRunner {
+    /// Fill a short window in the first range that yields a sidecar. Refill
+    /// on demand for the nearest prediction, even if further reads were denied.
+    fn predict_window(
+        &self,
         map: &VersionMap,
         version: &Version,
         current_range: &Range<Version>,
         unchanging: Option<&Term<Range<Version>>>,
         python_requirement: &PythonRequirement,
         highest: bool,
-    ) -> Option<(Version, Dist)> {
+        trigger: Trigger,
+    ) -> Option<Version> {
         let after = if highest {
             Range::strictly_lower_than(version.clone())
         } else {
@@ -273,53 +276,44 @@ impl BatchPrefetcher {
             Some(Term::Negative(root)) => after.difference(root),
             None => after,
         });
+        // Limit overfetch on the first retry. A refill may look one release further.
+        let width = if matches!(trigger, Trigger::Startup) {
+            3
+        } else {
+            4
+        };
+        let mut first = None;
         for range in compatible.chain(fallback) {
             if range.bounding_range().is_none() {
                 continue;
             }
-            let mut candidates = map.iter(&range);
-            // Bound speculative search even on fragmented ranges.
-            for _ in 0..8 {
-                let next = if highest {
-                    candidates.next_back()
-                } else {
-                    candidates.next()
-                };
-                let Some((version, handle)) = next else {
-                    break;
-                };
-                if version.any_prerelease() || !range.contains(version) {
-                    continue;
+            let mut candidates = prediction_candidates(map, &range, highest);
+            for slot in 0..width {
+                match next_sidecar(&mut candidates, python_requirement) {
+                    Ok(Some((version, dist))) => {
+                        let trigger = if slot == 0 {
+                            trigger
+                        } else {
+                            Trigger::Further
+                        };
+                        let name = dist.name();
+                        trace!("Offering sidecar prediction for: {name}=={version}");
+                        if !self.requests.predict(dist, trigger) {
+                            return first;
+                        }
+                        first.get_or_insert_with(|| version.clone());
+                    }
+                    Ok(None) => break,
+                    Err(NeedsDemand) => return first,
                 }
-                let prioritized = handle.for_prediction(version)?;
-                // A whole-release yank can create a gap in a lockstep walk.
-                // Look past releases that need no metadata to reject.
-                let Some(dist) = prioritized.get() else {
-                    continue;
-                };
-                let CompatibleDist::CompatibleWheel { wheel, .. } = &dist else {
-                    return None;
-                };
-                if wheel.filename.variant().is_some()
-                    || wheel.file.dist_info_metadata.as_ref()?.is_empty()
-                    || wheel.file.hashes.is_empty()
-                    || !satisfies_python(&dist, python_requirement)
-                    || !matches!(
-                        wheel.file.location.to_url().ok()?.scheme(),
-                        "http" | "https"
-                    )
-                {
-                    return None;
-                }
-                let prediction = Dist::Built(BuiltDist::Registry(prioritized.built_dist()?));
-                return Some((version.clone(), prediction));
+            }
+            if first.is_some() {
+                break;
             }
         }
-        None
+        first
     }
-}
 
-impl BatchPrefetcherRunner {
     /// Given that the conditions for prefetching are met, find the versions to prefetch and
     /// send the prefetch requests.
     fn send_prefetch(
@@ -447,6 +441,62 @@ impl BatchPrefetcherRunner {
 
         Ok(trigger)
     }
+}
+
+fn prediction_candidates<'a>(
+    map: &'a VersionMap,
+    range: &'a Range<Version>,
+    highest: bool,
+) -> impl Iterator<Item = (&'a Version, VersionMapDistHandle<'a>)> {
+    let mut candidates = map.iter(range);
+    from_fn(move || {
+        if highest {
+            candidates.next_back()
+        } else {
+            candidates.next()
+        }
+    })
+    .take(8)
+    .filter(move |&(version, _)| !version.any_prerelease() && range.contains(version))
+}
+
+/// An unusable release (e.g., all wheels yanked) can be skipped. A release
+/// requiring ordinary sidecar selection ends the prediction in this direction.
+struct NeedsDemand;
+
+fn next_sidecar<'a>(
+    candidates: &mut impl Iterator<Item = (&'a Version, VersionMapDistHandle<'a>)>,
+    python_requirement: &PythonRequirement,
+) -> Result<Option<(&'a Version, Dist)>, NeedsDemand> {
+    for (version, handle) in candidates {
+        let prioritized = handle.for_prediction(version).ok_or(NeedsDemand)?;
+        let Some(dist) = prioritized.get() else {
+            continue;
+        };
+        let CompatibleDist::CompatibleWheel { wheel, .. } = &dist else {
+            return Err(NeedsDemand);
+        };
+        if wheel.filename.variant().is_some()
+            || wheel
+                .file
+                .dist_info_metadata
+                .as_ref()
+                .ok_or(NeedsDemand)?
+                .is_empty()
+            || wheel.file.hashes.is_empty()
+            || !satisfies_python(&dist, python_requirement)
+            || !wheel
+                .file
+                .location
+                .to_url()
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+        {
+            return Err(NeedsDemand);
+        }
+        let wheel = BuiltDist::Registry(prioritized.built_dist().ok_or(NeedsDemand)?);
+        return Ok(Some((version, Dist::Built(wheel))));
+    }
+    Ok(None)
 }
 
 fn satisfies_python(dist: &CompatibleDist, python_requirement: &PythonRequirement) -> bool {
