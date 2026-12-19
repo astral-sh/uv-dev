@@ -43,7 +43,26 @@ def lock(uv):
     return sorted(json.dumps(p, sort_keys=True) for p in packages)
 
 
-def main(uv_repo, pg_repo, out, diagnostic=False):
+PRODUCTION = {
+    "stock": (),
+    "local-base": (),
+    "remove": ("remove",),
+    "settled": ("settled",),
+    "settled-remove": ("settled", "remove-after-settled"),
+    "cache": ("cache",),
+    "combined": ("combined",),
+}
+DIAGNOSTICS = {
+    "counts-base": ("measure-stock",),
+    "counts-settled": (*PRODUCTION["settled-remove"], "measure-settled"),
+    "counts-slot": ("combined", "diagnostic"),
+}
+
+
+def main(uv_repo, pg_repo, out, diagnostic=False, only=None):
+    variants = DIAGNOSTICS if diagnostic else PRODUCTION
+    if only and set(only) - variants.keys():
+        raise ValueError(f"select from {list(variants)}")
     out.mkdir(parents=True, exist_ok=False)
     target = out / "target"
     os.environ["CARGO_TARGET_DIR"] = str(target)
@@ -54,10 +73,7 @@ def main(uv_repo, pg_repo, out, diagnostic=False):
         "uv": UV,
         "pubgrub_local_base": PG,
     }
-    variants = ("stock", "local-base", "cache", "remove", "combined")
-    if diagnostic:
-        variants = ("diagnostic",)
-    for variant in variants:
+    for variant in only or variants:
         work = out / variant
         work.mkdir()
         uv, pg = work / "uv-dev", work / "pubgrub"
@@ -67,21 +83,21 @@ def main(uv_repo, pg_repo, out, diagnostic=False):
         record = dict(common)
         if variant != "stock":
             checkout(pg_repo, pg, PG)
-            if variant != "local-base":
-                name = "combined" if diagnostic else variant
+            record["patches"] = {}
+            for name in variants[variant]:
                 patch = HERE / (name + ".patch")
-                record["patch_sha256"] = hash_file(patch)
+                record["patches"][name] = hash_file(patch)
                 run(pg, "git", "apply", "--check", str(patch))
                 run(pg, "git", "apply", str(patch))
-                if diagnostic:
-                    counters = HERE / "diagnostic.patch"
-                    record["diagnostic_patch_sha256"] = hash_file(counters)
-                    run(pg, "git", "apply", str(counters))
+            record["pubgrub_files"] = {
+                path.name: hash_file(path) for path in (pg / "src/internal").glob("*.rs")
+            }
             for name, folder in LOCAL.items():
                 value = json.dumps(str(pg / folder))
                 cargo += ["--config", f"patch.crates-io.{name}.path={value}"]
-            tests = run(pg, *CARGO, "test", "--workspace", "--all-features", "--locked")
-            (work / "pg-test.txt").write_text(tests)
+            if not diagnostic:
+                tests = run(pg, *CARGO, "test", "--workspace", "--all-features", "--locked")
+                (work / "pg-test.txt").write_text(tests)
 
         metadata_args = ["metadata", "--format-version", "1"]
         if variant == "stock":
@@ -99,17 +115,22 @@ def main(uv_repo, pg_repo, out, diagnostic=False):
                 pending.extend(nodes[node])
         for name, folder in LOCAL.items():
             [p] = [p for p in data["packages"] if p["name"] == name and p["id"] in reachable]
+            version = "0.7.1" if name == "astral-pubgrub" else "0.2.3"
+            if p["version"] != version:
+                raise ValueError(f"{name} resolved to {p['version']}, expected {version}")
             if variant == "stock":
                 if not (p["source"] or "").startswith("registry+"):
                     raise ValueError("baseline has a non-registry crate")
             elif p["source"] or Path(p["manifest_path"]).parent.resolve() != pg / folder:
                 raise ValueError("Cargo did not select the local crate")
             selected[name] = p["id"]
-        if lock(uv) != original_lock:
-            raise ValueError("lock changed beyond the two expected crate origins")
+        record["same_dependency_resolution"] = lock(uv) == original_lock
+        if not record["same_dependency_resolution"]:
+            print("Dependencies changed. Inspect lock.diff before comparing with stock.")
         record["linked"] = selected
         (work / "lock.diff").write_text(run(uv, "git", "diff", "--", "Cargo.lock"))
-        for name in ("uv-resolver", "uv"):
+        record["test_runs"] = not diagnostic
+        for name in (() if diagnostic else ("uv-resolver", "uv")):
             tests = run(uv, *cargo, "test", "--locked", "-p", name)
             (work / (name + "-test.txt")).write_text(tests)
 
@@ -131,4 +152,5 @@ if __name__ == "__main__":
     for arg in ("uv_repo", "pg_repo", "out"):
         parser.add_argument(arg, type=lambda s: Path(s).resolve())
     parser.add_argument("--diagnostic", action="store_true")
+    parser.add_argument("--only", nargs="+", help="Build just the named variants")
     main(**vars(parser.parse_args()))

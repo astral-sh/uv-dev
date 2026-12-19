@@ -1,0 +1,199 @@
+diff --git a/src/internal/core.rs b/src/internal/core.rs
+--- a/src/internal/core.rs
++++ b/src/internal/core.rs
+@@ -10,6 +10,7 @@
+ #[cfg(feature = "unstable-state-api")]
+ use crate::internal::arena::ArenaCheckpoint;
+ use crate::internal::settled::Scan;
++use crate::internal::cost::{Cost, Op};
+ use crate::internal::{
+     Arena, DecisionLevel, HashArena, Id, IncompDpId, Incompatibility, PartialSolution, Relation,
+     SatisfierSearch, SmallVec,
+@@ -88,6 +89,8 @@
+     /// All incompatibilities expressing dependencies, with common dependents merged.
+     merged_dependencies: MergedDependencies<DP::P, IncompDpId<DP>>,
+ 
++    cost: Arc<Cost>,
++
+     /// Partial solution.
+     pub partial_solution: PartialSolution<DP>,
+ 
+@@ -155,6 +158,7 @@
+         Self {
+             root_package,
+             root_version,
++            cost: Arc::clone(&partial_solution.settled.cost),
+             incompatibilities,
+             partial_solution,
+             incompatibility_store,
+@@ -341,6 +345,7 @@
+         self.unit_propagation_buffer.clear();
+         self.unit_propagation_buffer.push(package);
+         while let Some(current_package) = self.unit_propagation_buffer.pop() {
++            self.cost.add(Op::Pops, 1);
+             // Iterate over incompatibilities in reverse order
+             // to evaluate first the newest incompatibilities.
+             let mut conflict_id = None;
+@@ -354,10 +359,13 @@
+                 ids = &ids[ids.len().saturating_sub(n)..];
+             }
+             let mut complete = true;
++            self.cost.add(Op::Rows, 1);
+             for &incompat_id in ids.iter().rev() {
++                self.cost.add(Op::Visits, 1);
+                 if self.partial_solution.is_contradicted(incompat_id) {
+                     continue;
+                 }
++                self.cost.add(Op::Relations, 1);
+                 let current_incompat = &self.incompatibility_store[incompat_id];
+                 match self.partial_solution.relation(current_incompat) {
+                     // If the partial solution satisfies the incompatibility
+@@ -388,7 +396,14 @@
+                         let skip_queue = rejected
+                             || (matches!(scan, Scan::Batch { decided: true, .. })
+                                 && self.partial_solution.settled.contains(package_almost));
+-                        if !skip_queue && !self.unit_propagation_buffer.contains(&package_almost) {
++                        if !skip_queue && {
++                            self.cost.add(Op::QueueChecks, 1);
++                            self.unit_propagation_buffer.iter().all(|&p| {
++                                self.cost.add(Op::QueueComparisons, 1);
++                                p != package_almost
++                            })
++                        } {
++                            self.cost.add(Op::QueuePushes, 1);
+                             self.unit_propagation_buffer.push(package_almost);
+                         }
+                         // Add (not term) to the partial solution with incompat as cause.
+@@ -598,6 +613,8 @@
+                         // dependencies don't read the whole list.
+                         let ids = self.incompatibilities.get_mut(&pkg).unwrap();
+                         let pos = ids.iter().rposition(|id| id == past).unwrap();
++                        self.cost.add(Op::MergeComparisons, ids.len() - pos);
++                        self.cost.add(Op::Moves, ids.len() - pos - 1);
+                         ids.remove(pos);
+                     }
+                     *past = new;
+diff --git a/src/internal/cost.rs b/src/internal/cost.rs
+new file mode 100644
+--- /dev/null
++++ b/src/internal/cost.rs
+@@ -0,0 +1,45 @@
++// SPDX-License-Identifier: MPL-2.0
++
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++macro_rules! operations {
++    ($($op:ident),+) => {
++        #[allow(dead_code)]
++        pub(super) enum Op { $($op),+ }
++        const LABELS: &[&str] = &[$(stringify!($op)),+];
++    };
++}
++
++operations!(
++    Pops,
++    Rows,
++    Visits,
++    Relations,
++    QueueChecks,
++    QueueComparisons,
++    QueuePushes,
++    MergeComparisons,
++    Moves,
++    BitReads,
++    SetCalls,
++    WordWrites,
++    WordInitializations,
++    Resets
++);
++
++#[derive(Debug, Default)]
++pub(super) struct Cost([AtomicUsize; LABELS.len()]);
++
++impl Cost {
++    pub(super) fn add(&self, op: Op, n: usize) {
++        self.0[op as usize].fetch_add(n, Ordering::Relaxed);
++    }
++}
++
++impl Drop for Cost {
++    fn drop(&mut self) {
++        for (k, value) in LABELS.iter().zip(&mut self.0) {
++            eprintln!("PGSCAN2 {k} {}", value.get_mut());
++        }
++    }
++}
+diff --git a/src/internal/mod.rs b/src/internal/mod.rs
+--- a/src/internal/mod.rs
++++ b/src/internal/mod.rs
+@@ -4,6 +4,7 @@
+ 
+ mod arena;
+ mod core;
++mod cost;
+ mod incompatibility;
+ mod partial_solution;
+ mod settled;
+diff --git a/src/internal/settled.rs b/src/internal/settled.rs
+--- a/src/internal/settled.rs
++++ b/src/internal/settled.rs
+@@ -7,6 +7,9 @@
+ //! Independent additions such as proxy clauses dirty their endpoints.
+ //! Forget the certificates on rollback or overlapping batches.
+ 
++use std::sync::Arc;
++
++use super::cost::{Cost, Op};
+ use super::Id;
+ 
+ #[derive(Clone, Copy)]
+@@ -37,6 +40,7 @@
+ 
+ #[derive(Clone, Debug)]
+ pub(super) struct Settled<P> {
++    pub(super) cost: Arc<Cost>,
+     words: Vec<u64>,
+     /// Untouched packages start settled. After a reset they must earn it.
+     default: u64,
+@@ -48,6 +52,7 @@
+ impl<P> Settled<P> {
+     pub(super) fn new() -> Self {
+         Self {
++            cost: Arc::default(),
+             words: Vec::new(),
+             default: u64::MAX,
+             pending: None,
+@@ -56,6 +61,7 @@
+     }
+ 
+     pub(super) fn reset(&mut self) {
++        self.cost.add(Op::Resets, 1);
+         self.words.clear();
+         self.default = 0;
+         self.pending = None;
+@@ -92,20 +98,25 @@
+ 
+     pub(super) fn contains(&self, package: Id<P>) -> bool {
+         let i = package.into_raw();
++        self.cost.add(Op::BitReads, 1);
+         let word = self.words.get(i / 64).copied().unwrap_or(self.default);
+         word & (1 << (i % 64)) != 0
+     }
+ 
+     fn set(&mut self, package: Id<P>, settled: bool) {
+         let i = package.into_raw();
++        self.cost.add(Op::SetCalls, 1);
+         let mask = 1 << (i % 64);
+         let slot = i / 64;
+         if slot >= self.words.len() {
+             if settled == (self.default != 0) {
+                 return;
+             }
++            self.cost
++                .add(Op::WordInitializations, slot + 1 - self.words.len());
+             self.words.resize(slot + 1, self.default);
+         }
++        self.cost.add(Op::WordWrites, 1);
+         if settled {
+             self.words[slot] |= mask;
+         } else {

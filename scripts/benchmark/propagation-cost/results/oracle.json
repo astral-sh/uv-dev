@@ -1,0 +1,46 @@
+{
+  "existing": {
+    "sat": 19613,
+    "unsat": 40387,
+    "hits": 495542,
+    "tests": 1170124,
+    "jumps": 28355,
+    "zeroHits": 0,
+    "relGain": 3078,
+    "relRegressions": 4,
+    "mostExtra": 2
+  },
+  "gaps": {
+    "sat": 11798,
+    "unsat": 48202,
+    "hits": 378825,
+    "tests": 887385,
+    "jumps": 19213,
+    "zeroHits": 0,
+    "relGain": 1030,
+    "relRegressions": 7,
+    "mostExtra": 2
+  },
+  "preloads": {
+    "sat": 11798,
+    "unsat": 48202,
+    "hits": 79503,
+    "tests": 1453766,
+    "jumps": 14042,
+    "zeroHits": 40462,
+    "relGain": 27,
+    "relRegressions": 0,
+    "mostExtra": 0
+  },
+  "scrambled": {
+    "sat": 11798,
+    "unsat": 48202,
+    "hits": 168985,
+    "tests": 1773793,
+    "jumps": 15811,
+    "zeroHits": 10840,
+    "relGain": 59,
+    "relRegressions": 0,
+    "mostExtra": 0
+  }
+}

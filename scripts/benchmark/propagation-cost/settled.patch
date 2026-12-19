@@ -1,0 +1,505 @@
+diff --git a/src/internal/arena.rs b/src/internal/arena.rs
+--- a/src/internal/arena.rs
++++ b/src/internal/arena.rs
+@@ -102,6 +102,10 @@
+ }
+ 
+ impl<T> Arena<T> {
++    pub(crate) fn len(&self) -> usize {
++        self.data.len()
++    }
++
+     pub(crate) fn new() -> Self {
+         Self {
+             data: Vec::new(),
+diff --git a/src/internal/core.rs b/src/internal/core.rs
+--- a/src/internal/core.rs
++++ b/src/internal/core.rs
+@@ -9,6 +9,7 @@
+ 
+ #[cfg(feature = "unstable-state-api")]
+ use crate::internal::arena::ArenaCheckpoint;
++use crate::internal::settled::Scan;
+ use crate::internal::{
+     Arena, DecisionLevel, HashArena, Id, IncompDpId, Incompatibility, PartialSolution, Relation,
+     SatisfierSearch, SmallVec,
+@@ -148,11 +149,14 @@
+         ));
+         let mut incompatibilities = Map::default();
+         incompatibilities.insert(root_package, vec![not_root_id]);
++        let mut partial_solution = PartialSolution::<DP>::empty();
++        partial_solution.settled.published(0, 1);
++        partial_solution.settled.begin_batch(root_package, 1);
+         Self {
+             root_package,
+             root_version,
+             incompatibilities,
+-            partial_solution: PartialSolution::empty(),
++            partial_solution,
+             incompatibility_store,
+             #[cfg(feature = "unstable-state-api")]
+             incompatibility_checkpoint: None,
+@@ -219,14 +223,17 @@
+         );
+         let dep_incompats =
+             self.add_incompatibility_from_dependencies(package, versions, dependencies);
+-        self.partial_solution
+-            .add_package_version_incompatibilities(
+-                package,
+-                version,
+-                dep_incompats,
+-                &self.incompatibility_store,
+-            )
+-            .map(ConflictId)
++        let nonempty = dep_incompats.start != dep_incompats.end;
++        let conflict = self.partial_solution.add_package_version_incompatibilities(
++            package,
++            version,
++            dep_incompats,
++            &self.incompatibility_store,
++        );
++        if conflict.is_none() && nonempty {
++            self.partial_solution.settled.confirm_decision();
++        }
++        conflict.map(ConflictId)
+     }
+ 
+     /// Record that no available version satisfies a version range.
+@@ -279,6 +286,13 @@
+     fn add_incompatibility(&mut self, incompat: Incompatibility<DP::P, DP::VS, DP::M>) {
+         let id = self.incompatibility_store.alloc(incompat);
+         self.merge_incompatibility(id);
++
++        let settled = &mut self.partial_solution.settled;
++        settled.published(id.into_raw(), self.incompatibility_store.len());
++        // Merging preserves the dependency's endpoints.
++        for (pkg, _) in self.incompatibility_store[id].iter() {
++            settled.invalidate(pkg);
++        }
+     }
+ 
+     /// Add an incompatibility to the state.
+@@ -300,6 +314,11 @@
+         for id in IncompDpId::<DP>::range_to_iter(new_incompats_id_range.clone()) {
+             self.merge_incompatibility(id);
+         }
++        let start = new_incompats_id_range.start.into_raw();
++        let size = new_incompats_id_range.end.into_raw() - start;
++        let settled = &mut self.partial_solution.settled;
++        settled.published(start, self.incompatibility_store.len());
++        settled.begin_batch(package, size);
+         new_incompats_id_range
+     }
+ 
+@@ -315,6 +334,9 @@
+         package: Id<DP::P>,
+     ) -> Result<impl IntoIterator<Item = (Id<DP::P>, ConflictId<DP>)> + use<DP>, NoSolutionError<DP>>
+     {
++        self.partial_solution
++            .settled
++            .sync(self.incompatibility_store.len());
+         let mut satisfier_causes = SmallVec::default();
+         self.unit_propagation_buffer.clear();
+         self.unit_propagation_buffer.push(package);
+@@ -322,8 +344,17 @@
+             // Iterate over incompatibilities in reverse order
+             // to evaluate first the newest incompatibilities.
+             let mut conflict_id = None;
+-            // We only care about incompatibilities if it contains the current package.
+-            for &incompat_id in self.incompatibilities[&current_package].iter().rev() {
++            let Some(scan) = self.partial_solution.settled.scan(current_package) else {
++                continue;
++            };
++            let mut ids = self.incompatibilities[&current_package].as_slice();
++            if let Some(n) = scan.suffix() {
++                // At most one append per dependency. Merging only deletes
++                // older entries and appends the replacement.
++                ids = &ids[ids.len().saturating_sub(n)..];
++            }
++            let mut complete = true;
++            for &incompat_id in ids.iter().rev() {
+                 if self.partial_solution.is_contradicted(incompat_id) {
+                     continue;
+                 }
+@@ -340,11 +371,24 @@
+                         break;
+                     }
+                     Relation::AlmostSatisfied(package_almost) => {
+-                        // Add `package_almost` to the `unit_propagation_buffer` set.
+-                        // Putting items in `unit_propagation_buffer` more than once waste cycles,
+-                        // but so does allocating a hash map and hashing each item.
+-                        // In practice `unit_propagation_buffer` is small enough that we can just do a linear scan.
+-                        if !self.unit_propagation_buffer.contains(&package_almost) {
++                        // In a previously settled row, an ordinary dependency
++                        // excluding the dependent rules out the new batch's
++                        // entire dependent range. All siblings are now inactive.
++                        // Even if merged, their old parts were already inactive.
++                        // A self-dependency could rule out only a subset.
++                        let rejected = package_almost == current_package
++                            && scan.suffix().is_some()
++                            && current_incompat
++                                .as_dependency()
++                                .is_some_and(|(p, q)| p == current_package && p != q);
++
++                        // After a decision each new clause has its dependent
++                        // premise fixed, so this scan must settle it or reach
++                        // a conflict. In the latter case the queue is discarded.
++                        let skip_queue = rejected
++                            || (matches!(scan, Scan::Batch { decided: true, .. })
++                                && self.partial_solution.settled.contains(package_almost));
++                        if !skip_queue && !self.unit_propagation_buffer.contains(&package_almost) {
+                             self.unit_propagation_buffer.push(package_almost);
+                         }
+                         // Add (not term) to the partial solution with incompat as cause.
+@@ -355,11 +399,26 @@
+                         );
+                         // With the partial solution updated, the incompatibility is now contradicted.
+                         self.partial_solution.mark_contradicted(incompat_id);
++                        if rejected {
++                            complete = true;
++                            break;
++                        }
+                     }
+                     Relation::Contradicted(_) => {
+                         self.partial_solution.mark_contradicted(incompat_id);
+                     }
+-                    _ => {}
++                    Relation::Inconclusive => {
++                        complete = false;
++                        if matches!(scan, Scan::Batch { .. }) {
++                            // After this scan the pending batch exception goes
++                            // away. Its inconclusive clauses must remain visible.
++                            for (pkg, _) in current_incompat.iter() {
++                                if pkg != current_package {
++                                    self.partial_solution.settled.invalidate(pkg);
++                                }
++                            }
++                        }
++                    }
+                 }
+             }
+             if let Some(incompat_id) = conflict_id {
+@@ -379,6 +438,10 @@
+                 // After conflict resolution and the partial solution update,
+                 // the root cause incompatibility is now contradicted.
+                 self.partial_solution.mark_contradicted(root_cause);
++            } else {
++                self.partial_solution
++                    .settled
++                    .finish(current_package, scan, complete);
+             }
+         }
+         // If there are no more changed packages, unit propagation is done.
+@@ -477,6 +540,9 @@
+         if incompat_changed {
+             self.merge_incompatibility(incompat);
+         }
++        self.partial_solution
++            .settled
++            .sync(self.incompatibility_store.len());
+     }
+ 
+     /// Manually backtrack before the given package was selected.
+@@ -679,6 +745,120 @@
+     type NumVS = Ranges<u32>;
+     type Provider = OfflineDependencyProvider<&'static str, NumVS>;
+ 
++    fn ready(deps: impl IntoIterator<Item = (&'static str, NumVS)>) -> State<Provider> {
++        let mut state: State<Provider> = State::init("root", 1);
++        let root = state.root_package;
++        propagate(&mut state, root);
++        let conflict = state.add_package_version_dependencies(root, 1, NumVS::singleton(1), deps);
++        assert!(conflict.is_none());
++        propagate(&mut state, root);
++        state
++    }
++
++    fn propagate(state: &mut State<Provider>, package: Id<&'static str>) {
++        assert!(state.unit_propagation(package).is_ok());
++    }
++
++    fn assert_term(state: &State<Provider>, package: Id<&'static str>, range: NumVS) {
++        let term = state.partial_solution.term_intersection_for_package(package);
++        assert_eq!(term, Some(&crate::term::Term::Positive(range)));
++    }
++
++    fn choices(a: u32, b: u32) -> NumVS {
++        NumVS::singleton(a).union(&NumVS::singleton(b))
++    }
++
++    #[test]
++    fn merged_sibling_is_inactive_only_until_backtracking() {
++        let mut state = ready([
++            ("a", NumVS::full()),
++            ("b", NumVS::full()),
++            ("c", NumVS::singleton(1)),
++            ("d", NumVS::full()),
++        ]);
++        let a = state.package_store.alloc("a");
++        let b = state.package_store.alloc("b");
++        let d = state.package_store.alloc("d");
++        let root_level = state.partial_solution.current_decision_level();
++        let one = NumVS::singleton(1);
++        let conflict =
++            state.add_package_version_dependencies(d, 1, one.clone(), [("a", choices(2, 3))]);
++        assert!(conflict.is_none());
++        propagate(&mut state, d);
++
++        // With d decided, this dependency of a==1 is inactive.
++        state.add_incompatibility_from_dependencies(a, one.clone(), [("b", one.clone())]);
++        propagate(&mut state, a);
++
++        // c rejects a==2. Propagation can stop before the merged b clause.
++        let two = NumVS::singleton(2);
++        state.add_incompatibility_from_dependencies(
++            a,
++            two.clone(),
++            [("b", one.clone()), ("c", two)],
++        );
++        let merged = *state.incompatibilities[&b].last().unwrap();
++        propagate(&mut state, a);
++        assert_term(&state, a, NumVS::singleton(3));
++        assert!(!state.partial_solution.is_contradicted(merged));
++
++        // Undoing d makes a==1 possible. Its dependency must propagate.
++        state.partial_solution.backtrack(root_level);
++        state.partial_solution.add_decision(a, 1);
++        propagate(&mut state, a);
++        assert_term(&state, b, one);
++    }
++
++    #[test]
++    fn self_exclusion_does_not_discharge_a_widened_batch() {
++        let batch = choices(2, 3);
++        let all = batch.union(&NumVS::singleton(1));
++        let mut state = ready([("a", all), ("b", NumVS::full())]);
++        let a = state.package_store.alloc("a");
++        let b = state.package_store.alloc("b");
++
++        state.add_incompatibility_from_dependencies(
++            a,
++            batch,
++            [("b", NumVS::singleton(1)), ("a", NumVS::singleton(2))],
++        );
++        propagate(&mut state, a);
++        assert_term(&state, a, choices(1, 2));
++
++        // a==2 still has a live dependency on b==1.
++        state.partial_solution.add_decision(b, 2);
++        propagate(&mut state, b);
++        assert_term(&state, a, NumVS::singleton(1));
++    }
++
++    #[test]
++    fn overlapping_batches_still_propagate_both_owners() {
++        let mut state = ready([("a", NumVS::full()), ("b", NumVS::full())]);
++        let a = state.package_store.alloc("a");
++        let b = state.package_store.alloc("b");
++        let c = state.package_store.alloc("c");
++        let one = NumVS::singleton(1);
++        state.add_incompatibility_from_dependencies(b, one.clone(), [("c", one.clone())]);
++        state.add_incompatibility_from_dependencies(a, one.clone(), [("d", one.clone())]);
++
++        state.partial_solution.add_decision(a, 1);
++        propagate(&mut state, a);
++        state.partial_solution.add_decision(b, 1);
++        propagate(&mut state, b);
++        assert_term(&state, c, one);
++    }
++
++    #[test]
++    fn restoring_a_partial_solution_does_not_hide_newer_clauses() {
++        let mut state = ready([("a", choices(1, 2))]);
++        let a = state.package_store.alloc("a");
++        let saved = state.partial_solution.clone();
++        state.add_no_versions(a, NumVS::singleton(1));
++        state.partial_solution = saved;
++        propagate(&mut state, a);
++        assert_term(&state, a, NumVS::singleton(2));
++    }
++
+     /// A `resolve` loop that keeps the version sets minimal by widening the version whose
+     /// dependencies are added over the known versions.
+     ///
+diff --git a/src/internal/mod.rs b/src/internal/mod.rs
+--- a/src/internal/mod.rs
++++ b/src/internal/mod.rs
+@@ -6,6 +6,7 @@
+ mod core;
+ mod incompatibility;
+ mod partial_solution;
++mod settled;
+ mod small_map;
+ mod small_vec;
+ 
+diff --git a/src/internal/partial_solution.rs b/src/internal/partial_solution.rs
+--- a/src/internal/partial_solution.rs
++++ b/src/internal/partial_solution.rs
+@@ -130,6 +130,7 @@
+     /// Cached contradictions belong to this partial solution, indexed by incompatibility ID.
+     /// Missing entries have not been marked contradicted.
+     contradiction_cache: Vec<ContradictionCache>,
++    pub(super) settled: super::settled::Settled<DP::P>,
+ }
+ 
+ /// A package assignment is either a decision or a list of (accumulated) derivations without a
+@@ -238,6 +239,7 @@
+             outdated_priorities: FnvIndexSet::default(),
+             last_valid_decision_levels: vec![DecisionLevel::ZERO],
+             contradiction_cache: Vec::new(),
++            settled: super::settled::Settled::new(),
+         }
+     }
+ 
+@@ -475,6 +477,7 @@
+ 
+     /// Backtrack the partial solution to a given decision level.
+     pub(crate) fn backtrack(&mut self, decision_level: DecisionLevel) {
++        self.settled.reset();
+         self.current_decision_level = decision_level;
+         self.package_assignments.retain(|p, pa| {
+             if pa.smallest_decision_level > decision_level {
+diff --git a/src/internal/settled.rs b/src/internal/settled.rs
+new file mode 100644
+--- /dev/null
++++ b/src/internal/settled.rs
+@@ -0,0 +1,139 @@
++// SPDX-License-Identifier: MPL-2.0
++
++//! Remember package lists whose clauses are all contradicted.
++//!
++//! At most one dependency batch may be pending. Until its dependent has
++//! been propagated, a bit certifies all but the clauses of that batch.
++//! Independent additions such as proxy clauses dirty their endpoints.
++//! Forget the certificates on rollback or overlapping batches.
++
++use super::Id;
++
++#[derive(Clone, Copy)]
++pub(super) enum Scan {
++    Row,
++    Batch {
++        /// Only the last `n` clauses can still need propagation.
++        suffix: Option<usize>,
++        decided: bool,
++    },
++}
++
++impl Scan {
++    pub(super) fn suffix(self) -> Option<usize> {
++        match self {
++            Self::Row => None,
++            Self::Batch { suffix, .. } => suffix,
++        }
++    }
++}
++
++#[derive(Clone, Debug)]
++struct Batch<P> {
++    dependent: Id<P>,
++    size: usize,
++    decided: bool,
++}
++
++#[derive(Clone, Debug)]
++pub(super) struct Settled<P> {
++    words: Vec<u64>,
++    /// Untouched packages start settled. After a reset they must earn it.
++    default: u64,
++    pending: Option<Batch<P>>,
++    /// Detect restoring an earlier partial solution with fewer clauses.
++    end: usize,
++}
++
++impl<P> Settled<P> {
++    pub(super) fn new() -> Self {
++        Self {
++            words: Vec::new(),
++            default: u64::MAX,
++            pending: None,
++            end: 0,
++        }
++    }
++
++    pub(super) fn reset(&mut self) {
++        self.words.clear();
++        self.default = 0;
++        self.pending = None;
++    }
++
++    pub(super) fn sync(&mut self, end: usize) {
++        if self.end != end {
++            self.reset();
++            self.end = end;
++        }
++    }
++
++    pub(super) fn published(&mut self, before: usize, after: usize) {
++        self.sync(before);
++        self.end = after;
++    }
++
++    pub(super) fn begin_batch(&mut self, dependent: Id<P>, size: usize) {
++        if size != 0 {
++            if self.pending.is_some() {
++                self.reset();
++            }
++            self.pending = Some(Batch {
++                dependent,
++                size,
++                decided: false,
++            });
++        }
++    }
++
++    pub(super) fn confirm_decision(&mut self) {
++        self.pending.as_mut().expect("nonempty batch").decided = true;
++    }
++
++    pub(super) fn contains(&self, package: Id<P>) -> bool {
++        let i = package.into_raw();
++        let word = self.words.get(i / 64).copied().unwrap_or(self.default);
++        word & (1 << (i % 64)) != 0
++    }
++
++    fn set(&mut self, package: Id<P>, settled: bool) {
++        let i = package.into_raw();
++        let mask = 1 << (i % 64);
++        let slot = i / 64;
++        if slot >= self.words.len() {
++            if settled == (self.default != 0) {
++                return;
++            }
++            self.words.resize(slot + 1, self.default);
++        }
++        if settled {
++            self.words[slot] |= mask;
++        } else {
++            self.words[slot] &= !mask;
++        }
++    }
++
++    pub(super) fn invalidate(&mut self, package: Id<P>) {
++        self.set(package, false);
++    }
++
++    pub(super) fn scan(&self, package: Id<P>) -> Option<Scan> {
++        match &self.pending {
++            None => (!self.contains(package)).then_some(Scan::Row),
++            Some(batch) if batch.dependent == package => Some(Scan::Batch {
++                suffix: self.contains(package).then_some(batch.size),
++                decided: batch.decided,
++            }),
++            Some(_) => Some(Scan::Row),
++        }
++    }
++
++    pub(super) fn finish(&mut self, package: Id<P>, scan: Scan, complete: bool) {
++        if complete != scan.suffix().is_some() {
++            self.set(package, complete);
++        }
++        if matches!(scan, Scan::Batch { .. }) {
++            self.pending = None;
++        }
++    }
++}

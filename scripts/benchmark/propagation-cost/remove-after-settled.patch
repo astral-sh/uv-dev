@@ -1,0 +1,20 @@
+diff --git a/src/internal/core.rs b/src/internal/core.rs
+--- a/src/internal/core.rs
++++ b/src/internal/core.rs
+@@ -593,10 +593,12 @@
+                 {
+                     let new = self.incompatibility_store.alloc(merged);
+                     for (pkg, _) in self.incompatibility_store[new].iter() {
+-                        self.incompatibilities
+-                            .entry(pkg)
+-                            .or_default()
+-                            .retain(|id| id != past);
++                        // The past dependency was indexed once at each endpoint.
++                        // Search from the end so edits to the most recently added
++                        // dependencies don't read the whole list.
++                        let ids = self.incompatibilities.get_mut(&pkg).unwrap();
++                        let pos = ids.iter().rposition(|id| id == past).unwrap();
++                        ids.remove(pos);
+                     }
+                     *past = new;
+                     id = new;
