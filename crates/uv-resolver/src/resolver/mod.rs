@@ -23,7 +23,7 @@ use tracing::{Level, debug, info, instrument, trace, warn};
 
 use uv_configuration::{Constraints, DependencyModifiers, IndexStrategy};
 use uv_distribution::{
-    ArchiveMetadata, DistributionDatabase, Metadata, supported_variant_properties,
+    ArchiveMetadata, DistributionDatabase, Metadata, SidecarPrefetch, supported_variant_properties,
 };
 use uv_distribution_types::{
     BuiltDist, DerivationChain, Dist, DistErrorKind, Identifier, IndexCapabilities, IndexLocations,
@@ -137,6 +137,7 @@ struct ResolverState<InstalledPackages: InstalledPackagesProvider> {
     preferences: Preferences,
     git: GitResolver,
     capabilities: IndexCapabilities,
+    sidecar_prefetch: Option<SidecarPrefetch>,
     locations: IndexLocations,
     exclusions: Exclusions,
     urls: Urls,
@@ -210,6 +211,11 @@ impl<'a, Context: BuildContext, InstalledPackages: InstalledPackagesProvider>
         installed_packages: InstalledPackages,
         database: DistributionDatabase<'a, Context>,
     ) -> Result<Self, ResolveError> {
+        let prefetch = if options.dependency_mode.is_transitive() {
+            database.client().sidecar_prefetch()
+        } else {
+            None
+        };
         let provider = DefaultResolverProvider::new(
             database,
             flat_index,
@@ -224,7 +230,7 @@ impl<'a, Context: BuildContext, InstalledPackages: InstalledPackagesProvider>
             options.minimum_libc_version,
         );
 
-        Ok(Self::new_custom_io(
+        let mut resolver = Self::new_custom_io(
             manifest,
             options,
             hasher,
@@ -240,7 +246,9 @@ impl<'a, Context: BuildContext, InstalledPackages: InstalledPackagesProvider>
             build_context.locations(),
             provider,
             installed_packages,
-        ))
+        );
+        resolver.state.sidecar_prefetch = prefetch;
+        Ok(resolver)
     }
 }
 
@@ -269,6 +277,7 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
             index: index.clone(),
             git: git.clone(),
             capabilities: capabilities.clone(),
+            sidecar_prefetch: None,
             selector: CandidateSelector::for_resolution(&options, &manifest, &env),
             dependency_mode: options.dependency_mode,
             urls: Urls::from_manifest(&manifest, &env, git, options.dependency_mode),
@@ -388,6 +397,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
         let root = PubGrubPackage::from(PubGrubPackageInner::Root(self.project.clone()));
         let pubgrub = State::init(root.clone(), MIN_VERSION.clone());
+        let downloads = self.sidecar_prefetch.as_ref().map(SidecarPrefetch::downloads);
         let prefetcher = BatchPrefetcher::new(self.capabilities.clone(), requests.clone());
         let mut state = ForkState::new(
             pubgrub,
@@ -717,6 +727,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     // Only consider registry packages for prefetch.
                     if let PackageSource::Registry(index) = source {
                         state.prefetcher.prefetch_batches(
+                            downloads,
                             next_package,
                             index,
                             &version,
@@ -2466,7 +2477,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
             // Fetch distribution metadata from the distribution database.
             Request::Predict(dist, trigger) => {
-                if !self.dependency_mode.is_transitive() || !provider.may_predict_metadata() {
+                if !self
+                    .sidecar_prefetch
+                    .as_ref()
+                    .is_some_and(SidecarPrefetch::has_spare_capacity)
+                {
                     return Ok(None);
                 }
                 if self

@@ -385,26 +385,45 @@ fn empty_ssl_cert_file_lock() -> Result<()> {
 #[test]
 #[cfg(feature = "test-python")]
 fn metadata_lookahead_promotes_only_requested_successes() -> Result<()> {
+    check_metadata_lookahead(false)
+}
+
+/// Prime the two newest releases, then resolve on a Python version that
+/// requires a downgrade. An unrelated network request should leave prediction
+/// off for the cached pair. It should restart after the first uncached sidecar.
+#[test]
+#[cfg(feature = "test-python")]
+fn metadata_lookahead_starts_after_cached_prefix() -> Result<()> {
+    check_metadata_lookahead(true)
+}
+
+#[cfg(feature = "test-python")]
+fn check_metadata_lookahead(warm_prefix: bool) -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let filename = |version| format!("choice-{version}.0-py3-none-any.whl");
     let metadata = |version| {
         let requires = if version > 2 {
-            "Requires-Python: >=4\n"
+            "Requires-Python: >=3.13\n"
         } else {
             ""
         };
         format!("Metadata-Version: 2.3\nName: choice\nVersion: {version}.0\n{requires}\n")
     };
-    let mut files: Vec<_> = (1..=5)
-        .map(|version| {
-            let filename = filename(version);
-            json!({
-                "filename": filename,
-                "url": format!("/{filename}"),
-                "hashes": {"sha256": hex::encode(Sha256::digest(&filename))},
-                "core-metadata": {"sha256": hex::encode(Sha256::digest(metadata(version)))},
-            })
+    let file = |filename: &str, metadata: &str| {
+        json!({
+            "filename": filename,
+            "url": format!("/{filename}"),
+            "hashes": {"sha256": hex::encode(Sha256::digest(filename))},
+            "core-metadata": {"sha256": hex::encode(Sha256::digest(metadata))},
         })
+    };
+    let leader = "Metadata-Version: 2.3\nName: leader\nVersion: 1.0\nRequires-Dist: choice\n\n";
+    let artifact = file("leader-1.0-py3-none-any.whl", leader);
+    let parent = json!({"name": "leader", "files": [artifact]}).to_string();
+
+    let top = if warm_prefix { 6 } else { 5 };
+    let mut files: Vec<_> = (1..=top)
+        .map(|version| file(&filename(version), &metadata(version)))
         .collect();
     // Predicting past a fully yanked release requires no request for its metadata.
     let yanked = "choice-3.5-py3-none-any.whl";
@@ -415,29 +434,35 @@ fn metadata_lookahead_promotes_only_requested_successes() -> Result<()> {
         "yanked": true,
     }));
     let simple = json!({"name": "choice", "files": files}).to_string();
-    let counts = Arc::new(<[AtomicUsize; 5]>::default());
+    let counts = Arc::new(<[AtomicUsize; 6]>::default());
     let observed = counts.clone();
-    let gates: Arc<[tokio::sync::Notify; 5]> = Arc::default();
+    let gates: Arc<[tokio::sync::Notify; 6]> = Arc::default();
     let timeouts = Arc::new(AtomicUsize::new(0));
     let observed_timeouts = timeouts.clone();
     let (server, _guard) = streaming_server(move |request| {
         let path = request.uri().path();
-        if path == "/choice/" {
+        if path == "/leader-1.0-py3-none-any.whl.metadata" {
+            return hyper::Response::builder()
+                .body(http_body_util::Full::new(Bytes::from_static(leader.as_bytes())).boxed());
+        }
+        if matches!(path, "/choice/" | "/leader/") {
+            let listing = if path == "/choice/" { &simple } else { &parent };
             return hyper::Response::builder()
                 .header(CONTENT_TYPE, "application/vnd.pypi.simple.v1+json")
-                .body(http_body_util::Full::new(Bytes::from(simple.clone())).boxed());
+                .header("Cache-Control", "public, max-age=3600")
+                .body(http_body_util::Full::new(Bytes::from(listing.clone())).boxed());
         }
         let Some(version) = path
             .strip_prefix("/choice-")
             .and_then(|path| path.strip_suffix(".0-py3-none-any.whl.metadata"))
             .and_then(|version| version.parse::<usize>().ok())
-            .filter(|version| (1..=5).contains(version))
+            .filter(|version| (1..=top).contains(version))
         else {
             return hyper::Response::builder()
                 .status(StatusCode::NOT_FOUND)
                 .body(http_body_util::Full::new(Bytes::new()).boxed());
         };
-        if version < 5 {
+        if version < top {
             gates[version].notify_one();
         }
         let attempt = observed[version - 1].fetch_add(1, Ordering::SeqCst);
@@ -452,7 +477,10 @@ fn metadata_lookahead_promotes_only_requested_successes() -> Result<()> {
         let timeouts = observed_timeouts.clone();
         let data = Bytes::from(metadata(version));
         tokio::spawn(async move {
-            if version < 5
+            // Release 4 must make progress even when both earlier choices
+            // came from cache. Its receipt is the first evidence for overlap.
+            let first_download = if warm_prefix { 4 } else { 5 };
+            if version < first_download
                 && tokio::time::timeout(Duration::from_secs(10), gates[version - 1].notified())
                     .await
                     .is_err()
@@ -461,33 +489,68 @@ fn metadata_lookahead_promotes_only_requested_successes() -> Result<()> {
             }
             let _ = send.send(Ok(Frame::data(data))).await;
         });
+        let policy = if warm_prefix && version >= 5 {
+            "public, max-age=3600, immutable"
+        } else {
+            "no-store"
+        };
         hyper::Response::builder()
-            .header("Cache-Control", "no-store")
+            .header("Cache-Control", policy)
             .body(StreamBody::new(ReceiverStream::new(recv)).boxed())
     });
-    context
-        .temp_dir
-        .child("requirements.in")
-        .write_str("choice\n")?;
-    uv_snapshot!(context.filters(), context
-        .pip_compile()
-        .arg("requirements.in")
-        .arg("--default-index")
-        .arg(server)
-        .arg("--no-header")
-        .arg("--no-annotate")
-        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
-        .env(EnvVars::UV_CONCURRENT_DOWNLOADS, "4")
-        .env(EnvVars::UV_HTTP_TIMEOUT, "60"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    choice==2.0
+    let requirements = context.temp_dir.child("requirements.in");
+    let compile = |python: &str| {
+        let mut command = context.pip_compile();
+        command
+            .arg("requirements.in")
+            .arg("--default-index")
+            .arg(&server)
+            .arg("--no-header")
+            .arg("--no-annotate")
+            .arg("--python-version")
+            .arg(python)
+            .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+            .env(EnvVars::UV_CONCURRENT_DOWNLOADS, "4")
+            .env(EnvVars::UV_HTTP_TIMEOUT, "60");
+        command
+    };
+    if warm_prefix {
+        for version in [6, 5] {
+            requirements.write_str(&format!("choice=={version}.0\n"))?;
+            compile("3.13").assert().success();
+        }
+        requirements.write_str("leader\n")?;
+        let output = compile("3.12")
+            .env(EnvVars::RUST_LOG, "uv_resolver=trace")
+            .assert()
+            .success();
+        let stdout = std::str::from_utf8(&output.get_output().stdout)?;
+        assert_eq!(
+            stdout.lines().collect::<Vec<_>>(),
+            ["choice==2.0", "leader==1.0"]
+        );
+        let log = std::str::from_utf8(&output.get_output().stderr)?;
+        assert!(
+            !log.contains("Offering sidecar prediction for: choice==4.0"),
+            "{log}"
+        );
+        assert!(
+            log.contains("Offering sidecar prediction for: choice==2.0"),
+            "{log}"
+        );
+    } else {
+        requirements.write_str("choice\n")?;
+        uv_snapshot!(context.filters(), compile("3.12"), @"
+        exit_code: 0 (success)
+        ----- stdout -----
+        choice==2.0
 
-    ----- stderr -----
-    Resolved 1 package in [TIME]
-    ");
+        ----- stderr -----
+        Resolved 1 package in [TIME]
+        ");
+    }
     let requests = counts.each_ref().map(|count| count.load(Ordering::SeqCst));
-    assert_eq!(requests, [1, 2, 1, 1, 1]);
+    assert_eq!(requests, [1, 2, 1, 1, 1, usize::from(warm_prefix)]);
     assert_eq!(timeouts.load(Ordering::SeqCst), 0);
     Ok(())
 }

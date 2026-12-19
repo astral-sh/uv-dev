@@ -15,6 +15,7 @@ use crate::resolver::lookahead::Trigger;
 use crate::resolver::requests::{MetadataRequest, MetadataRequests};
 use crate::version_map::VersionMap;
 use crate::{PythonRequirement, ResolveError, ResolverEnvironment, VersionsResponse};
+use uv_client::RecentSidecarDownloads;
 use uv_distribution_types::{BuiltDist, Dist, IndexCapabilities, IndexMetadata};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
@@ -78,6 +79,7 @@ impl BatchPrefetcher {
     /// Prefetch a large number of versions if we already unsuccessfully tried many versions.
     pub(crate) fn prefetch_batches(
         &mut self,
+        downloads: Option<&RecentSidecarDownloads>,
         next: &PubGrubPackage,
         index: Option<&IndexMetadata>,
         version: &Version,
@@ -97,34 +99,13 @@ impl BatchPrefetcher {
         };
 
         let (num_tried, do_prefetch) = self.should_prefetch(next);
-        if !do_prefetch {
-            // Start once we see a second choice in search order. In particular, thawing
-            // an old lock preference to the latest release is no signal of a walk.
-            let refill = match num_tried {
-                1 => self.tried_versions[name].iter().any(|previous| {
-                    if selector.use_highest_version(name, env) {
-                        version < previous
-                    } else {
-                        version > previous
-                    }
-                }),
-                // At 40 the batches start to overlap on their own.
-                2..40 => self.refill_on.get(name) == Some(version),
-                _ => false,
-            };
-            if !refill {
-                return Ok(());
-            }
-        }
-
-        // This is immediate, we already fetched the version map.
-        let versions_response = self
-            .prefetch_runner
-            .requests
-            .request_package(name, index)?
-            .wait();
-
         let trigger = if do_prefetch {
+            // This is immediate, we already fetched the version map.
+            let versions_response = self
+                .prefetch_runner
+                .requests
+                .request_package(name, index)?
+                .wait();
             let phase = BatchPrefetchStrategy::Compatible {
                 compatible: current_range.clone(),
                 previous: version.clone(),
@@ -141,24 +122,39 @@ impl BatchPrefetcher {
                 env,
             )?
         } else {
-            Self::next_prediction(
-                &versions_response,
-                version,
-                current_range,
-                unchangeable_constraints,
-                python_requirement,
-                selector.use_highest_version(name, env),
-            )
-            .and_then(|(version, dist)| {
-                let trigger = if num_tried == 1 {
-                    Trigger::SecondChoice
-                } else {
-                    Trigger::Refill
+            // Larger batches already overlap. On the first choice there
+            // is no evidence of a backtracking walk.
+            if !(1..40).contains(&num_tried) {
+                return Ok(());
+            }
+            let Some(downloads) = downloads.filter(|d| d.observed_any()) else {
+                return Ok(());
+            };
+            let highest = selector.use_highest_version(name, env);
+            let Some(trigger) = self.prediction_trigger(name, version, num_tried, highest) else {
+                return Ok(());
+            };
+            let requests = &self.prefetch_runner.requests;
+            requests.cached_package(name, index).and_then(|response| {
+                let VersionsResponse::Found(maps) = &*response else {
+                    return None;
                 };
-                self.prefetch_runner
-                    .requests
-                    .predict(dist, trigger)
-                    .then_some(version)
+                let [map] = maps.as_slice() else {
+                    return None;
+                };
+                if !downloads.contains(name, map.index()?) {
+                    return None;
+                }
+                let (version, dist) = Self::next_prediction(
+                    map,
+                    version,
+                    current_range,
+                    unchangeable_constraints,
+                    python_requirement,
+                    highest,
+                )?;
+                trace!("Offering sidecar prediction for: {name}=={version}");
+                requests.predict(dist, trigger).then_some(version)
             })
         };
         if let Some(trigger) = trigger {
@@ -229,22 +225,42 @@ impl BatchPrefetcher {
         debug!("Tried {total_versions} versions: {counts}");
     }
 
+    /// Start on a monotone walk or refill after consuming the last prediction.
+    fn prediction_trigger(
+        &self,
+        name: &PackageName,
+        version: &Version,
+        num_tried: usize,
+        highest: bool,
+    ) -> Option<Trigger> {
+        if let Some(target) = self.refill_on.get(name) {
+            return (target == version).then_some(Trigger::Refill);
+        }
+        // A walk can cross from cached to uncached releases before the
+        // first ordinary batch starts. Check at most four earlier choices.
+        if num_tried >= 5 {
+            return None;
+        }
+        let advancing = self.tried_versions.get(name)?.iter().all(|previous| {
+            if highest {
+                version < previous
+            } else {
+                version > previous
+            }
+        });
+        advancing.then_some(Trigger::Startup)
+    }
+
     /// Predict one more release when demand reaches the end of a batch. The
     /// next batch can then start without waiting for its first download.
     fn next_prediction(
-        response: &VersionsResponse,
+        map: &VersionMap,
         version: &Version,
         current_range: &Range<Version>,
         unchanging: Option<&Term<Range<Version>>>,
         python_requirement: &PythonRequirement,
         highest: bool,
     ) -> Option<(Version, Dist)> {
-        let VersionsResponse::Found(maps) = response else {
-            return None;
-        };
-        let [map] = maps.as_slice() else {
-            return None;
-        };
         let after = if highest {
             Range::strictly_lower_than(version.clone())
         } else {

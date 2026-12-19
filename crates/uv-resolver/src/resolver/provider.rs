@@ -52,12 +52,6 @@ pub enum VersionsResponse {
 }
 
 pub trait ResolverProvider {
-    /// Whether an optional registry wheel metadata read may start now. Providers
-    /// that opt in must tolerate cancellation before a consumer claims the result.
-    fn may_predict_metadata(&self) -> bool {
-        false
-    }
-
     /// Get the version map for a package.
     fn get_package_versions<'io>(
         &'io self,
@@ -220,11 +214,6 @@ pub(super) fn classify_wheel_metadata_error(error: uv_metadata::Error) -> Metada
 }
 
 impl<Context: BuildContext> ResolverProvider for DefaultResolverProvider<'_, Context> {
-    fn may_predict_metadata(&self) -> bool {
-        let client = self.fetcher.client();
-        !client.is_offline() && client.has_spare_capacity()
-    }
-
     /// Make a "Simple API" request for the package and convert the result to a [`VersionMap`].
     async fn get_package_versions<'io>(
         &'io self,

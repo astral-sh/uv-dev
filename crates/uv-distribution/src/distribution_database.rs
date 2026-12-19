@@ -22,8 +22,8 @@ use uv_cache::{ArchiveId, Cache, CacheBucket, CacheEntry, WheelCache};
 use uv_cache_info::{CacheInfo, Timestamp};
 use uv_client::{
     BoundedDownload, CacheControl, CachedClientError, Connectivity, DataWithCachePolicy,
-    DownloadTooLarge, ErrorKind as ClientErrorKind, ProblemDetails, RegistryClient, RequestBuilder,
-    RetryState,
+    DownloadTooLarge, ErrorKind as ClientErrorKind, ProblemDetails, RecentSidecarDownloads,
+    RegistryClient, RequestBuilder, RetryState,
 };
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{
@@ -1843,6 +1843,25 @@ impl<'index> RegistryArtifactRequest<'index> {
     }
 }
 
+/// Scheduling hints shared by the solver and the fetcher.
+pub struct SidecarPrefetch {
+    downloads: Arc<RecentSidecarDownloads>,
+    control: Arc<Semaphore>,
+}
+
+impl SidecarPrefetch {
+    /// Recent successful sidecar body downloads by this client.
+    pub fn downloads(&self) -> &RecentSidecarDownloads {
+        &self.downloads
+    }
+
+    /// Check for spare capacity before starting an optional metadata read.
+    /// Leave a permit for the next demand. The read still takes the normal permit.
+    pub fn has_spare_capacity(&self) -> bool {
+        self.control.available_permits() >= 2
+    }
+}
+
 /// A wrapper around `RegistryClient` that manages a concurrency limit.
 #[derive(Clone)]
 pub struct ManagedClient<'a> {
@@ -1864,10 +1883,12 @@ impl<'a> ManagedClient<'a> {
         self.unmanaged.connectivity().is_offline()
     }
 
-    /// Check for spare capacity before starting an optional metadata read.
-    /// Leave a permit for the next demand. The read still takes the normal permit.
-    pub fn has_spare_capacity(&self) -> bool {
-        self.control.available_permits() >= 2
+    /// Observe network usage and capacity when scheduling optional reads.
+    pub fn sidecar_prefetch(&self) -> Option<SidecarPrefetch> {
+        (!self.is_offline()).then(|| SidecarPrefetch {
+            downloads: self.unmanaged.observe_sidecar_downloads(),
+            control: self.control.clone(),
+        })
     }
 
     /// Return the indexes configured for the underlying registry client.

@@ -4,19 +4,20 @@ use std::collections::hash_map::Entry;
 use futures::FutureExt;
 use rustc_hash::FxHashMap;
 use tokio::sync::oneshot;
-use tracing::debug;
+use tracing::{Instrument, debug, debug_span};
 
 use uv_distribution::ArchiveMetadata;
 use uv_distribution_types::{Dist, DistributionId, Identifier};
 
 use super::{MetadataResponse, ResolverProvider, WheelMetadataResult};
 
-type Predictions = FxHashMap<DistributionId, oneshot::Receiver<(Dist, ArchiveMetadata)>>;
+type Prediction = oneshot::Receiver<(Dist, ArchiveMetadata)>;
+type Predictions = FxHashMap<DistributionId, Prediction>;
 
 /// Evidence for starting an optional metadata request.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Trigger {
-    SecondChoice,
+    Startup,
     Refill,
 }
 
@@ -52,7 +53,7 @@ impl Lookahead {
             // A series of unrelated two-choice searches could spend the entire
             // prediction budget. Reserve two places for walks already in progress.
             let limit = match trigger {
-                Trigger::SecondChoice => Self::MAX_UNCLAIMED - 2,
+                Trigger::Startup => Self::MAX_UNCLAIMED - 2,
                 Trigger::Refill => Self::MAX_UNCLAIMED,
             };
             if predictions.len() >= limit {
@@ -69,7 +70,10 @@ impl Lookahead {
         let result = tokio::select! {
             biased;
             () = send.closed() => return,
-            result = provider.get_or_build_wheel_metadata(&dist).boxed_local() => result,
+            result = provider
+                .get_or_build_wheel_metadata(&dist)
+                .instrument(debug_span!("predict_metadata", %dist, ?trigger))
+                .boxed_local() => result,
         };
         if let Ok(MetadataResponse::Found(metadata)) = result {
             let _ = send.send((dist, metadata));

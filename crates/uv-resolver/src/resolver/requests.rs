@@ -174,6 +174,22 @@ impl MetadataRequests {
         }
     }
 
+    /// Inspect a ready version list without registering a request, recording
+    /// a cutoff or blocking the solver.
+    pub(super) fn cached_package(
+        &self,
+        name: &PackageName,
+        index: Option<&IndexMetadata>,
+    ) -> Option<Arc<VersionsResponse>> {
+        if let Some(index) = index {
+            self.index
+                .explicit()
+                .get(&(name.clone(), index.url().clone()))
+        } else {
+            self.index.implicit().get(name)
+        }
+    }
+
     /// A prediction never claims a once-map entry. Drop the hint if the fetcher
     /// already has a full queue.
     pub(super) fn predict(&self, dist: Dist, trigger: Trigger) -> bool {
