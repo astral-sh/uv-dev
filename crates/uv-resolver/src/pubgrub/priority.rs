@@ -39,11 +39,12 @@ impl PubGrubPriorities {
         version: &Range<Version>,
         urls: &ForkUrls,
     ) {
+        // Reserve zero so a base package can move ahead of its proxies after a conflict.
         let len = self.virtual_package_tiebreaker.len();
         self.virtual_package_tiebreaker
             .entry_ref(package)
             .or_insert_with(|| {
-                PubGrubTiebreaker::from(u32::try_from(len).expect("Less than 2**32 packages"))
+                PubGrubTiebreaker::from(u32::try_from(len + 1).expect("Less than 2**32 packages"))
             });
 
         // Virtual packages without a real package attached (such as the root package or Python
@@ -93,6 +94,18 @@ impl PubGrubPriorities {
                 // Insert the priority.
                 entry.insert(priority);
             }
+        }
+    }
+
+    /// Check the base package's dependencies before committing a proxy to another version.
+    /// This changes only the tiebreaker within a name. Each name has exactly one unmarked base.
+    pub(crate) fn prefer_base(&mut self, package: &PubGrubPackage) {
+        if let PubGrubPackageInner::Package { kind, marker, .. } = &**package
+            && kind.is_base()
+            && marker.is_true()
+            && let Some(tiebreaker) = self.virtual_package_tiebreaker.get_mut(package)
+        {
+            *tiebreaker = PubGrubTiebreaker::from(0);
         }
     }
 

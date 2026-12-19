@@ -3295,6 +3295,14 @@ impl<'index> ForkState<'index> {
         // Don't track conflicts between a marker package and the main package, when the
         // marker is "copying" the obligations from the main package through conflicts.
         if culprit_is_real {
+            if version.is_some() {
+                // A direct dependency rejected the candidate we just popped from the priority
+                // queue. When PubGrub requeues it, try its next version before a proxy pins it
+                // again. This lets another direct rejection propagate without a backjump.
+                self.priorities
+                    .prefer_base(&self.pubgrub.package_store[affected]);
+            }
+
             if tracing::enabled!(Level::DEBUG) {
                 let incompatibility = self
                     .pubgrub
