@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 12014,
+        "title": "Allow users to set `package = true` on `tool.uv.sources`",
+        "url": "https://github.com/astral-sh/uv/pull/12014",
+        "state": "merged",
+        "reason": "Introduced the per-source override in uv 0.6.5. Its diff applies the virtual flag to directory sources and introduces the same archive behavior reported here. It rejects `package = true` on files and leaves `package = false` with no effect."
+      },
+      {
+        "kind": "issue",
+        "number": 11998,
+        "title": "Won't resolve source distribution locally if dynamic version is set in Cargo.toml with maturin",
+        "url": "https://github.com/astral-sh/uv/issues/11998",
+        "state": "closed",
+        "reason": "Prompted astral-sh/uv#12014. A maintainer confirmed that the vendored dependency was a local project directory whose own `[tool.uv] package = false` made it virtual. The reporter needed to force installation of that directory."
+      },
+      {
+        "kind": "pull_request",
+        "number": 14413,
+        "title": "Build `path` sources without build systems by default",
+        "url": "https://github.com/astral-sh/uv/pull/14413",
+        "state": "merged",
+        "reason": "Closed astral-sh/uv#12015 in uv 0.8.0 by defaulting project directories to installable packages even without a build system. The diff changes directory defaults and leaves explicit archive overrides as they were."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18346,
+        "title": "Improve documentation on virtual dependencies",
+        "url": "https://github.com/astral-sh/uv/pull/18346",
+        "state": "merged",
+        "reason": "Clarified the default for path dependencies and what virtual dependencies do. Its examples use directories, while the prose refers to path sources generally, a category the docs also use for wheel and sdist files. The change was documentation only."
+      }
+    ],
+    "search_scope": "Searched astral-sh/uv issues and pull requests across states for `[tool.uv.sources]`, both `package` values, wheels and sdists separately, and the directory-only error. Conceptual queries covered virtual dependencies, installing only dependencies, and ignored options. Fix searches covered warnings, validation, and path-source packaging defaults. Pull request keyword searches missed known matches, so I checked PR listings, commit and file history, release notes, and linked discussions. Ruled out astral-sh/uv#12352 because it concerns explicit `uv build`, and astral-sh/uv#22932 and astral-sh/uv#22937 because they concern dynamic versions of already-virtual workspace projects."
+  },
+  "type": "bug",
+  "type_reason": "The local file branch accepts `package = false` and silently treats the wheel or sdist as a normal installable dependency. It already rejects `package = true`. The silent no-op is a correctness bug even if archive virtualization remains unsupported. The original implementation had the same behavior, and the later directory-default change left it in place.",
+  "summary": "The original override and its follow-ups explain directory packaging and virtual dependency semantics. No existing issue or pull request was found that tracks the silent no-op for local wheels and sdists.",
+  "draft_response": "For your wheel example, uv accepts `package = false` and still treats the wheel as installable. Local source distributions behave the same way. The override works for project directories, and `package = true` already gives an error for archive files. A warning would make the ignored setting visible while keeping current installs working. We can then decide whether to reject the setting or give archive sources virtual dependency semantics."
+}
