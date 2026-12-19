@@ -98,7 +98,12 @@ impl BatchPrefetcher {
             return Ok(());
         };
 
-        let (num_tried, do_prefetch) = self.should_prefetch(next);
+        let Some(tried) = self.tried_versions.get(name) else {
+            return Ok(());
+        };
+        let num_tried = tried.len();
+        let previous_prefetch = self.last_prefetch.get(name).copied().unwrap_or_default();
+        let do_prefetch = Self::should_prefetch(tried, version, previous_prefetch);
         let trigger = if do_prefetch {
             // This is immediate, we already fetched the version map.
             let versions_response = self
@@ -186,23 +191,19 @@ impl BatchPrefetcher {
     /// After 5, 10, 20, 40 tried versions, prefetch that many versions to start early but not
     /// too aggressive. Later we schedule the prefetch of 50 versions every 20 versions, this gives
     /// us a good buffer until we see prefetch again and is high enough to saturate the task pool.
-    fn should_prefetch(&self, next: &PubGrubPackage) -> (usize, bool) {
-        let PubGrubPackageInner::Package {
-            name,
-            kind: PackageNodeKind::Base,
-            marker: MarkerTree::TRUE,
-        } = &**next
-        else {
-            return (0, false);
-        };
-
-        let num_tried = self.tried_versions.get(name).map_or(0, FxHashSet::len);
-        let previous_prefetch = self.last_prefetch.get(name).copied().unwrap_or_default();
-        let do_prefetch = (num_tried >= 5 && previous_prefetch < 5)
+    fn should_prefetch(
+        tried: &FxHashSet<Version>,
+        version: &Version,
+        previous_prefetch: usize,
+    ) -> bool {
+        let num_tried = tried.len();
+        let due = (num_tried >= 5 && previous_prefetch < 5)
             || (num_tried >= 10 && previous_prefetch < 10)
             || (num_tried >= 20 && previous_prefetch < 20)
             || (num_tried >= 20 && num_tried - previous_prefetch >= 20);
-        (num_tried, do_prefetch)
+        // After backtracking, the start of the range may cover releases we just
+        // rejected. Wait for a new choice before using that range for a batch.
+        due && !tried.contains(version)
     }
 
     /// Log stats about how many versions we tried.
@@ -479,4 +480,21 @@ fn satisfies_python(dist: &CompatibleDist, python_requirement: &PythonRequiremen
     }
 
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BatchPrefetcher;
+
+    #[test]
+    fn resume_batching_on_the_first_new_release() {
+        let version = |n: u32| n.to_string().parse().unwrap();
+        for (count, last) in [(5, 0), (10, 5), (20, 10), (40, 20), (60, 40)] {
+            let tried = (1..=count).map(version).collect();
+            let next = version(0);
+            assert!(!BatchPrefetcher::should_prefetch(&tried, &version(2), last));
+            assert!(BatchPrefetcher::should_prefetch(&tried, &next, last));
+            assert!(!BatchPrefetcher::should_prefetch(&tried, &next, tried.len()));
+        }
+    }
 }
