@@ -9,12 +9,9 @@ on:
         required: true
         type: string
     outputs:
-      macos:
-        description: "JSON matrix of macOS targets and native verification runners"
-        value: ${{ jobs.prepare.outputs.macos }}
-      windows:
-        description: "JSON matrix of Windows targets and native verification runners"
-        value: ${{ jobs.prepare.outputs.windows }}
+      platforms:
+        description: "JSON matrix of macOS and Windows targets and native verification runners"
+        value: ${{ jobs.prepare.outputs.artifacts }}
       signed-macos:
         description: "Artifact ID for the signed macOS executables"
         value: ${{ jobs.sign-macos.outputs.artifact }}
