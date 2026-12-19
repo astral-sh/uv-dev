@@ -9861,7 +9861,7 @@ fn lock_requires_python_wheels_stable_abi() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 has no wheels with a matching Python version tag (e.g., `cp312`) and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
+      cause: Only a==1.0.0 is available, but it has no wheels with a matching Python version tag (e.g., `cp312`).
              And because your project depends on a, we can conclude that your project's requirements are unsatisfiable.
 
     hint: Wheels are available for `a` (v1.0.0) with the following Python ABI tag: `abi3`
@@ -48364,7 +48364,7 @@ fn lock_required_environment_cycle_reports_resolution_error() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: platform_machine != 'ppc64')
-      cause: Because a==1.0.0 has no `platform_machine == 'arm64'`-compatible wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
+      cause: Only a==1.0.0 is available, but it has no `platform_machine == 'arm64'`-compatible wheels.
              And because pkg-a depends on a and your workspace requires pkg-a, we can conclude that your workspace's requirements are unsatisfiable.
     "
     );

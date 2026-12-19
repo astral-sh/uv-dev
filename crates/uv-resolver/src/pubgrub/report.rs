@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fmt::Write;
 use std::iter;
 use std::ops::Bound;
+use std::ptr;
 
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
@@ -37,6 +38,9 @@ use crate::resolver::{
 use crate::{Flexibility, InMemoryIndex, Options, ResolverEnvironment, VersionsResponse};
 use uv_configuration::EffectiveExcludeNewerSource;
 
+mod sole_candidate;
+pub(crate) use sole_candidate::SoleCandidateContext;
+
 type ReportDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
 
 #[derive(Debug)]
@@ -53,14 +57,20 @@ pub(crate) struct PubGrubReportFormatter<'a> {
     /// The members of the workspace.
     pub(crate) workspace_members: &'a BTreeSet<PackageName>,
 
+    pub(crate) sole_candidates: &'a SoleCandidateContext,
+    pub(crate) options: &'a Options,
+    pub(crate) index_locations: &'a IndexLocations,
+    pub(crate) fork_urls: &'a ForkUrls,
+    pub(crate) fork_indexes: &'a ForkIndexes,
+
     /// The compatible tags for the resolution.
     pub(crate) tags: Option<&'a Tags>,
 }
 
 /// Render a PubGrub report without recursive tree traversal.
 ///
-/// This preserves the output and shared-node reference behavior of
-/// [`pubgrub::DefaultStringReporter`], whose recursive entry point is private.
+/// The iterative traversal follows [`pubgrub::DefaultStringReporter`] for numbering and referencing
+/// shared deductions.
 pub(crate) fn report(
     derivation_tree: &ErrorTree,
     formatter: &PubGrubReportFormatter<'_>,
@@ -101,6 +111,16 @@ impl IterativeReporter {
             match task {
                 Task::Build(current) => {
                     tasks.push(Task::Finish(current.shared_id));
+                    if let Some((dependency, candidate)) =
+                        formatter.explain_sole_candidate(current, ptr::eq(current, root))
+                    {
+                        self.lines.push(candidate.message);
+                        if !candidate.includes_dependency {
+                            self.lines
+                                .push(formatter.and_explain_external(dependency, &current.terms));
+                        }
+                        continue;
+                    }
                     match (current.cause1.as_ref(), current.cause2.as_ref()) {
                         (
                             DerivationTree::External(external1),
@@ -131,14 +151,27 @@ impl IterativeReporter {
                                         DerivationTree::External(prior_external),
                                         DerivationTree::Derived(prior_derived),
                                     ) => {
-                                        tasks.push(Task::Emit(
-                                            formatter.and_explain_prior_and_external(
-                                                prior_external,
-                                                external,
-                                                &current.terms,
-                                            ),
-                                        ));
-                                        tasks.push(Task::Build(prior_derived));
+                                        let candidate =
+                                            formatter.explain_sole_candidate(derived, false);
+                                        let continuation =
+                                            if candidate.as_ref().is_some_and(|(_, explanation)| {
+                                                explanation.includes_dependency
+                                            }) {
+                                                formatter
+                                                    .and_explain_external(external, &current.terms)
+                                            } else {
+                                                formatter.and_explain_prior_and_external(
+                                                    prior_external,
+                                                    external,
+                                                    &current.terms,
+                                                )
+                                            };
+                                        tasks.push(Task::Emit(continuation));
+                                        let task = candidate.map_or(
+                                            Task::Build(prior_derived),
+                                            |(_, candidate)| Task::Emit(candidate.message),
+                                        );
+                                        tasks.push(task);
                                     }
                                     _ => {
                                         tasks.push(Task::Emit(
@@ -323,20 +356,10 @@ impl ReportFormatter<PubGrubPackage, Range<Version>, UnavailableReason>
                         }
                         UnavailableReason::Version(reason) => {
                             let range = self.compatible_range(package, set);
-                            let message = if range.plural() {
-                                reason.plural_message()
-                            } else {
-                                reason.singular_message()
-                            };
-                            let context = reason.context_message(
-                                self.tags,
-                                self.python_requirement.target().abi_tag(),
-                            );
-                            if let Some(context) = context {
-                                format!("{}{}{}", range, padded(" ", &message, " "), context)
-                            } else {
-                                format!("{}{}", range, padded(" ", &message, ""))
-                            }
+                            format!(
+                                "{range} {}",
+                                self.format_version_reason(reason, range.plural())
+                            )
                         }
                     }
                 }
@@ -678,6 +701,21 @@ impl PubGrubReportFormatter<'_> {
         PackageRange::availability(package, range, Some(self))
     }
 
+    fn format_version_reason(&self, reason: &UnavailableVersion, plural: bool) -> String {
+        let mut message = if plural {
+            reason.plural_message()
+        } else {
+            reason.singular_message()
+        };
+        if let Some(context) =
+            reason.context_message(self.tags, self.python_requirement.target().abi_tag())
+        {
+            message.push(' ');
+            message.push_str(&context);
+        }
+        message
+    }
+
     /// Format two external incompatibilities, combining them if possible.
     fn format_both_external(
         &self,
@@ -734,21 +772,24 @@ impl PubGrubReportFormatter<'_> {
         derivation_tree: &ErrorTree,
         index: &InMemoryIndex,
         selector: &CandidateSelector,
-        index_locations: &IndexLocations,
         index_capabilities: &IndexCapabilities,
         available_indexes: &FxHashMap<PackageName, BTreeSet<IndexUrl>>,
         unavailable_packages: &FxHashMap<PackageName, UnavailablePackage>,
         incomplete_packages: &FxHashMap<PackageName, BTreeMap<Version, MetadataUnavailable>>,
-        fork_urls: &ForkUrls,
-        fork_indexes: &ForkIndexes,
         env: &ResolverEnvironment,
         current_environment: &MarkerEnvironment,
         tags: Option<&Tags>,
         workspace_members: &BTreeSet<PackageName>,
-        options: &Options,
         inherited_exclude_newer_ranges: &FxHashMap<PackageName, Range<Version>>,
         output_hints: &mut IndexSet<PubGrubHint>,
     ) {
+        let Self {
+            options,
+            index_locations,
+            fork_urls,
+            fork_indexes,
+            ..
+        } = *self;
         // Check for disjoint target hints (only applicable to universal resolution).
         if let Some(markers) = env.fork_markers() {
             // TODO(konsti): This is a crude approximation to telling the user the difference
@@ -1034,20 +1075,16 @@ impl PubGrubReportFormatter<'_> {
         let mut trees = vec![derivation_tree];
         while let Some(derivation_tree) = trees.pop() {
             match derivation_tree {
-                DerivationTree::External(External::Custom(package, versions, reason)) => {
-                    if matches!(
-                        reason,
-                        UnavailableReason::Version(UnavailableVersion::IncompatibleDist(
-                            IncompatibleDist::Wheel(IncompatibleWheel::ExcludeNewer(_))
-                                | IncompatibleDist::Source(IncompatibleSource::ExcludeNewer(_))
-                        ))
-                    ) {
-                        if let Some(name) = package.name() {
-                            exclude_newer_ranges
-                                .entry(name.clone())
-                                .and_modify(|set| *set = set.union(versions))
-                                .or_insert_with(|| versions.clone());
-                        }
+                DerivationTree::External(External::Custom(
+                    package,
+                    versions,
+                    UnavailableReason::Version(reason),
+                )) if reason.is_exclude_newer() => {
+                    if let Some(name) = package.name() {
+                        exclude_newer_ranges
+                            .entry(name.clone())
+                            .and_modify(|set| *set = set.union(versions))
+                            .or_insert_with(|| versions.clone());
                     }
                 }
                 DerivationTree::External(_) => {}
@@ -2981,6 +3018,11 @@ mod tests {
     }
 
     struct FormatterFixture {
+        sole_candidates: SoleCandidateContext,
+        options: Options,
+        index_locations: IndexLocations,
+        fork_urls: ForkUrls,
+        fork_indexes: ForkIndexes,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         python_requirement: PythonRequirement,
@@ -3004,6 +3046,11 @@ mod tests {
             })
             .expect("valid marker environment");
             Self {
+                sole_candidates: SoleCandidateContext::default(),
+                options: Options::default(),
+                index_locations: IndexLocations::default(),
+                fork_urls: ForkUrls::default(),
+                fork_indexes: ForkIndexes::default(),
                 included_versions: FxHashMap::default(),
                 available_versions: FxHashMap::default(),
                 python_requirement: PythonRequirement::from_marker_environment(
@@ -3021,6 +3068,11 @@ mod tests {
                 python_requirement: &self.python_requirement,
                 workspace_members: &self.workspace_members,
                 tags: None,
+                sole_candidates: &self.sole_candidates,
+                options: &self.options,
+                index_locations: &self.index_locations,
+                fork_urls: &self.fork_urls,
+                fork_indexes: &self.fork_indexes,
             }
         }
     }
@@ -3286,6 +3338,53 @@ mod tests {
                 compatible,
             )),
             "all versions of parent depend on example~=1.4.5"
+        );
+    }
+
+    #[test]
+    fn shared_sole_candidate_keeps_its_numbered_reference() {
+        let name = PackageName::from_str("child").expect("valid name");
+        let version: Version = "1rc1".parse().expect("valid version");
+        let child = PubGrubPackage::base(name.clone());
+        let release = Range::singleton(version.clone());
+        let gap = External::NoVersions(child.clone(), release.complement());
+        let rejection = External::Custom(
+            child.clone(),
+            release,
+            UnavailableReason::Version(UnavailableVersion::InvalidMetadata),
+        );
+        let rejected = DerivationTree::Derived(Derived {
+            terms: Map::from_iter([(child.clone(), Term::Positive(Range::full()))]),
+            cause1: DerivationTree::External(gap).into(),
+            cause2: DerivationTree::External(rejection).into(),
+            shared_id: Some(1),
+        });
+
+        let required_by = |parent: &str| {
+            let dependency = External::FromDependencyOf(
+                PubGrubPackage::base(parent.parse().expect("valid name")),
+                Range::full(),
+                child.clone(),
+                Range::full(),
+            );
+            derived(rejected.clone(), DerivationTree::External(dependency), None)
+        };
+        let tree = derived(required_by("a"), required_by("b"), None);
+
+        let mut fixture = FormatterFixture::new();
+        fixture
+            .sole_candidates
+            .single_registry_listings
+            .insert(name.clone());
+        let listing = FxHashMap::from_iter([(name, BTreeSet::from([version]))]);
+        let formatter = PubGrubReportFormatter {
+            included_versions: &listing,
+            available_versions: &listing,
+            ..fixture.formatter()
+        };
+        assert_eq!(
+            report(&tree, &formatter),
+            DefaultStringReporter::report_with_formatter(&tree, &formatter)
         );
     }
 

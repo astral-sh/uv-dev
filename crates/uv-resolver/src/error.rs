@@ -29,7 +29,7 @@ use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::pubgrub::{
     PubGrubHint, PubGrubPackage, PubGrubPackageInner, PubGrubReportFormatter, Range,
-    report_derivation_tree,
+    SoleCandidateContext, report_derivation_tree,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::ConflictingDistributionError;
@@ -186,7 +186,7 @@ impl<T> From<tokio::sync::mpsc::error::SendError<T>> for ResolveError {
 }
 
 pub type ErrorTree = DerivationTree<PubGrubPackage, Range<Version>, UnavailableReason>;
-type ErrorExternal = External<PubGrubPackage, Range<Version>, UnavailableReason>;
+pub(crate) type ErrorExternal = External<PubGrubPackage, Range<Version>, UnavailableReason>;
 type ErrorDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
 type ErrorTerms = Map<PubGrubPackage, Term<Range<Version>>>;
 
@@ -439,6 +439,7 @@ pub struct NoSolutionError {
     /// These versions are filtered by [`EnvVars::UV_INTERNAL__TEST_AVAILABLE_VERSION_CUTOFF`] for
     /// deterministic output in tests.
     available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
+    sole_candidates: SoleCandidateContext,
     available_indexes: FxHashMap<PackageName, BTreeSet<IndexUrl>>,
     selector: CandidateSelector,
     python_requirement: PythonRequirement,
@@ -464,6 +465,7 @@ impl NoSolutionError {
         index: InMemoryIndex,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
+        sole_candidates: SoleCandidateContext,
         available_indexes: FxHashMap<PackageName, BTreeSet<IndexUrl>>,
         selector: CandidateSelector,
         python_requirement: PythonRequirement,
@@ -484,6 +486,7 @@ impl NoSolutionError {
             index,
             included_versions,
             available_versions,
+            sole_candidates,
             available_indexes,
             selector,
             python_requirement,
@@ -538,7 +541,10 @@ impl NoSolutionError {
     /// The `[max]` sentinel is used to represent the maximum local version of a package, to
     /// implement PEP 440 semantics for local version equality. For example, `1.0.0+foo` needs to
     /// satisfy `==1.0.0`.
-    pub(crate) fn collapse_local_version_segments(derivation_tree: ErrorTree) -> ErrorTree {
+    pub(crate) fn collapse_local_version_segments(
+        derivation_tree: ErrorTree,
+        bounded_dependencies: &mut FxHashSet<PackageName>,
+    ) -> ErrorTree {
         transform_derivation_tree(
             derivation_tree,
             |external| match external {
@@ -554,6 +560,11 @@ impl NoSolutionError {
                     )))
                 }
                 External::FromDependencyOf(package1, versions1, package2, versions2) => {
+                    if let Some(name) = package2.name_no_root()
+                        && versions2 != Range::full()
+                    {
+                        bounded_dependencies.insert(name.clone());
+                    }
                     let versions1 = versions1.without_local_version_sentinels();
                     let versions2 = versions2.without_local_version_sentinels();
                     Some(DerivationTree::External(External::FromDependencyOf(
@@ -775,6 +786,11 @@ impl NoSolutionError {
         let formatter = PubGrubReportFormatter {
             included_versions: &self.included_versions,
             available_versions: &self.available_versions,
+            sole_candidates: &self.sole_candidates,
+            options: &self.options,
+            index_locations: &self.index_locations,
+            fork_urls: &self.fork_urls,
+            fork_indexes: &self.fork_indexes,
             python_requirement: &self.python_requirement,
             workspace_members: &self.workspace_members,
             tags: self.tags.as_ref(),
@@ -836,18 +852,14 @@ impl NoSolutionError {
             &tree,
             &self.index,
             &self.selector,
-            &self.index_locations,
             &self.index_capabilities,
             &self.available_indexes,
             &self.unavailable_packages,
             &self.incomplete_packages,
-            &self.fork_urls,
-            &self.fork_indexes,
             &self.env,
             &self.current_environment,
             self.tags.as_ref(),
             &self.workspace_members,
-            &self.options,
             &inherited_exclude_newer_ranges,
             &mut hints,
         );
@@ -864,6 +876,7 @@ impl std::fmt::Debug for NoSolutionError {
             index: _,
             included_versions,
             available_versions,
+            sole_candidates,
             available_indexes,
             selector,
             python_requirement,
@@ -884,6 +897,7 @@ impl std::fmt::Debug for NoSolutionError {
             .field("error", error)
             .field("included_versions", included_versions)
             .field("available_versions", available_versions)
+            .field("sole_candidates", sole_candidates)
             .field("available_indexes", available_indexes)
             .field("selector", selector)
             .field("python_requirement", python_requirement)
@@ -2362,7 +2376,10 @@ mod tests {
         let thread = std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(|| {
-                let tree = NoSolutionError::collapse_local_version_segments(deep_derivation_tree());
+                let tree = NoSolutionError::collapse_local_version_segments(
+                    deep_derivation_tree(),
+                    &mut FxHashSet::default(),
+                );
                 drop_derivation_tree(tree);
             })?;
 
