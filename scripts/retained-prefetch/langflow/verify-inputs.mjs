@@ -434,6 +434,88 @@ function readBlob(sha) {
  if(sha!==digest)throw Error("wrong blob for "+sha)
  return data.toString()
 }
-const {pool,index}=pack((await enriched(readBlob)).cases)
+const {cases}=await enriched(readBlob)
+const {pool,index}=pack(cases)
 if(pool!==read("pool.jsonl") || index!==read("index.json"))throw Error("fixture mismatch")
+
+// Bounds retain the cuts of the compiled domain. "matches" operates on
+// points either at a version or infinitesimally to its left or right.
+function translate(pkg, mask, specs) {
+  const has=i=>!!(mask & pkg.points[i][2])
+  const bounds=[], terms=[]
+  for(let i=0;i<pkg.points.length;++i)if(has(i)){
+    const lo=i
+    while(i+1<pkg.points.length && has(i+1))i++
+    bounds.push([lo,i])
+  }
+  const format=(i,lower)=>{
+    const [v,offset]=pkg.points[i]
+    if(lower){
+      if(offset<0)throw Error("negative offset within domain")
+      return offset ? ">="+v+",!="+v : ">="+v
+    }
+    if(offset>0){
+      const [next,d]=pkg.points[i+1]
+      if(d)throw Error("no next cut")
+      return "<="+next+",!="+next
+    }
+    return offset<0?"<="+v+",!="+v:"<="+v
+  }
+  if(!bounds.length)return "<0.dev0"
+  const start=bounds[0][0], end=bounds.at(-1)[1]
+  if(start===end && pkg.points[start][1]===0)return "=="+pkg.points[start][0]
+  if(start>0)terms.push(format(start,true))
+  if(end<pkg.points.length-1)terms.push(format(end,false))
+  for(let j=1;j<bounds.length;j++){
+    const a=bounds[j-1][1]+1,b=bounds[j][0]-1
+    // Preserve wildcard gaps such as !=1.2.*.
+    const [lo,loSide]=pkg.points[a], [hi,hiSide]=pkg.points[b+1]
+    if(!loSide && !hiSide && /\.?dev\.?0?$/.test(lo)){
+      const parts=lo.replace(/\.?dev\.?0?$/,"").split(".").map(Number)
+      let wildcard
+      while(parts.length){
+        const next=parts.slice()
+        next[next.length-1]++
+        if(specs.cmp(next.join(".")+".dev0",hi)===0){
+          wildcard=parts.join(".")+".*"
+          break
+        }
+        if(parts.pop())break
+      }
+      if(wildcard){
+        terms.push("!="+wildcard)
+        continue
+      }
+    }
+    // Other Poetry gaps may be inexpressible as a PEP 508 conjunction.
+    for(let i=a;i<=b;i++){
+      const [v,off]=pkg.points[i]
+      if(!off)terms.push("!="+v)
+    }
+  }
+  return [...new Set(terms)].join(",")
+}
+
+function buildSpelling(cases,specs){
+  const table={},report={requirements:0,approximate:0,releasesCompared:0}
+  for(const c of Object.values(cases))for(const {releases} of c.pkgs){
+    for(const r of releases)for(const [q,mask,exact] of r.deps){
+      const key=q+":"+mask.toString(16)
+      if(key in table)continue
+      const pkg=c.pkgs[q], pep=translate(pkg,mask,specs)
+      const parsed=specs.parse(pep||"*")
+      for(const {v,bit} of pkg.releases){
+        if(specs.matches(parsed,v)!==!!(bit&mask))throw Error("release mismatch "+key)
+        report.releasesCompared++
+      }
+      if(pep.startsWith("==")!==exact)throw Error("singleton priority changed")
+      if(pkg.points.some(([v,offset,b])=>specs.matches(parsed,v,offset)!==!!(b&mask)))report.approximate++
+      report.requirements++
+      table[key]=pep
+    }
+  }
+  return {table,report}
+}
+const spelling=JSON.stringify(buildSpelling(cases,specifiers()))+"\n"
+if(read("specifiers.json")!==spelling)throw Error("specifier mismatch")
 process.stdout.write("All input and output bytes match.\n")

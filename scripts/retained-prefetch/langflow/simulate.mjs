@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Adapted fleet solver. See README.md for provenance.
 import {readFileSync} from "node:fs"
+import {pathToFileURL} from "node:url"
 import {unpack} from "./pack.mjs"
 
 const solve = (function solve({names, pkgs, locked}, {
@@ -459,10 +460,11 @@ function network({slots=16,latency=20,rate=4*1024**2/1000,primed=new Set(),reval
   }
 }
 function replay({events,f},mode,options) {
-  const net=network(options)
+  const net=(options?.makeNetwork??network)(options)
   const used=new Set(events.filter(e=>e.event==='select').map(e=>e.p+'@'+e.v))
   const tried=new Map(), last=new Map(), pending=new Map(), actions=[], batches=[]
   const demanded=new Set()
+  const held=new Map()
   let current
   for(const e of events) {
     if(e.event==="prefix" || f.aliases[e.p])continue
@@ -498,12 +500,20 @@ function replay({events,f},mode,options) {
         actions.push({event:"resume",p,cursor:tail.start,sent})
       }
       const history=tried.get(p)??new Set()
+      if(held.has(p) && !history.has(e.v)) {
+        const sent=held.get(p);send(sent)
+        held.delete(p);actions.push({event:"release",p,sent})
+      }
       const n=history.size, previous=last.get(p)??0
       if((!options?.distinct || !history.has(e.v)) && ([5,10,20].some(k=>n>=k && previous<k) || (n>=20 && n-previous>=20))) {
         batches.push(p)
         const frozen={...e,observed:options?.recent?e.recent[options.recent]:e.observed,select,limit:Math.min(n,50)}
         const {sent,tail}=plan({...frozen,mode:pending.has(p)?"stock":mode})
-        send(sent)
+        if(options?.freeze && history.has(e.v) && n>=options.freeze && sent.length){
+          if(held.has(p))throw Error("nested hold")
+          held.set(p,sent)
+          actions.push({event:"hold",p,n,sent})
+        }else send(sent)
         if(tail) {
           actions.push({event:"suspend",p,cursor:tail.start,sent})
           pending.set(p,Object.freeze({...frozen,...tail}))
@@ -592,5 +602,9 @@ function summarize(rows) {
  return {sum,counts,costs,settings,rows}
 }
 const read=file=>readFileSync(new URL(file,import.meta.url),"utf8")
-const results=experiment(unpack({pool:read("pool.jsonl"),index:read("index.json")}))
-console.log(process.argv[2]==="--summary"?JSON.stringify(results.sum,null,2):JSON.stringify(results))
+export {stripped,settings,traceCase,replay,delta,read}
+
+if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
+  const results=experiment(unpack({pool:read("pool.jsonl"),index:read("index.json")}))
+  console.log(process.argv[2]==="--summary"?JSON.stringify(results.sum,null,2):JSON.stringify(results))
+}
