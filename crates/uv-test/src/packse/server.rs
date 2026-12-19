@@ -22,6 +22,7 @@ use uv_distribution_filename::{VariantLabel, WheelFilename};
 use uv_distribution_types::{PEP_825_SCHEMA, PEP_850_SCHEMA};
 use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifiers};
+use uv_pypi_types::Yanked;
 
 use crate::http_server::{HttpServer, content_type_for_filename};
 use crate::vendor::{VendorArtifact, vendor_artifacts};
@@ -47,7 +48,7 @@ struct IndexFile {
 struct DistributionMetadata {
     requires_python: Option<VersionSpecifiers>,
     upload_time: Option<String>,
-    yanked: bool,
+    yanked: Yanked,
 }
 
 enum FileData {
@@ -267,7 +268,7 @@ impl ServerIndex {
         let distribution = distribution.map(|(package, artifact)| DistributionMetadata {
             requires_python: package.requires_python.clone(),
             upload_time: artifact.upload_time.clone(),
-            yanked: package.yanked,
+            yanked: package.yanked.clone(),
         });
         self.register_file(
             package_name.clone(),
@@ -483,8 +484,8 @@ fn build_simple_api_response(
                 if let Some(requires_python) = &distribution.requires_python {
                     file_obj["requires-python"] = json!(requires_python);
                 }
-                if distribution.yanked {
-                    file_obj["yanked"] = json!(true);
+                if distribution.yanked.is_yanked() {
+                    file_obj["yanked"] = json!(distribution.yanked);
                 }
             }
             file_obj
