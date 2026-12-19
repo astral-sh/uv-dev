@@ -11,6 +11,7 @@ use uv_resolver_types::PackageNodeKind;
 use crate::candidate_selector::CandidateSelector;
 use crate::prioritized_distribution::CompatibleDist;
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
+use crate::resolver::lookahead::Trigger;
 use crate::resolver::requests::{MetadataRequest, MetadataRequests};
 use crate::version_map::VersionMap;
 use crate::{PythonRequirement, ResolveError, ResolverEnvironment, VersionsResponse};
@@ -140,7 +141,7 @@ impl BatchPrefetcher {
                 env,
             )?
         } else {
-            self.prefetch_runner.predict_next(
+            Self::next_prediction(
                 &versions_response,
                 version,
                 current_range,
@@ -148,6 +149,17 @@ impl BatchPrefetcher {
                 python_requirement,
                 selector.use_highest_version(name, env),
             )
+            .and_then(|(version, dist)| {
+                let trigger = if num_tried == 1 {
+                    Trigger::SecondChoice
+                } else {
+                    Trigger::Refill
+                };
+                self.prefetch_runner
+                    .requests
+                    .predict(dist, trigger)
+                    .then_some(version)
+            })
         };
         if let Some(trigger) = trigger {
             self.refill_on.insert(name.clone(), trigger);
@@ -216,20 +228,17 @@ impl BatchPrefetcher {
             .join(", ");
         debug!("Tried {total_versions} versions: {counts}");
     }
-}
 
-impl BatchPrefetcherRunner {
     /// Predict one more release when demand reaches the end of a batch. The
     /// next batch can then start without waiting for its first download.
-    fn predict_next(
-        &self,
+    fn next_prediction(
         response: &VersionsResponse,
         version: &Version,
         current_range: &Range<Version>,
         unchanging: Option<&Term<Range<Version>>>,
         python_requirement: &PythonRequirement,
         highest: bool,
-    ) -> Option<Version> {
+    ) -> Option<(Version, Dist)> {
         let VersionsResponse::Found(maps) = response else {
             return None;
         };
@@ -267,7 +276,11 @@ impl BatchPrefetcherRunner {
                     continue;
                 }
                 let prioritized = handle.for_prediction(version)?;
-                let dist = prioritized.get()?;
+                // A whole-release yank can create a gap in a lockstep walk.
+                // Look past releases that need no metadata to reject.
+                let Some(dist) = prioritized.get() else {
+                    continue;
+                };
                 let CompatibleDist::CompatibleWheel { wheel, .. } = &dist else {
                     return None;
                 };
@@ -283,12 +296,14 @@ impl BatchPrefetcherRunner {
                     return None;
                 }
                 let prediction = Dist::Built(BuiltDist::Registry(prioritized.built_dist()?));
-                return self.requests.predict(prediction).then(|| version.clone());
+                return Some((version.clone(), prediction));
             }
         }
         None
     }
+}
 
+impl BatchPrefetcherRunner {
     /// Given that the conditions for prefetching are met, find the versions to prefetch and
     /// send the prefetch requests.
     fn send_prefetch(

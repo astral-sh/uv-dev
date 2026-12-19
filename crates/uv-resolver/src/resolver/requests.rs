@@ -14,6 +14,7 @@ use crate::prioritized_distribution::RegistryVariantsJson;
 use crate::pubgrub::Range;
 use crate::resolved::ResolvedDistRef;
 use crate::resolver::index::{FxRegisteredEntry, ParsedVariantsJsonResponse};
+use crate::resolver::lookahead::Trigger;
 use crate::resolver::{InMemoryIndex, MetadataResponse, Request, VersionsResponse};
 use crate::{PythonRequirement, ResolveError};
 
@@ -175,8 +176,8 @@ impl MetadataRequests {
 
     /// A prediction never claims a once-map entry. Drop the hint if the fetcher
     /// already has a full queue.
-    pub(super) fn predict(&self, dist: Dist) -> bool {
-        self.sender.try_send(Request::Predict(dist)).is_ok()
+    pub(super) fn predict(&self, dist: Dist, trigger: Trigger) -> bool {
+        self.sender.try_send(Request::Predict(dist, trigger)).is_ok()
     }
 
     /// Schedule metadata retrieval without retaining or cloning its cache identity.

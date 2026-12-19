@@ -13,6 +13,13 @@ use super::{MetadataResponse, ResolverProvider, WheelMetadataResult};
 
 type Predictions = FxHashMap<DistributionId, oneshot::Receiver<(Dist, ArchiveMetadata)>>;
 
+/// Evidence for starting an optional metadata request.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Trigger {
+    SecondChoice,
+    Refill,
+}
+
 /// Metadata that has no registered consumer yet. A normal request can claim a receiver
 /// and wait for the producer even while the download is in progress.
 pub(super) struct Lookahead(RefCell<Option<Predictions>>);
@@ -31,13 +38,24 @@ impl Lookahead {
         *self.0.borrow_mut() = None;
     }
 
-    pub(super) async fn prefetch(&self, provider: &impl ResolverProvider, dist: Dist) {
+    pub(super) async fn prefetch(
+        &self,
+        provider: &impl ResolverProvider,
+        dist: Dist,
+        trigger: Trigger,
+    ) {
         let mut send = {
             let mut state = self.0.borrow_mut();
             let Some(predictions) = state.as_mut() else {
                 return;
             };
-            if predictions.len() >= Self::MAX_UNCLAIMED {
+            // A series of unrelated two-choice searches could spend the entire
+            // prediction budget. Reserve two places for walks already in progress.
+            let limit = match trigger {
+                Trigger::SecondChoice => Self::MAX_UNCLAIMED - 2,
+                Trigger::Refill => Self::MAX_UNCLAIMED,
+            };
+            if predictions.len() >= limit {
                 return;
             }
             let Entry::Vacant(entry) = predictions.entry(dist.distribution_id()) else {

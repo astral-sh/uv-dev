@@ -378,7 +378,7 @@ fn empty_ssl_cert_file_lock() -> Result<()> {
     Ok(())
 }
 
-/// Walk five releases before an ordinary batch can start. Version 3 must promote
+/// Fetch five sidecars before an ordinary batch can start. Version 3 must promote
 /// an in-flight success, version 2 must retry a failed prediction, and version 1
 /// must remain unclaimed. Each response after the first waits for the next GET,
 /// so issuing a request after its result is needed would block the solve.
@@ -395,7 +395,7 @@ fn metadata_lookahead_promotes_only_requested_successes() -> Result<()> {
         };
         format!("Metadata-Version: 2.3\nName: choice\nVersion: {version}.0\n{requires}\n")
     };
-    let files: Vec<_> = (1..=5)
+    let mut files: Vec<_> = (1..=5)
         .map(|version| {
             let filename = filename(version);
             json!({
@@ -406,6 +406,14 @@ fn metadata_lookahead_promotes_only_requested_successes() -> Result<()> {
             })
         })
         .collect();
+    // Predicting past a fully yanked release requires no request for its metadata.
+    let yanked = "choice-3.5-py3-none-any.whl";
+    files.push(json!({
+        "filename": yanked,
+        "url": format!("/{yanked}"),
+        "hashes": {},
+        "yanked": true,
+    }));
     let simple = json!({"name": "choice", "files": files}).to_string();
     let counts = Arc::new(<[AtomicUsize; 5]>::default());
     let observed = counts.clone();

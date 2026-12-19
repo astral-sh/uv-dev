@@ -78,7 +78,7 @@ pub(crate) use crate::resolver::fork_map::{ForkMap, ForkSet};
 pub use crate::resolver::index::InMemoryIndex;
 use crate::resolver::index::ParsedVariantsJsonResponse;
 use crate::resolver::indexes::Indexes;
-use crate::resolver::lookahead::Lookahead;
+use crate::resolver::lookahead::{Lookahead, Trigger};
 use crate::resolver::package_source::PackageSource;
 pub use crate::resolver::provider::{
     DefaultResolverProvider, MetadataResponse, PackageVersionsResult, ResolverProvider,
@@ -2465,7 +2465,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             }
 
             // Fetch distribution metadata from the distribution database.
-            Request::Predict(dist) => {
+            Request::Predict(dist, trigger) => {
                 if !self.dependency_mode.is_transitive() || !provider.may_predict_metadata() {
                     return Ok(None);
                 }
@@ -2475,7 +2475,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     .get_registered(dist.distribution_id())
                     .is_none()
                 {
-                    lookahead.prefetch(provider, dist).boxed_local().await;
+                    lookahead.prefetch(provider, dist, trigger).boxed_local().await;
                 }
                 Ok(None)
             }
@@ -3700,7 +3700,7 @@ pub(crate) enum Request {
     /// A request to fetch the metadata for a built or source distribution.
     Dist(Dist),
     /// An optional sidecar read without a registered consumer.
-    Predict(Dist),
+    Predict(Dist, Trigger),
     /// A request to fetch the metadata from an already-installed distribution.
     Installed(InstalledDist),
     /// A request to fetch variant metadata for a selected version.
@@ -3757,7 +3757,7 @@ impl Display for Request {
             Self::Package(package_name, _) => {
                 write!(f, "Versions {package_name}")
             }
-            Self::Predict(dist) => {
+            Self::Predict(dist, _) => {
                 write!(f, "Predict metadata `{dist}`")
             }
             Self::Dist(dist) => {
