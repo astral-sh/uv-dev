@@ -148,6 +148,7 @@ struct ResolverState<InstalledPackages: InstalledPackagesProvider> {
     variants_target: Option<SupportedVariantProperties>,
     python_requirement: PythonRequirement,
     conflicts: Conflicts,
+    combine_root_conflicts: bool,
     workspace_members: BTreeSet<PackageName>,
     selector: CandidateSelector,
     index: InMemoryIndex,
@@ -264,6 +265,8 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
         installed_packages: InstalledPackages,
     ) -> Self {
         let state = ResolverState {
+            combine_root_conflicts: !conflicts.is_empty()
+                && environment::combine::can_combine(&manifest, &env, options.dependency_mode),
             index: index.clone(),
             git: git.clone(),
             capabilities: capabilities.clone(),
@@ -2020,6 +2023,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 env,
                 python_requirement,
                 &self.conflicts,
+                self.combine_root_conflicts && matches!(&**package, PubGrubPackageInner::Root(_)),
             ))
         }
     }
@@ -3837,6 +3841,7 @@ impl ForkedDependencies {
         env: &ResolverEnvironment,
         python_requirement: &PythonRequirement,
         conflicts: &Conflicts,
+        combine_root_conflicts: bool,
     ) -> Self {
         let deps = match dependencies {
             Dependencies::Available(deps) => deps,
@@ -3857,6 +3862,9 @@ impl ForkedDependencies {
         }
         let (mut forks, diverging_packages) =
             Self::fork(name_to_deps, env, python_requirement, conflicts);
+        if combine_root_conflicts {
+            environment::combine::combine(&mut forks, conflicts);
+        }
         if forks.is_empty() {
             Self::Unforked(vec![])
         } else if forks.len() == 1 {

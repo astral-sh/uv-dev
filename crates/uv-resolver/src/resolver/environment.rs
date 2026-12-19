@@ -15,6 +15,8 @@ use crate::resolver::ForkState;
 use crate::universal_marker::{ConflictMarker, UniversalMarker};
 use crate::{PythonRequirement, ResolveError};
 
+pub(super) mod combine;
+
 /// Represents one or more marker environments for a resolution.
 ///
 /// Dependencies outside of the marker environments represented by this value

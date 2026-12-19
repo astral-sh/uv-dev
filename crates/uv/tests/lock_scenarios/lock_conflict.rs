@@ -10782,6 +10782,50 @@ fn conflict_item_unknown_field() -> Result<()> {
     Ok(())
 }
 
+/// Both `first` and `second` conflict with the same two mutually exclusive extras.
+/// They can share a resolution when neither of those extras is active.
+#[test]
+fn overlapping_pairs_of_conflicts() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        first = ["sortedcontainers==2.4.0"]
+        second = ["sortedcontainers==2.4.0"]
+        old = ["sortedcontainers==2.2.2"]
+        recent = ["sortedcontainers==2.3.0"]
+
+        [tool.uv]
+        conflicts = [
+            [{ extra = "first" }, { extra = "old" }],
+            [{ extra = "second" }, { extra = "old" }],
+            [{ extra = "first" }, { extra = "recent" }],
+            [{ extra = "second" }, { extra = "recent" }],
+            [{ extra = "old" }, { extra = "recent" }],
+        ]
+    "#})?;
+
+    uv_snapshot!(
+        context.filters(),
+        context.lock().env("RUST_LOG", "uv_resolver::resolver=info"),
+        @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    INFO Solved your requirements for 4 environments
+    Resolved 4 packages in [TIME]
+    "
+    );
+
+    Ok(())
+}
+
 /// Test that many pairwise conflicts sharing a common extra don't cause
 /// exponential fork growth. This mimics the pattern seen in projects like
 /// sktime, where CI pin extras (e.g., `dependencies_lowest`) conflict with
