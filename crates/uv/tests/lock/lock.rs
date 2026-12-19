@@ -52549,3 +52549,112 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
 
     Ok(())
 }
+
+/// Incompatible releases on either side of version 4 must not hide the split at
+/// Python 3.11. Raising the minimum package version makes only the lower fork fail.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_across_incompatible_python_floors() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let package = "example".parse()?;
+    let index = context.temp_dir.child("simple/example");
+    index.create_dir_all()?;
+    let mut links = String::new();
+    for version in 1..=32 {
+        let minor = match version {
+            1 => 10,
+            2 => 13,
+            4 => 11,
+            _ => 14,
+        };
+        let floor = format!(">=3.{minor}").parse()?;
+        let (filename, wheel) = WheelBuilder::new(&package, &version.to_string().parse()?)
+            .requires_python(Some(&floor))
+            .build();
+        index.child(&filename).write_binary(&wheel)?;
+        writeln!(
+            links,
+            r#"<a href="{filename}" data-requires-python="&gt;=3.{minor}" data-upload-time="2024-01-01T00:00:00Z">{filename}</a>"#
+        )?;
+    }
+    index.child("index.html").write_str(&links)?;
+    let project = context.temp_dir.child("pyproject.toml");
+    let manifest = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.10,<3.13"
+        dependencies = ["example"]
+    "#};
+    project.write_str(manifest)?;
+    let args = ["--offline", "--default-index", "simple"];
+    context.lock().args(args).assert().success();
+
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--no-header", "--no-annotate", "--no-hashes",
+    ]), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    example==1 ; python_full_version < '3.11'
+    example==4 ; python_full_version >= '3.11'
+    ");
+
+    project.write_str(&manifest.replace("example", "example>=2"))?;
+    let failed = context.lock().args(args).arg("--upgrade").assert().code(1);
+    let explanation = std::str::from_utf8(&failed.get_output().stderr)?;
+    assert!(
+        explanation.contains("python_full_version == '3.10.*'"),
+        "{explanation}"
+    );
+    assert!(
+        explanation.contains("example==4 depends on Python>=3.11"),
+        "{explanation}"
+    );
+
+    let adapter = context.temp_dir.child("simple/adapter");
+    adapter.create_dir_all()?;
+    let mut links = String::new();
+    for (version, dependency) in [("1", "example"), ("2", "example!=4")] {
+        let (filename, wheel) = WheelBuilder::new(&"adapter".parse()?, &version.parse()?)
+            .requires(&[dependency.parse()?])
+            .build();
+        adapter.child(&filename).write_binary(&wheel)?;
+        writeln!(
+            links,
+            r#"<a href="{filename}" data-upload-time="2024-01-01T00:00:00Z">{filename}</a>"#
+        )?;
+    }
+    adapter.child("index.html").write_str(&links)?;
+
+    // Below the conflict threshold uv prefers adapter 2 and accepts example 1.
+    // The fifth incompatible release changes which package uv resolves first.
+    for (upper, expected) in [
+        (9, "adapter==2\nexample==1"),
+        (10, "adapter==1\nexample==4"),
+    ] {
+        project.write_str(&format!(
+            indoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = "==3.12.*"
+            dependencies = ["example<{upper},!=2,!=3", "adapter"]
+        "#},
+            upper = upper
+        ))?;
+        context
+            .lock()
+            .args(args)
+            .arg("--upgrade")
+            .assert()
+            .success();
+        let exported = context
+            .export()
+            .args(["--frozen", "--no-header", "--no-annotate", "--no-hashes"])
+            .assert()
+            .success();
+        let pins = std::str::from_utf8(&exported.get_output().stdout)?.replace("\r\n", "\n");
+        assert_eq!(pins.trim(), expected);
+    }
+    Ok(())
+}

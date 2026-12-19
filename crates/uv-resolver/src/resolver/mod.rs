@@ -694,12 +694,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             continue 'FORK;
                         }
                         ResolverVersion::Unavailable(version, reason) => {
-                            state.add_unavailable_version(
-                                version,
-                                reason,
-                                &self.index,
-                                &self.installed_packages,
-                            );
+                            state.add_unavailable_version(version, reason, &self);
                             continue;
                         }
                     };
@@ -3372,6 +3367,100 @@ impl<'index> ForkState<'index> {
         }
     }
 
+    /// Find how far the same Python rejection applies to preceding releases.
+    /// Reject enough releases individually to retain the
+    /// priority changes and manual backtracks of the repeated-conflict heuristic.
+    fn python_release_run<InstalledPackages: InstalledPackagesProvider>(
+        &self,
+        version: &Version,
+        requires_python: &VersionSpecifiers,
+        kind: PythonRequirementKind,
+        resolver: &ResolverState<InstalledPackages>,
+    ) -> Option<Version> {
+        let saturated = |counts: &FxHashMap<Id<PubGrubPackage>, usize>| {
+            counts
+                .get(&self.next)
+                .is_some_and(|&n| n >= CONFLICT_THRESHOLD)
+        };
+        if !saturated(&self.conflict_tracker.culprit)
+            || !saturated(&self.conflict_tracker.affected)
+            || resolver.tags.is_some()
+            || self.env.marker_environment().is_some()
+            || self
+                .python_requirement
+                .target()
+                .is_contained_by(requires_python)
+        {
+            return None;
+        }
+        let expected = if self.python_requirement.installed() == self.python_requirement.target() {
+            PythonRequirementKind::Installed
+        } else {
+            PythonRequirementKind::Target
+        };
+        if kind != expected {
+            return None;
+        }
+        let package = &self.pubgrub.package_store[self.next];
+        let PackageSource::Registry(None) =
+            PackageSource::from_fork(package, &self.fork_urls, &self.fork_indexes)
+        else {
+            return None;
+        };
+        let name = package.name_no_root()?;
+        if resolver.urls.any_url(name) || resolver.indexes.contains_key(name) {
+            return None;
+        }
+        let response = resolver.index.implicit().get(name)?;
+        let VersionsResponse::Found(ref maps) = *response else {
+            return None;
+        };
+        let [map] = maps.as_slice() else {
+            return None;
+        };
+        if !resolver.installed_packages.get_packages(name).is_empty() {
+            return None;
+        }
+        let Term::Positive(range) = self
+            .pubgrub
+            .partial_solution
+            .term_intersection_for_package(self.next)?
+        else {
+            return None;
+        };
+        let below = Range::<Version>::strictly_lower_than(version.clone());
+        let target = self.python_requirement.target().range();
+        let outside = |requires: &VersionSpecifiers| {
+            let releases = release_specifiers_to_ranges(requires.clone());
+            // uv compares lower bounds when checking Requires-Python. Ignore
+            // an upper bound on the release even if it excludes the target.
+            releases.bounding_range().is_some_and(|(lower, _)| {
+                matches!(lower, Bound::Included(v) | Bound::Excluded(v) if !target.upper().contains(v))
+                    && *target.lower() < uv_pep440::LowerBound(lower.cloned())
+            })
+        };
+        if !outside(requires_python) {
+            return None;
+        }
+        let first = map
+            .iter(&below)
+            .rev()
+            .take(127)
+            .take_while(|(release, dist)| {
+                // Leave prereleases to the selector so they can still be
+                // reported as policy exclusions in failure explanations.
+                !release.any_prerelease()
+                    && range.contains(release)
+                    && dist
+                        .probe()
+                        .and_then(PrioritizedDist::get)
+                        .is_some_and(|dist| dist.requires_python() == Some(requires_python))
+            })
+            .map(|(release, _)| release)
+            .last()?;
+        Some(first.clone())
+    }
+
     /// Records that a version cannot be used.
     ///
     /// The rejected version is widened to the gap around it, so that a run of rejected versions
@@ -3379,15 +3468,13 @@ impl<'index> ForkState<'index> {
     /// none at all when that version is itself unknown: `--exclude-newer` drops a version whose
     /// files carry no upload time from [`KnownVersions::get_or_update`], but every one of its
     /// distributions is incompatible, so it cannot be selected either.
+    #[cold]
     fn add_unavailable_version<InstalledPackages: InstalledPackagesProvider>(
         &mut self,
         version: Version,
         reason: UnavailableVersion,
-        index: &InMemoryIndex,
-        installed_packages: &InstalledPackages,
+        resolver: &ResolverState<InstalledPackages>,
     ) {
-        let versions = self.widen_version_to_gap(&version, index, installed_packages);
-
         // Incompatible requires-python versions are special in that we track
         // them as incompatible dependencies instead of marking the package version
         // as unavailable directly.
@@ -3396,6 +3483,21 @@ impl<'index> ForkState<'index> {
             | IncompatibleDist::Wheel(IncompatibleWheel::RequiresPython(requires_python, kind)),
         ) = reason
         {
+            let mut versions =
+                self.widen_version_to_gap(&version, &resolver.index, &resolver.installed_packages);
+            if let Some(first) = self.python_release_run(&version, &requires_python, kind, resolver)
+            {
+                // Preserve the Python dependency and add the actual decision
+                // so that propagation can still backjump on other packages.
+                let bottom = self.widen_version_to_gap(
+                    &first,
+                    &resolver.index,
+                    &resolver.installed_packages,
+                );
+                let span = Range::<Version>::from_range_bounds(first..=version.clone());
+                versions = versions.union(&span).union(&bottom);
+                debug!("Batched Python exclusions across {versions}");
+            }
             let package = &self.next;
             let python = self.pubgrub.package_store.alloc(PubGrubPackage::from(
                 PubGrubPackageInner::Python(match kind {
@@ -3416,6 +3518,8 @@ impl<'index> ForkState<'index> {
                 .add_decision(self.next, version);
             return;
         }
+        let versions =
+            self.widen_version_to_gap(&version, &resolver.index, &resolver.installed_packages);
         self.pubgrub
             .add_unavailable(self.next, versions, UnavailableReason::Version(reason));
     }

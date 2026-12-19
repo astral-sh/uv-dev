@@ -373,7 +373,15 @@ impl<'a> VersionMapDistHandle<'a> {
     pub(crate) fn prioritized_dist(&self) -> Option<&'a PrioritizedDist> {
         match self.inner {
             VersionMapDistHandleInner::Eager(dist) => Some(dist),
-            VersionMapDistHandleInner::Lazy { lazy, dist } => Some(lazy.get_lazy(dist)?),
+            VersionMapDistHandleInner::Lazy { lazy, dist } => lazy.get_lazy(dist, false),
+        }
+    }
+    /// Inspect a release the solver might never visit. If materializing the
+    /// files would produce a user warning or proxy error, leave it untouched.
+    pub(crate) fn probe(&self) -> Option<&'a PrioritizedDist> {
+        match self.inner {
+            VersionMapDistHandleInner::Eager(dist) => Some(dist),
+            VersionMapDistHandleInner::Lazy { lazy, dist } => lazy.get_lazy(dist, true),
         }
     }
 }
@@ -573,7 +581,7 @@ impl VersionMapLazy {
 
     /// Returns the distribution for the given version, if it exists.
     fn get(&self, version: &Version) -> Option<&PrioritizedDist> {
-        self.get_lazy(&self.map.get(version)?.dist)
+        self.get_lazy(&self.map.get(version)?.dist, false)
     }
 
     /// Returns an iterator over the versions with at least one file within the exclude-newer
@@ -650,11 +658,15 @@ impl VersionMapLazy {
     ///
     /// When both a flat and simple distribution are present internally, they
     /// are merged automatically.
-    fn get_lazy<'p>(&'p self, lazy_dist: &'p LazyPrioritizedDist) -> Option<&'p PrioritizedDist> {
+    fn get_lazy<'p>(
+        &'p self,
+        lazy_dist: &'p LazyPrioritizedDist,
+        probe: bool,
+    ) -> Option<&'p PrioritizedDist> {
         match (&lazy_dist.flat, &lazy_dist.simple) {
-            (Some(flat), Some(simple)) => self.get_simple(Some(flat), simple),
+            (Some(flat), Some(simple)) => self.get_simple(Some(flat), simple, probe),
             (Some(flat), None) => Some(flat),
-            (None, Some(simple)) => self.get_simple(None, simple),
+            (None, Some(simple)) => self.get_simple(None, simple, probe),
             (None, None) => None,
         }
     }
@@ -667,6 +679,7 @@ impl VersionMapLazy {
         &'p self,
         init: Option<&'p PrioritizedDist>,
         simple: &'p SimplePrioritizedDist,
+        probe: bool,
     ) -> Option<&'p PrioritizedDist> {
         let get_or_init = || {
             let files = rkyv::deserialize::<VersionFiles, rkyv::rancor::Error>(
@@ -709,6 +722,7 @@ impl VersionMapLazy {
                             );
                             (true, Some(upload_time))
                         }
+                        None if probe => return None,
                         None => {
                             warn_user_once!(
                                 "`{}` is missing an upload date, but user provided: {included_version_cutoff}",
@@ -775,7 +789,9 @@ impl VersionMapLazy {
                             return Some(flat.clone());
                         }
 
-                        let _ = self.proxy_mapping_error.set(error);
+                        if !probe {
+                            let _ = self.proxy_mapping_error.set(error);
+                        }
                         return None;
                     }
                 };
@@ -815,6 +831,12 @@ impl VersionMapLazy {
                 Some(priority_dist)
             }
         };
+        // Only publish successful probes. A normal lookup must still
+        // materialize a failed probe so it can report its diagnostics.
+        if probe && simple.dist.get().is_none() {
+            let dist = get_or_init()?;
+            return simple.dist.get_or_init(|| Some(dist)).as_ref();
+        }
         simple.dist.get_or_init(get_or_init).as_ref()
     }
 
