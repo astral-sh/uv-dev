@@ -1,0 +1,599 @@
+{
+  "cases": 550,
+  "selectedVersionChanges": 1,
+  "stockBackjumps": 146,
+  "stockBatches": 47,
+  "frontierWork": {
+    "attempts": {
+      "less": 95,
+      "more": 3,
+      "min": -194,
+      "max": 25,
+      "sum": -8597
+    },
+    "packages": {
+      "less": 1,
+      "more": 0,
+      "min": -1,
+      "max": 0,
+      "sum": -1
+    },
+    "pairs": {
+      "less": 0,
+      "more": 1,
+      "min": 0,
+      "max": 1,
+      "sum": 1
+    },
+    "searches": {
+      "less": 95,
+      "more": 3,
+      "min": -194,
+      "max": 25,
+      "sum": -8597
+    },
+    "conflicts": {
+      "less": 6,
+      "more": 16,
+      "min": -5,
+      "max": 2,
+      "sum": 4
+    },
+    "jumps": {
+      "less": 6,
+      "more": 16,
+      "min": -5,
+      "max": 2,
+      "sum": 4
+    },
+    "manual": {
+      "less": 0,
+      "more": 0,
+      "min": 0,
+      "max": 0,
+      "sum": 0
+    },
+    "clauseVisits": {
+      "less": 53,
+      "more": 46,
+      "min": -3646,
+      "max": 3896,
+      "sum": -15333
+    }
+  },
+  "network": [
+    {
+      "setting": {
+        "cache": "cold",
+        "shared": true
+      },
+      "defer": 0,
+      "siblings": 0,
+      "deferBeyondFrontier": 0,
+      "distinct": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 3,
+          "sum": -31
+        },
+        "modeledDrainedMs": {
+          "less": 5,
+          "more": 0,
+          "min": -110.78125,
+          "max": 0,
+          "sum": -401.5625
+        }
+      },
+      "distinctFrontier": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 5,
+          "sum": -29
+        },
+        "modeledDrainedMs": {
+          "less": 4,
+          "more": 1,
+          "min": -110.78125,
+          "max": 7.8125,
+          "sum": -373.75
+        }
+      },
+      "deferBeyondDistinctFrontier": 0,
+      "frontier": {
+        "requests": {
+          "less": 2,
+          "more": 1,
+          "min": -11,
+          "max": 2,
+          "sum": -20
+        },
+        "modeledDrainedMs": {
+          "less": 4,
+          "more": 1,
+          "min": -80,
+          "max": 27.8125,
+          "sum": -185.9375
+        },
+        "pct": {
+          "less": 4,
+          "more": 1,
+          "min": -1.589420420327197,
+          "max": 0.3938401628462696,
+          "sum": -3.525558517315462
+        },
+        "baselineZero": 0
+      }
+    },
+    {
+      "setting": {
+        "cache": "cold",
+        "shared": false
+      },
+      "defer": 0,
+      "siblings": 0,
+      "deferBeyondFrontier": 0,
+      "distinct": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 3,
+          "sum": -31
+        },
+        "modeledDrainedMs": {
+          "less": 5,
+          "more": 0,
+          "min": -95.625,
+          "max": 0,
+          "sum": -406.40625
+        }
+      },
+      "distinctFrontier": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 5,
+          "sum": -29
+        },
+        "modeledDrainedMs": {
+          "less": 4,
+          "more": 0,
+          "min": -95.625,
+          "max": 0,
+          "sum": -382.5
+        }
+      },
+      "deferBeyondDistinctFrontier": 0,
+      "frontier": {
+        "requests": {
+          "less": 2,
+          "more": 1,
+          "min": -11,
+          "max": 2,
+          "sum": -20
+        },
+        "modeledDrainedMs": {
+          "less": 2,
+          "more": 1,
+          "min": -95.625,
+          "max": 23.90625,
+          "sum": -167.34375
+        },
+        "pct": {
+          "less": 2,
+          "more": 1,
+          "min": -7.103064066852368,
+          "max": 1.2692882030861126,
+          "sum": -12.636043286240414
+        },
+        "baselineZero": 0
+      }
+    },
+    {
+      "setting": {
+        "cache": "stale",
+        "shared": true
+      },
+      "defer": 0,
+      "siblings": 0,
+      "deferBeyondFrontier": 0,
+      "distinct": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 3,
+          "sum": -31
+        },
+        "modeledDrainedMs": {
+          "less": 5,
+          "more": 0,
+          "min": -80.1220703125,
+          "max": 0,
+          "sum": -340.244140625
+        }
+      },
+      "distinctFrontier": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 5,
+          "sum": -29
+        },
+        "modeledDrainedMs": {
+          "less": 4,
+          "more": 1,
+          "min": -80.1220703125,
+          "max": 7.8125,
+          "sum": -312.431640625
+        }
+      },
+      "deferBeyondDistinctFrontier": 0,
+      "frontier": {
+        "requests": {
+          "less": 2,
+          "more": 1,
+          "min": -11,
+          "max": 2,
+          "sum": -20
+        },
+        "modeledDrainedMs": {
+          "less": 4,
+          "more": 1,
+          "min": -80,
+          "max": 27.8125,
+          "sum": -132.3095703125
+        },
+        "pct": {
+          "less": 4,
+          "more": 1,
+          "min": -8.280163035925012,
+          "max": 2.029552507901216,
+          "sum": -14.20500188307004
+        },
+        "baselineZero": 0
+      }
+    },
+    {
+      "setting": {
+        "cache": "stale",
+        "shared": false
+      },
+      "defer": 0,
+      "siblings": 0,
+      "deferBeyondFrontier": 0,
+      "distinct": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 3,
+          "sum": -31
+        },
+        "modeledDrainedMs": {
+          "less": 5,
+          "more": 0,
+          "min": -80.244140625,
+          "max": 0,
+          "sum": -341.03759765625
+        }
+      },
+      "distinctFrontier": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 5,
+          "sum": -29
+        },
+        "modeledDrainedMs": {
+          "less": 4,
+          "more": 1,
+          "min": -80.244140625,
+          "max": 3.84521484375,
+          "sum": -317.13134765625
+        }
+      },
+      "deferBeyondDistinctFrontier": 0,
+      "frontier": {
+        "requests": {
+          "less": 2,
+          "more": 1,
+          "min": -11,
+          "max": 2,
+          "sum": -20
+        },
+        "modeledDrainedMs": {
+          "less": 2,
+          "more": 1,
+          "min": -80.244140625,
+          "max": 23.90625,
+          "sum": -136.58203125
+        },
+        "pct": {
+          "less": 2,
+          "more": 1,
+          "min": -8.333333333333334,
+          "max": 1.7270663682397573,
+          "sum": -14.606266965093578
+        },
+        "baselineZero": 0
+      }
+    },
+    {
+      "setting": {
+        "cache": "fresh",
+        "shared": true
+      },
+      "defer": 0,
+      "siblings": 0,
+      "deferBeyondFrontier": 0,
+      "distinct": {
+        "requests": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 3,
+          "sum": 3
+        },
+        "modeledDrainedMs": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 31.71875,
+          "sum": 31.71875
+        }
+      },
+      "distinctFrontier": {
+        "requests": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 5,
+          "sum": 5
+        },
+        "modeledDrainedMs": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 39.53125,
+          "sum": 39.53125
+        }
+      },
+      "deferBeyondDistinctFrontier": 0,
+      "frontier": {
+        "requests": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 2,
+          "sum": 2
+        },
+        "modeledDrainedMs": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 27.8125,
+          "sum": 27.8125
+        },
+        "pct": {
+          "less": 0,
+          "more": 0,
+          "min": 0,
+          "max": 0,
+          "sum": 0
+        },
+        "baselineZero": 550
+      }
+    },
+    {
+      "setting": {
+        "cache": "fresh",
+        "shared": false
+      },
+      "defer": 0,
+      "siblings": 0,
+      "deferBeyondFrontier": 0,
+      "distinct": {
+        "requests": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 3,
+          "sum": 3
+        },
+        "modeledDrainedMs": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 23.90625,
+          "sum": 23.90625
+        }
+      },
+      "distinctFrontier": {
+        "requests": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 5,
+          "sum": 5
+        },
+        "modeledDrainedMs": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 23.90625,
+          "sum": 23.90625
+        }
+      },
+      "deferBeyondDistinctFrontier": 0,
+      "frontier": {
+        "requests": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 2,
+          "sum": 2
+        },
+        "modeledDrainedMs": {
+          "less": 0,
+          "more": 1,
+          "min": 0,
+          "max": 23.90625,
+          "sum": 23.90625
+        },
+        "pct": {
+          "less": 0,
+          "more": 0,
+          "min": 0,
+          "max": 0,
+          "sum": 0
+        },
+        "baselineZero": 550
+      }
+    },
+    {
+      "setting": {
+        "cache": "cold",
+        "shared": true,
+        "latency": 2,
+        "rate": 1024,
+        "slots": 4
+      },
+      "defer": 0,
+      "siblings": 0,
+      "deferBeyondFrontier": 0,
+      "distinct": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 3,
+          "sum": -31
+        },
+        "modeledDrainedMs": {
+          "less": 6,
+          "more": 1,
+          "min": -228,
+          "max": 44,
+          "sum": -520
+        }
+      },
+      "distinctFrontier": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 5,
+          "sum": -29
+        },
+        "modeledDrainedMs": {
+          "less": 6,
+          "more": 1,
+          "min": -228,
+          "max": 78,
+          "sum": -486
+        }
+      },
+      "deferBeyondDistinctFrontier": 0,
+      "frontier": {
+        "requests": {
+          "less": 2,
+          "more": 1,
+          "min": -11,
+          "max": 2,
+          "sum": -20
+        },
+        "modeledDrainedMs": {
+          "less": 4,
+          "more": 1,
+          "min": -176,
+          "max": 34,
+          "sum": -334
+        },
+        "pct": {
+          "less": 4,
+          "more": 1,
+          "min": -0.7657500870170554,
+          "max": 0.12740762946863524,
+          "sum": -1.482533487671765
+        },
+        "baselineZero": 0
+      }
+    },
+    {
+      "setting": {
+        "cache": "cold",
+        "shared": true,
+        "latency": 80,
+        "simpleSize": 8192
+      },
+      "defer": 0,
+      "siblings": 0,
+      "deferBeyondFrontier": 0,
+      "distinct": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 3,
+          "sum": -31
+        },
+        "modeledDrainedMs": {
+          "less": 5,
+          "more": 0,
+          "min": -327.8125,
+          "max": 0,
+          "sum": -1375.625
+        }
+      },
+      "distinctFrontier": {
+        "requests": {
+          "less": 4,
+          "more": 1,
+          "min": -14,
+          "max": 5,
+          "sum": -29
+        },
+        "modeledDrainedMs": {
+          "less": 4,
+          "more": 1,
+          "min": -327.8125,
+          "max": 7.8125,
+          "sum": -1287.8125
+        }
+      },
+      "deferBeyondDistinctFrontier": 0,
+      "frontier": {
+        "requests": {
+          "less": 2,
+          "more": 1,
+          "min": -11,
+          "max": 2,
+          "sum": -20
+        },
+        "modeledDrainedMs": {
+          "less": 4,
+          "more": 1,
+          "min": -320,
+          "max": 87.8125,
+          "sum": -560
+        },
+        "pct": {
+          "less": 4,
+          "more": 1,
+          "min": -7.630828846619595,
+          "max": 1.456769962543904,
+          "sum": -13.577909943423572
+        },
+        "baselineZero": 0
+      }
+    }
+  ]
+}
