@@ -755,11 +755,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     &state.pubgrub,
                 )?;
 
+                state
+                    .visits
+                    .record(next_id, next_package, &version, &forked_deps);
                 match forked_deps {
                     ForkedDependencies::Unavailable(reason) => {
-                        state
-                            .visits
-                            .record_unavailable(next_id, next_package, &version);
                         // Then here, if we get a reason that we consider unrecoverable, we should
                         // show the derivation chain.
                         let versions = state.widen_version_to_gap(
@@ -774,8 +774,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         );
                     }
                     ForkedDependencies::Unforked(dependencies) => {
-                        state.visits.record_added(next_id, &version);
-
                         // Enrich the state with any URLs, etc.
                         state
                             .visit_package_version_dependencies(
@@ -816,8 +814,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         mut forks,
                         diverging_packages,
                     } => {
-                        state.visits.record_added(next_id, &version);
-
                         debug!(
                             "Pre-fork {} took {:.3}s",
                             state.env,

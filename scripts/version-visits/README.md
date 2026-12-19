@@ -1,25 +1,27 @@
 # Combine the version histories
 
-[Source diff](https://github.com/astral-sh/uv-dev/compare/3f339bd8176a51e7cc1d810b81a0dac46e79b722...5a5f06893571609cca88ef06612140c08d7bb267) · [native build and test script](build.sh) · [replay](model.mjs) · [all counters](results.json)
+[Source diff](https://github.com/astral-sh/uv-dev/compare/3f339bd8176a51e7cc1d810b81a0dac46e79b722...be2613b1256577f67ddc460798cedb1e8bd098e5) · [native build and test script](build.sh) · [replay](model.mjs) · [all counters](results.json)
 
 **Ungraded under v1.** No native build, correctness test or elapsed-time measurement was possible. The model predicts identical search and network work. Any speedup has to come from allocating, looking up and copying less solver state.
+
+**Correctness fix.** The first version missed Python requirements learned from metadata. Mix one such release with four malformed releases. Stock starts its first batch on the sixth choice. The earlier code counted four failures and missed the batch. The checked revisions below record all four lowering outcomes through an exhaustive match. The mixed-metadata loopback test expects the unused sidecar to be requested.
 
 ## What gets removed?
 
 When PubGrub revisits an already decided package version, stock uv still hashes and inserts that version into the prefetch history. The solver then checks a second history to learn that it already added the dependencies. Ordinary base packages store nearly identical sets in both histories, and each fork copies both sets.
 
-The [joint-history commit](https://github.com/astral-sh/uv-dev/commit/841d528acb2ef98ea420afc9b5b94551c4d73991) uses one entry per package ID and version. It preserves the distinction between two outcomes.
+The [joint-history commit](https://github.com/astral-sh/uv-dev/commit/8614cc6c60443405d1d78992c126157eb5bad49c) uses one entry per package ID and version. It preserves the distinction between two outcomes.
 
 | Lowering result | Counts toward base-package prefetch | Can reuse the dependency clauses |
 | --- | --- | --- |
-| Unavailable | Yes | No |
+| Unavailable, including a Python constraint read from metadata | Yes | No |
 | Dependencies added | Yes | Yes |
 
 uv checks whether a batch is due **before recording the current version**, including on a revisit. It still tracks URL and initial-version choices. A split that adds a version's dependency clauses records the version before copying state to children. Debug counts continue to include only unmarked base packages.
 
 Name-based counts can use package IDs because the [package store interns by value](https://github.com/charliermarsh/pubgrub/blob/6449055dabbd4f0d6b8387c06746751dd47d1d8c/src/internal/arena.rs), and an unmarked base node is determined by its normalized name. Sibling forks may assign the same ID to different new packages. Each gets its own outer history and package store.
 
-The [inline commit](https://github.com/astral-sh/uv-dev/commit/dcc8c8214c6f023ecba2d0b140d28942cdbefe6d) handles first-choice success without allocating an inner hash table. The [sharing commit](https://github.com/astral-sh/uv-dev/commit/5d6352724a88554f6d54b070f61f711d44671ef1) copies a larger history only when a child changes it.
+The [inline commit](https://github.com/astral-sh/uv-dev/commit/e3da4b9956a2419e85dbf3317aa731e2c462b871) handles first-choice success without allocating an inner hash table. The [sharing commit](https://github.com/astral-sh/uv-dev/commit/be2613b1256577f67ddc460798cedb1e8bd098e5) copies a larger history only when a child changes it.
 
 ## Counts from the hardest projected Langflow upgrade
 
@@ -46,9 +48,9 @@ Arc adds indirection to multi-version lookups. Storing a status can increase buc
 
 ## Reproduce
 
-Run `node model.mjs`. The checked-in results were computed in V8. Differential replay checks every prefetch trigger and reuse decision. A separate test exercises unavailable metadata, same-name proxy packages, ID reuse in siblings, and URL and initial choices. Seed 746251923 produced 31,844 forks and 966,080 choices, all matching the stock representation.
+Run `node model.mjs`. The checked-in results were computed in V8. Differential replay checks every prefetch trigger and reuse decision. A separate test exercises unavailable metadata, same-name proxy packages, ID reuse in siblings, and URL and initial choices. The model reads the outcome dispatch from the Rust source and rejects unknown variants. Seed 746251923 produced 31,844 forks and 966,080 choices, all matching the stock representation.
 
-Run `bash build.sh NEW_DIRECTORY` for full checkouts and matching Rust 1.100.0 release builds. It records the Cargo graph and tests each variant, including stock, against the new loopback regression. No Cargo manifest or PubGrub change is required. The [integration test](https://github.com/astral-sh/uv-dev/commit/5a5f06893571609cca88ef06612140c08d7bb267) checks a case where using the dependency replay set as the prefetch count would lose a request.
+Run `bash build.sh NEW_DIRECTORY` for full checkouts and matching Rust 1.100.0 release builds. It records the Cargo graph and tests each variant, including stock, against the new loopback regression. No Cargo manifest or PubGrub change is required. The [integration test](https://github.com/astral-sh/uv-dev/commit/be2613b1256577f67ddc460798cedb1e8bd098e5) checks a case where using the dependency replay set as the prefetch count would lose a request.
 
 **Native commands and regressions are supplied but unexecuted.** VM allocation failed. Use the [projected wheel fixture](fixtures/README.md#compare-the-model-with-a-native-trace) to check model fidelity once native execution is available. For v1 the decisive test is paired cold and warm wall time on the original real projects with frozen network replay, alongside native work counts and correctness tests.
 

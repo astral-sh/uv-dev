@@ -2,6 +2,45 @@
 import {read, traceCase, replay, stripped} from "./fixtures/simulate.mjs"
 import {unpack} from "./fixtures/pack.mjs"
 
+import {readFileSync} from "node:fs"
+
+
+function splitArms(resolver) {
+  const block=resolver.split("                match forked_deps {")[1].split("\n                }\n")[0]
+  return [...block.matchAll(/^                    ForkedDependencies::(\w+)([\s\S]*?)(?=^                    ForkedDependencies::|(?![\s\S]))/gm)]
+}
+function earlierDispatch(resolver) {
+  return Object.fromEntries(splitArms(resolver).map(([,name,body])=>[name,
+    body.includes(".record_added(")?"added":body.includes(".record_unavailable(")?"tried":"absent"]))
+}
+function dispatchFromSource(resolver,history){
+  if(!resolver.includes(".record(next_id, next_package, &version, &forked_deps);\n                match forked_deps {"))
+    throw Error("missing common recording point")
+  const cases=splitArms(resolver).map(([,name])=>name)
+  const block=history.split("let visit = match outcome {")[1].split("\n        };")[0]
+  const dispatch={}
+  for(const [,patterns,body] of block.matchAll(/^            (ForkedDependencies::.*?) => \{([\s\S]*?)^            }/gm)){
+    const tried=body.includes("Visit::Tried"),added=body.includes("Visit::DependenciesAdded")
+    if(tried===added || (tried && !body.includes("if base_name(node).is_none()")))throw Error("unsupported outcome")
+    for(const [,name] of patterns.matchAll(/ForkedDependencies::(\w+)/g))dispatch[name]=tried?"tried":"added"
+  }
+  if(Object.keys(dispatch).length!==cases.length || cases.some(k=>!dispatch[k]))throw Error("unmodeled outcome")
+  return dispatch
+}
+
+function missingPythonCase(dispatch) {
+  const rows=new Set(),batches=[]
+  for(let v=7;v>=2;v--){
+    if(rows.size===5)batches.push(v)
+    const outcome = v===6?"RequiresPython":v===2?"Unforked":"Unavailable"
+    if(dispatch[outcome]!=="absent")rows.add(v)
+  }
+  return batches
+}
+const rust=path=>readFileSync(new URL("../../"+path,import.meta.url),"utf8")
+// Extracted with earlierDispatch from resolver/mod.rs at 5a5f06893571609cca88ef06612140c08d7bb267.
+const oldDispatch={"Unavailable":"tried","Unforked":"added","Forked":"added","RequiresPython":"absent"}
+const dispatch=dispatchFromSource(rust("crates/uv-resolver/src/resolver/mod.rs"),rust("crates/uv-resolver/src/resolver/visit_history.rs"))
 // Simulates only the version histories. All counters are logical operations.
 function assert(condition, message="mismatch") {
   if(!condition)throw Error(message)
@@ -88,7 +127,10 @@ class History {
       c.fastPaths++
       return batch*2+1
     }
-    const added=outcome!=="unavailable"
+    const added=stock
+      ? ["Unforked","Forked"].includes(outcome)
+      : dispatch[outcome]==="added"
+    assert(outcome in dispatch && dispatch[outcome]!=="absent")
     if(stock){
       if(added){
         if(!this.rows.has(id)){
@@ -142,7 +184,7 @@ class Fork {
     if(!this.ps.has(k))this.ps.set(k,{id:this.ps.size,name,base:kind==="base"})
     return this.ps.get(k)
   }
-  choose(pkg,v,outcome="available",mode="registry"){
+  choose(pkg,v,outcome="Unforked",mode="registry"){
     const [expected,...observed]=this.hist.map(h=>h.choose(pkg,v,outcome,mode))
     assert(observed.every(x=>x===expected),"batch or fast path changed")
     return Math.floor(expected/2)
@@ -173,17 +215,17 @@ class Fork {
 
 function controls(){
   const cost=visitCosts(),f=new Fork(cost),p=f.intern("storage")
-  for(let i=0;i<5;i++)assert(f.choose(p,i,"unavailable")===0)
+  for(let i=0;i<5;i++)assert(f.choose(p,i,i===3?"RequiresPython":"Unavailable")===0)
   // A visit can trigger a batch even if no version's dependencies were added.
   assert(!f.hist[0].rows.size)
-  assert(f.choose(p,4,"unavailable")===5)
+  assert(f.choose(p,4,"Unavailable")===5)
   // Rejected candidates must still go through get_dependencies_forking.
   f.choose(p,4)
   assert(cost.stock.fastPaths===0)
   f.choose(p,4)
   assert(cost.stock.fastPaths===1)
   // URL and initial-version choices contribute to counts but start no batches.
-  for(let i=5;i<100;i++)assert(!f.choose(p,i,"available",i%2?"url":"initial"))
+  for(let i=5;i<100;i++)assert(!f.choose(p,i,"Unforked",i%2?"url":"initial"))
   assert(f.choose(p,99)===50)
   assert(!f.choose(p,99))
   const extra=f.intern(p.name,"extra")
@@ -216,7 +258,7 @@ function randomTest(){
       }else{
         const kind=["masked","extra","proxy","group"][roll(12)]??"base"
         const p=state.intern("pkg"+roll(6),kind),mode=["url","initial"][roll(10)]??"registry"
-        state.choose(p,roll(20),roll(4)?"available":"unavailable",mode)
+        state.choose(p,roll(20),["Unforked","Forked","Unavailable","RequiresPython"][roll(4)],mode)
       }
     }
     stack.forEach(f=>f.drop())
@@ -226,7 +268,7 @@ function randomTest(){
 function replayVisits(t,split=-1,children=1){
   const selections=t.events.filter(e=>e.event==="select")
   const cost=visitCosts(),base=new Fork(cost),linear=children===1,observed=[]
-  base.choose(base.intern("root","virtual"),1,"available","initial")
+  base.choose(base.intern("root","virtual"),1,"Unforked","initial")
   const walk=(state,start,end)=>{
     for(let i=start;i<end;i++){
       const e=selections[i]
@@ -263,7 +305,9 @@ function evaluateVisits(cases,workloads){
   const trace=traceCase(cases["v0.6.5"],"v0.6.5",null,false)
   const sensitivity=[0,0.25,0.5,0.75,1].flatMap(split=>
     [2,4,16].map(children=>({split,children,cost:replayVisits(trace,split,children)})))
-  return {columns,variants,controls:controls(),random:randomTest(),totals,rows,sensitivity}
+  const negative=missingPythonCase(oldDispatch),corrected=missingPythonCase(dispatch)
+  assert(!negative.length && String(corrected)==="2","Python regression")
+  return {negative,corrected,dispatch,oldDispatch,columns,variants,controls:controls(),random:randomTest(),totals,rows,sensitivity}
 }
 
 const cases=unpack({pool:read("pool.jsonl"),index:read("index.json")})

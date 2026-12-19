@@ -11,6 +11,7 @@ use uv_pep508::MarkerTree;
 use uv_resolver_types::PackageNodeKind;
 
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner};
+use crate::resolver::ForkedDependencies;
 
 /// Prefetch counts only unmarked base packages. Each name has at most one such
 /// node in the package store, so these counts can use the same IDs as the solver.
@@ -27,7 +28,7 @@ pub(super) fn base_name(package: &PubGrubPackage) -> Option<&PackageName> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Visit {
-    Unavailable,
+    Tried,
     DependenciesAdded,
 }
 
@@ -93,22 +94,24 @@ impl VisitHistory {
         self.0.get(&package)
     }
 
-    pub(super) fn record_added(&mut self, package: Id<PubGrubPackage>, version: &Version) {
-        self.record(package, version, Visit::DependenciesAdded);
-    }
-
-    pub(super) fn record_unavailable(
+    pub(super) fn record(
         &mut self,
-        id: Id<PubGrubPackage>,
-        package: &PubGrubPackage,
+        package: Id<PubGrubPackage>,
+        node: &PubGrubPackage,
         version: &Version,
+        outcome: &ForkedDependencies,
     ) {
-        if base_name(package).is_some() {
-            self.record(id, version, Visit::Unavailable);
-        }
-    }
-
-    fn record(&mut self, package: Id<PubGrubPackage>, version: &Version, visit: Visit) {
+        let visit = match outcome {
+            ForkedDependencies::Unforked(_) | ForkedDependencies::Forked { .. } => {
+                Visit::DependenciesAdded
+            }
+            ForkedDependencies::Unavailable(_) | ForkedDependencies::RequiresPython(_) => {
+                if base_name(node).is_none() {
+                    return;
+                }
+                Visit::Tried
+            }
+        };
         match self.0.entry(package) {
             Entry::Vacant(entry) => {
                 entry.insert(VersionVisits::new(version, visit));
@@ -144,8 +147,8 @@ mod tests {
     fn retrying_unavailable_metadata_only_counts_once() {
         let one = "1".parse().expect("valid version");
         let same = "1.0".parse().expect("valid version");
-        let mut versions = VersionVisits::new(&one, Visit::Unavailable);
-        versions.record(&same, Visit::Unavailable);
+        let mut versions = VersionVisits::new(&one, Visit::Tried);
+        versions.record(&same, Visit::Tried);
         assert!(!versions.dependencies_added(&one));
 
         versions.record(&same, Visit::DependenciesAdded);
@@ -157,12 +160,12 @@ mod tests {
     fn forks_inherit_counts_without_sharing_subsequent_writes() {
         let one = "1".parse().expect("valid version");
         let two = "2".parse().expect("valid version");
-        let mut parent = VersionVisits::new(&one, Visit::Unavailable);
+        let mut parent = VersionVisits::new(&one, Visit::Tried);
         let before = parent.clone();
         parent.record(&two, Visit::DependenciesAdded);
         let mut child = parent.clone();
         child.record(&one, Visit::DependenciesAdded);
-        parent.record(&"3".parse().expect("valid version"), Visit::Unavailable);
+        parent.record(&"3".parse().expect("valid version"), Visit::Tried);
 
         assert_eq!(before.count(), 1);
         assert!(!before.dependencies_added(&two));

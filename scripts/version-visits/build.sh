@@ -7,7 +7,7 @@ cd -- "$1"
 root="$(pwd -P)"
 export CARGO_TARGET_DIR="$root/target"
 base=3f339bd8176a51e7cc1d810b81a0dac46e79b722
-candidate=5a5f06893571609cca88ef06612140c08d7bb267
+candidate=be2613b1256577f67ddc460798cedb1e8bd098e5
 pg=6449055dabbd4f0d6b8387c06746751dd47d1d8c
 
 mkdir bin records
@@ -35,7 +35,7 @@ test_visit_variant() (
     label="$1"
     cd -- "$root/$label"
     # Test stock against the new fixture without changing either library.
-    if [[ "$label" != candidate ]]; then
+    if [[ "$label" == stock ]]; then
         git diff "$base" "$candidate" -- crates/uv/tests/pip_compile/pip_compile.rs | git apply
     fi
     cargo +1.100.0 test --locked --package uv-resolver --lib
@@ -48,8 +48,8 @@ test_visit_variant() (
 )
 
 build_visit_variant stock "$base"
-build_visit_variant joint 841d528acb2ef98ea420afc9b5b94551c4d73991
-build_visit_variant inline dcc8c8214c6f023ecba2d0b140d28942cdbefe6d
+build_visit_variant joint 8614cc6c60443405d1d78992c126157eb5bad49c
+build_visit_variant inline e3da4b9956a2419e85dbf3317aa731e2c462b871
 build_visit_variant candidate "$candidate"
 for name in stock joint inline candidate; do
     test_visit_variant "$name" > "records/$name.tests" 2>&1
