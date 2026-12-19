@@ -291,25 +291,22 @@ pub(super) struct ToolLock {
 
 /// A tool lock validated against the current resolution inputs.
 pub(super) struct ValidatedToolLock {
-    lock: ToolLock,
-    satisfied: bool,
-    usable: bool,
+    root: PathBuf,
+    lock: ValidatedLock,
 }
 
 impl ValidatedToolLock {
     /// Return whether the existing lock satisfies the current resolution inputs.
     pub(super) fn is_satisfied(&self) -> bool {
-        self.satisfied
-    }
-
-    /// Return the lock as a resolver preference if its versions remain usable.
-    pub(super) fn preference(&self) -> Option<&ToolLock> {
-        self.usable.then_some(&self.lock)
+        self.lock.is_satisfied()
     }
 
     /// Return the validated lock.
     pub(super) fn into_lock(self) -> ToolLock {
-        self.lock
+        ToolLock {
+            root: self.root,
+            lock: self.lock.into_lock(),
+        }
     }
 }
 
@@ -555,16 +552,9 @@ impl ToolLock {
             printer,
         )
         .await?;
-        let satisfied = validated.is_satisfied();
-        let usable = validated.is_usable();
-
         Ok(ValidatedToolLock {
-            lock: Self {
-                root,
-                lock: validated.into_lock(),
-            },
-            satisfied,
-            usable,
+            root,
+            lock: validated,
         })
     }
 
@@ -620,14 +610,16 @@ impl ToolLock {
 /// available, then falling back to the installed environment.
 pub(super) fn tool_environment_spec<'lock>(
     requirements: RequirementsSpecification,
-    lock: Option<&'lock ToolLock>,
+    lock: Option<&'lock ValidatedToolLock>,
     site_packages: Option<&SitePackages>,
 ) -> EnvironmentSpecification<'lock> {
     let specification = EnvironmentSpecification::from(requirements);
-    if let Some(lock) = lock {
+    if let Some(existing) = lock
+        && let Some(lock) = existing.lock.preferences()
+    {
         return specification.with_preferences(PreferenceLocation::Lock {
-            lock: &lock.lock,
-            install_path: &lock.root,
+            lock,
+            install_path: &existing.root,
         });
     }
 
