@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 
 use futures::FutureExt;
@@ -22,22 +22,52 @@ pub(crate) enum Trigger {
     Further,
 }
 
+/// Count producers separately from the unclaimed results. Claiming a result
+/// does not release the producer's permit while its download is still running.
+struct DownloadPermit<'a>(&'a Cell<usize>);
+
+impl Drop for DownloadPermit<'_> {
+    fn drop(&mut self) {
+        self.0.update(|count| count - 1);
+    }
+}
+
 /// Metadata that has no registered consumer yet. A normal request can claim a receiver
 /// and wait for the producer even while the download is in progress.
-pub(super) struct Lookahead(RefCell<Option<Predictions>>);
+pub(super) struct Lookahead {
+    pending: RefCell<Option<Predictions>>,
+    producers: Cell<usize>,
+}
 
 impl Lookahead {
-    /// Bound both speculative downloads and completed responses retained for possible use.
-    const MAX_UNCLAIMED: usize = 8;
+    const MAX_DOWNLOADS: usize = 8;
+    const MAX_UNCLAIMED: usize = 24;
 
     pub(super) fn new() -> Self {
-        Self(RefCell::new(Some(FxHashMap::default())))
+        Self {
+            pending: RefCell::new(Some(FxHashMap::default())),
+            producers: Cell::new(0),
+        }
+    }
+
+    fn try_acquire(&self, trigger: Trigger) -> Option<DownloadPermit<'_>> {
+        let limit = match trigger {
+            Trigger::Startup => Self::MAX_DOWNLOADS - 2,
+            Trigger::Further => Self::MAX_DOWNLOADS - 4,
+            Trigger::Refill => Self::MAX_DOWNLOADS,
+        };
+        let active = self.producers.get();
+        if active >= limit {
+            return None;
+        }
+        self.producers.set(active + 1);
+        Some(DownloadPermit(&self.producers))
     }
 
     /// Dropping unclaimed receivers wakes their producers, including downloads blocked
     /// on a concurrency permit. Registered requests own their receivers and will finish.
     pub(super) fn close(&self) {
-        *self.0.borrow_mut() = None;
+        *self.pending.borrow_mut() = None;
     }
 
     pub(super) async fn prefetch(
@@ -46,20 +76,15 @@ impl Lookahead {
         dist: Dist,
         trigger: Trigger,
     ) {
+        let Some(_permit) = self.try_acquire(trigger) else {
+            return;
+        };
         let mut send = {
-            let mut state = self.0.borrow_mut();
+            let mut state = self.pending.borrow_mut();
             let Some(predictions) = state.as_mut() else {
                 return;
             };
-            // A series of unrelated two-choice searches could spend the entire
-            // prediction budget. Reserve two places for walks already in progress.
-            let limit = match trigger {
-                Trigger::Startup => Self::MAX_UNCLAIMED - 2,
-                // Leave four spaces for immediate successors and refills.
-                Trigger::Further => Self::MAX_UNCLAIMED - 4,
-                Trigger::Refill => Self::MAX_UNCLAIMED,
-            };
-            if predictions.len() >= limit {
+            if predictions.len() >= Self::MAX_UNCLAIMED {
                 return;
             }
             let Entry::Vacant(entry) = predictions.entry(dist.distribution_id()) else {
@@ -89,7 +114,7 @@ impl Lookahead {
         dist: &Dist,
     ) -> WheelMetadataResult {
         let prediction = self
-            .0
+            .pending
             .borrow_mut()
             .as_mut()
             .filter(|predictions| !predictions.is_empty())
@@ -106,5 +131,31 @@ impl Lookahead {
         // A speculative failure closes the sender. Retry in the demand path so that
         // the ordinary error classification and reporting apply.
         provider.get_or_build_wheel_metadata(dist).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lookahead, Trigger};
+
+    #[test]
+    fn completed_downloads_return_their_permits() {
+        let lookahead = Lookahead::new();
+        let mut permits = Vec::new();
+        for (trigger, count) in [
+            (Trigger::Further, 4),
+            (Trigger::Startup, 2),
+            (Trigger::Refill, 2),
+        ] {
+            for _ in 0..count {
+                permits.push(lookahead.try_acquire(trigger).unwrap());
+            }
+            assert!(lookahead.try_acquire(trigger).is_none());
+        }
+        drop(permits.pop());
+        assert!(lookahead.try_acquire(Trigger::Startup).is_none());
+        assert!(lookahead.try_acquire(Trigger::Refill).is_some());
+        permits.clear();
+        assert!(lookahead.try_acquire(Trigger::Further).is_some());
     }
 }
