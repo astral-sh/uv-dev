@@ -457,43 +457,47 @@ fn compile_constraints_many_versions() -> Result<()> {
     Ok(())
 }
 
-/// The proxy pins each attempted reader release. The entry package's lower bound survives
-/// every backtrack, so ordered prefetch should stop before the older releases it excludes.
-#[test]
-fn compile_prefetch_retains_transitive_lower_bound() -> Result<()> {
+/// Both storage packages rule out readers 6 and later. Only storage-two allows a reader
+/// compatible with entry 2, whose lower bound survives the initial series of backtracks.
+fn compile_with_storage(storage: &str) -> Result<(String, String)> {
     let server = PackseServer::from_inline_toml(indoc! {r#"
         [packages.entry.versions]
-        "1" = { requires = ["reader[doc]>=3"] }
+        "2" = { requires = ["reader[doc]>=3"] }
+        "1" = { requires = ["reader[doc]<3"] }
 
-        [packages.storage.versions]
+        [packages.storage-one.versions]
         "1" = { requires = ["shared==1"] }
+
+        [packages.storage-two.versions]
+        "1" = { requires = ["shared==2"] }
 
         [packages.shared.versions]
         "1" = {}
         "2" = {}
+        "3" = {}
 
         [packages.reader.versions]
-        "1" = {}
-        "2" = {}
-        "3" = {}
-        "4" = {}
-        "5" = { requires = ["shared>=1"], extras = { doc = [] } }
-        "6" = { requires = ["shared>=2"], extras = { doc = [] } }
-        "7" = { requires = ["shared>=2"], extras = { doc = [] } }
-        "8" = { requires = ["shared>=2"], extras = { doc = [] } }
-        "9" = { requires = ["shared>=2"], extras = { doc = [] } }
-        "10" = { requires = ["shared>=2"], extras = { doc = [] } }
-        "11" = { requires = ["shared>=2"], extras = { doc = [] } }
-        "12" = { requires = ["shared>=2"], extras = { doc = [] } }
-        "13" = { requires = ["shared>=2"], extras = { doc = [] } }
-        "14" = { requires = ["shared>=2"], extras = { doc = [] } }
-        "15" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "1" = { requires = ["shared>=1"], extras = { doc = [] } }
+        "2" = { requires = ["shared>=1"], extras = { doc = [] } }
+        "3" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "4" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "5" = { requires = ["shared>=2"], extras = { doc = [] } }
+        "6" = { requires = ["shared>=3"], extras = { doc = [] } }
+        "7" = { requires = ["shared>=3"], extras = { doc = [] } }
+        "8" = { requires = ["shared>=3"], extras = { doc = [] } }
+        "9" = { requires = ["shared>=3"], extras = { doc = [] } }
+        "10" = { requires = ["shared>=3"], extras = { doc = [] } }
+        "11" = { requires = ["shared>=3"], extras = { doc = [] } }
+        "12" = { requires = ["shared>=3"], extras = { doc = [] } }
+        "13" = { requires = ["shared>=3"], extras = { doc = [] } }
+        "14" = { requires = ["shared>=3"], extras = { doc = [] } }
+        "15" = { requires = ["shared>=3"], extras = { doc = [] } }
     "#})?;
     let context = uv_test::test_context!("3.12");
     context
         .temp_dir
         .child("requirements.in")
-        .write_str("entry==1\nstorage==1\n")?;
+        .write_str(&format!("entry\n{storage}\n"))?;
 
     let output = context
         .pip_compile()
@@ -508,19 +512,46 @@ fn compile_prefetch_retains_transitive_lower_bound() -> Result<()> {
         )
         .assert()
         .success();
-    let stdout = String::from_utf8_lossy(&output.get_output().stdout);
-    insta::assert_snapshot!(stdout, @"
-    entry==1
-    reader==5
-    shared==1
-    storage==1
-    ");
-
+    let stdout = String::from_utf8(output.get_output().stdout.clone())?;
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
-    assert!(
-        stderr.contains("Stopping ordered prefetch for reader before 2 "),
-        "expected prefetch to stop at the first excluded release:\n{stderr}"
-    );
+    let events = stderr
+        .lines()
+        .filter_map(|line| line.split_once("TRACE ").map(|(_, message)| message))
+        .filter(|message| message.contains(" ordered prefetch for reader "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok((stdout, events))
+}
+
+/// Reader 5 succeeds without consuming the rest of the ordered batch.
+#[test]
+fn compile_prefetch_retains_transitive_lower_bound() -> Result<()> {
+    let (requirements, events) = compile_with_storage("storage-two")?;
+    insta::assert_snapshot!(requirements, @"
+    entry==2
+    reader==5
+    shared==2
+    storage-two==1
+    ");
+    insta::assert_snapshot!(events, @"Suspending ordered prefetch for reader before 2");
+    Ok(())
+}
+
+/// When no reader satisfies the retained bound, release the tail as the solver consumes
+/// reader 3. Downgrading entry makes reader 2 eligible and the solver requests it normally.
+#[test]
+fn compile_prefetch_resumes_after_transitive_bound_changes() -> Result<()> {
+    let (requirements, events) = compile_with_storage("storage-one")?;
+    insta::assert_snapshot!(requirements, @"
+    entry==1
+    reader==2
+    shared==1
+    storage-one==1
+    ");
+    insta::assert_snapshot!(events, @"
+    Suspending ordered prefetch for reader before 2
+    Resuming ordered prefetch for reader after 3
+    ");
     Ok(())
 }
 
