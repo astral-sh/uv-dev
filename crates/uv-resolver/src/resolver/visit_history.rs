@@ -1,4 +1,5 @@
 use std::collections::hash_map::Entry;
+use std::sync::Arc;
 
 use itertools::Itertools;
 use pubgrub::Id;
@@ -38,7 +39,8 @@ pub(super) struct VersionVisits(Versions);
 enum Versions {
     // Most packages resolve on the first release.
     One(Version, Visit),
-    Many(FxHashMap<Version, Visit>),
+    // Forks need an independent history only for packages they will modify.
+    Many(Arc<FxHashMap<Version, Visit>>),
 }
 
 impl VersionVisits {
@@ -54,14 +56,14 @@ impl VersionVisits {
                 }
             }
             Versions::One(first, status) => {
-                self.0 = Versions::Many(FxHashMap::from_iter([
+                self.0 = Versions::Many(Arc::new(FxHashMap::from_iter([
                     (first.clone(), *status),
                     (version.clone(), visit),
-                ]));
+                ])));
             }
             Versions::Many(versions) => {
                 if visit == Visit::DependenciesAdded || !versions.contains_key(version) {
-                    versions.insert(version.clone(), visit);
+                    Arc::make_mut(versions).insert(version.clone(), visit);
                 }
             }
         }
