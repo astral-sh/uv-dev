@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On uv 0.13.12 with CPython 3.12.3 on Ubuntu 24.04.5 LTS x86_64, I built a local wheel and sdist for foo==1.0.0 with `uv build`. In separate temporary projects, I pointed `[tool.uv.sources]` at each archive with `package = false` and ran `uv lock --offline` and `uv sync --offline`. Both commands succeeded without warnings, and sync installed foo==1.0.0 in both environments. With `package = true`, `uv lock` rejected both archives with the local-directory diagnostic. Pointing `package = false` at the source directory made foo virtual and skipped its installation. The fixture and results are recorded in `$TMPDIR/README.md`."
+}

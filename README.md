@@ -2,37 +2,86 @@
 
 Issue astral-sh/uv#24125
 
-Classification **bug**
-
 ## Summary
 
-The report describes `[tool.uv.sources]` entries such as `foo = { path = "foo-1.0.0-py3-none-any.whl", package = false }`. For a local wheel or source distribution, uv accepts the option, emits no diagnostic, and still treats the dependency as installable. For the same file with `package = true`, uv reports that the source must be a local directory. This affects project dependency resolution and installation, including `uv lock` and `uv sync`. The report gives no uv version or platform.
-
-The original override and its follow-ups explain directory packaging and virtual dependency semantics. No existing issue or pull request was found that tracks the silent no-op for local wheels and sdists.
-
-## Draft response
-
-For your wheel example, uv accepts `package = false` and still treats the wheel as installable. Local source distributions behave the same way. The override works for project directories, and `package = true` already gives an error for archive files. A warning would make the ignored setting visible while keeping current installs working. We can then decide whether to reject the setting or give archive sources virtual dependency semantics.
+A local wheel or source distribution in `[tool.uv.sources]` accepts `package = false` without a diagnostic, and uv still installs the dependency. The report supplies a wheel source entry but gives no command, uv or Python version, or platform. It asks whether archive sources should support the override and proposes a warning for the current behavior.
 
 ## Classification
 
-The local file branch accepts `package = false` and silently treats the wheel or sdist as a normal installable dependency. It already rejects `package = true`. The silent no-op is a correctness bug even if archive virtualization remains unsupported. The original implementation had the same behavior, and the later directory-default change left it in place.
+**Bug report.** The reported issue is the silent acceptance of an ineffective setting. The reproduction confirms the behavior. Whether uv should warn, reject the setting, or support virtual archive dependencies remains a design decision. Applying the existing directory semantics to archives would skip installation of the archive itself while retaining its dependencies, changing behavior for projects that already use the setting.
 
-Giving `package = false` virtual dependency semantics would skip installation of the archive itself while retaining its dependencies. That would change the installed environment for projects that already set the option on files. A warning can surface the current behavior before deciding between archive support and an error.
+## Reproduction
+
+**Reproducible** with the installed uv 0.13.12 (`x86_64-unknown-linux-gnu`) and CPython 3.12.3 on Ubuntu 24.04.5 LTS x86_64. The fixture used a standalone project with a single dependency and no dependency groups, an isolated temporary cache, and offline commands.
+
+In a fresh temporary directory, create the package source and module.
+
+```sh
+repro_dir="$(mktemp -d "${TMPDIR:-/tmp}/uv-24125.XXXXXX")"
+cd "$repro_dir"
+export UV_CACHE_DIR="$repro_dir/cache"
+repro_python="$(command -v python3)"
+mkdir -p foo/src/foo wheel-false sdist-false
+touch foo/src/foo/__init__.py
+```
+
+Use this for `foo/pyproject.toml`.
+
+```toml
+[project]
+name = "foo"
+version = "1.0.0"
+requires-python = ">=3.12"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+```
+
+Build both archives with uv's bundled build backend.
+
+```sh
+uv --no-config --offline --no-python-downloads build --python "$repro_python" foo --out-dir artifacts
+```
+
+Use this for `wheel-false/pyproject.toml`. Use the same file in `sdist-false/pyproject.toml` with the path changed to `../artifacts/foo-1.0.0.tar.gz`.
+
+```toml
+[project]
+name = "consumer"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["foo==1.0.0"]
+
+[tool.uv.sources]
+foo = { path = "../artifacts/foo-1.0.0-py3-none-any.whl", package = false }
+```
+
+Run these commands from the temporary directory for each consumer, setting `case_dir` to `wheel-false` or `sdist-false`.
+
+```sh
+uv --no-config --offline --no-python-downloads --directory "$case_dir" lock --python "$repro_python"
+uv --no-config --offline --no-python-downloads --directory "$case_dir" sync --python "$repro_python"
+"$case_dir/.venv/bin/python" -I -c 'from importlib.metadata import version; print(version("foo"))'
+```
+
+Both `uv lock` and `uv sync` succeeded without warning for each archive. The lockfile recorded `foo` with a `path` source, and the version check printed `1.0.0` after sync. In fresh consumers with `package = true`, `uv lock` exited with code 1 for each archive and reported “Source with `package = true` must refer to a local directory, not a file.” With `path = "../foo"` and `package = false`, uv recorded the directory dependency as virtual and left `foo` out of the synced environment.
+
+The existing `sync_override_package` test in `crates/uv/tests/sync/sync.rs` uses a project directory and checks that sync installs it with `package = true` and removes it when the source override becomes `package = false`. The test uses a directory throughout. The archive cases above were verified with the installed executable.
+
+## Implementation and documentation
+
+In the checkout, `path_source` in `crates/uv-distribution/src/metadata/lowering.rs` uses the override to compute virtual status for directories. For local files it returns `PackagedFile` for `Some(true)` and constructs the same `RequirementSource::Path` for `Some(false)` and `None`.
+
+`docs/concepts/projects/dependencies.md` defines path sources to include directories, wheels, and source distributions. Its examples for virtual dependencies use directories.
 
 ## Related
 
-- astral-sh/uv#12014 (merged pull request). Introduced the per-source override in uv 0.6.5. Its diff applies the virtual flag to directory sources and introduces the same archive behavior reported here. It rejects `package = true` on files and leaves `package = false` with no effect.
+- astral-sh/uv#12014 (merged pull request). Introduced the per-source override in uv 0.6.5. The diff applies virtual status to directory sources and rejects `package = true` on archive paths.
 - astral-sh/uv#11998 (closed issue). Prompted astral-sh/uv#12014. A maintainer confirmed that the vendored dependency was a local project directory whose own `[tool.uv] package = false` made it virtual. The reporter needed to force installation of that directory.
-- astral-sh/uv#14413 (merged pull request). Closed astral-sh/uv#12015 in uv 0.8.0 by defaulting project directories to installable packages even without a build system. The diff changes directory defaults and leaves explicit archive overrides as they were.
-- astral-sh/uv#18346 (merged pull request). Clarified the default for path dependencies and what virtual dependencies do. Its examples use directories, while the prose refers to path sources generally, a category the docs also use for wheel and sdist files. The change was documentation only.
-
-## Supporting evidence
-
-- The `Source::Path` deserializer keeps the optional `package` value in `crates/uv-workspace/src/pyproject.rs`. In `crates/uv-distribution/src/metadata/lowering.rs`, `path_source` uses it to set the virtual flag for a local directory. The local file branch returns `PackagedFile` for `Some(true)` and constructs the same `RequirementSource::Path` for `Some(false)` and `None`. Wheel and sdist extensions both take that file branch.
-- The existing `sync_override_package` test in `crates/uv/tests/sync/sync.rs` exercises the override on a local project directory and shows that `package = false` removes the dependency itself during sync. The archive finding was verified by reading the source and historical diffs. No runtime reproduction was run.
-- The virtual dependencies section in `docs/concepts/projects/dependencies.md` explains that a virtual dependency's own dependencies are installed and uses a project directory in both examples. The path sources section also lists `.whl` and source distribution files as valid paths, so a directory-only scope for the override would benefit from explicit wording.
+- astral-sh/uv#14413 (merged pull request). Closed astral-sh/uv#12015 in uv 0.8.0 by defaulting project directories to installable packages even without a build system. The diff changes the directory default and leaves the archive handling in place.
+- astral-sh/uv#18346 (merged pull request). Clarified the default for path dependencies and explained virtual dependencies using directory examples. The change was documentation only.
 
 ## Search scope
 
-Searched astral-sh/uv issues and pull requests across states for `[tool.uv.sources]`, both `package` values, wheels and sdists separately, and the directory-only error. Conceptual queries covered virtual dependencies, installing only dependencies, and ignored options. Fix searches covered warnings, validation, and path-source packaging defaults. Pull request keyword searches missed known matches, so I checked PR listings, commit and file history, release notes, and linked discussions. Ruled out astral-sh/uv#12352 because it concerns explicit `uv build`, and astral-sh/uv#22932 and astral-sh/uv#22937 because they concern dynamic versions of already-virtual workspace projects.
+Prior issue and pull request searches across states covered the source table, both `package` values, wheels, source distributions, the directory-only diagnostic, and proposed warning or validation changes. Release notes, pull request listings, file history, and linked discussions supplied the related items above. The search found no separate report of the silent archive behavior. astral-sh/uv#12352 concerns explicit `uv build`, and astral-sh/uv#22932 and astral-sh/uv#22937 concern dynamic versions of already-virtual workspace projects.
