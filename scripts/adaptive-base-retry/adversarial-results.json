@@ -1,0 +1,1342 @@
+{
+  "priorityExample": [
+    {
+      "variant": false,
+      "read": [
+        4,
+        3,
+        1
+      ],
+      "selected": 1
+    },
+    {
+      "variant": "guard",
+      "read": [
+        4,
+        3,
+        2,
+        1
+      ],
+      "selected": 1
+    },
+    {
+      "variant": "inert",
+      "read": [
+        4,
+        3,
+        1
+      ],
+      "selected": 1
+    }
+  ],
+  "oracleChecks": 32076,
+  "fixed": [
+    {
+      "scenario": "base",
+      "mode": "discovery",
+      "attempts": 582,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "retry",
+      "attempts": 208,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "retry+domain",
+      "attempts": 90,
+      "distinct": 56,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 5,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "inert",
+      "attempts": 208,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "guard",
+      "attempts": 208,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "guard+domain",
+      "attempts": 90,
+      "distinct": 56,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 5,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "adaptive",
+      "attempts": 208,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "domain",
+      "attempts": 486,
+      "distinct": 78,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "adaptive+domain",
+      "attempts": 90,
+      "distinct": 56,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 5,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "base-first",
+      "attempts": 191,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 1,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "base-first+domain",
+      "attempts": 71,
+      "distinct": 54,
+      "baseReads": 25,
+      "jumps": 1,
+      "manual": 0,
+      "aliasClauses": 5,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "discovery",
+      "attempts": 215,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "retry",
+      "attempts": 215,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "retry+domain",
+      "attempts": 215,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 96,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "inert",
+      "attempts": 215,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "guard",
+      "attempts": 215,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "guard+domain",
+      "attempts": 215,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 96,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "adaptive",
+      "attempts": 215,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "domain",
+      "attempts": 215,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 96,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "adaptive+domain",
+      "attempts": 215,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 96,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "base-first",
+      "attempts": 279,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 47,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "base-first+domain",
+      "attempts": 215,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 120,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "discovery",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "retry",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "retry+domain",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "inert",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "guard",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "guard+domain",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "adaptive",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "domain",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "adaptive+domain",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "base-first",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "base-first+domain",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 5,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "discovery",
+      "attempts": 477,
+      "distinct": 69,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "retry",
+      "attempts": 80,
+      "distinct": 46,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "retry+domain",
+      "attempts": 80,
+      "distinct": 46,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "inert",
+      "attempts": 80,
+      "distinct": 46,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "guard",
+      "attempts": 80,
+      "distinct": 46,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "guard+domain",
+      "attempts": 80,
+      "distinct": 46,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "adaptive",
+      "attempts": 80,
+      "distinct": 46,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "domain",
+      "attempts": 477,
+      "distinct": 69,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "adaptive+domain",
+      "attempts": 80,
+      "distinct": 46,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "base-first",
+      "attempts": 61,
+      "distinct": 44,
+      "baseReads": 25,
+      "jumps": 1,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "base-first+domain",
+      "attempts": 61,
+      "distinct": 44,
+      "baseReads": 25,
+      "jumps": 1,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "mixed",
+      "mode": "discovery",
+      "attempts": 247,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "retry",
+      "attempts": 247,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "retry+domain",
+      "attempts": 239,
+      "distinct": 188,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 93,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "inert",
+      "attempts": 247,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "guard",
+      "attempts": 247,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "guard+domain",
+      "attempts": 239,
+      "distinct": 188,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 93,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "adaptive",
+      "attempts": 307,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 45,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "domain",
+      "attempts": 239,
+      "distinct": 188,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 92,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "adaptive+domain",
+      "attempts": 239,
+      "distinct": 188,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 114,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "base-first",
+      "attempts": 273,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 44,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "base-first+domain",
+      "attempts": 220,
+      "distinct": 186,
+      "baseReads": 25,
+      "jumps": 23,
+      "manual": 0,
+      "aliasClauses": 115,
+      "chosen": "0.21.5"
+    }
+  ],
+  "dynamic": [
+    {
+      "scenario": "base",
+      "mode": "discovery",
+      "attempts": 560,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "retry",
+      "attempts": 223,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 3,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "retry+domain",
+      "attempts": 89,
+      "distinct": 56,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 6,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "inert",
+      "attempts": 223,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 3,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "guard",
+      "attempts": 223,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 3,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "guard+domain",
+      "attempts": 89,
+      "distinct": 56,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 6,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "adaptive",
+      "attempts": 223,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 3,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "domain",
+      "attempts": 464,
+      "distinct": 78,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "adaptive+domain",
+      "attempts": 89,
+      "distinct": 56,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 6,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "base-first",
+      "attempts": 560,
+      "distinct": 174,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "base",
+      "mode": "base-first+domain",
+      "attempts": 464,
+      "distinct": 78,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "discovery",
+      "attempts": 247,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "retry",
+      "attempts": 247,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "retry+domain",
+      "attempts": 151,
+      "distinct": 102,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "inert",
+      "attempts": 247,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "guard",
+      "attempts": 247,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "guard+domain",
+      "attempts": 151,
+      "distinct": 102,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "adaptive",
+      "attempts": 247,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "domain",
+      "attempts": 151,
+      "distinct": 102,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "adaptive+domain",
+      "attempts": 151,
+      "distinct": 102,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "base-first",
+      "attempts": 247,
+      "distinct": 198,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "extra",
+      "mode": "base-first+domain",
+      "attempts": 151,
+      "distinct": 102,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "discovery",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "retry",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "retry+domain",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "inert",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "guard",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "guard+domain",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "adaptive",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "domain",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "adaptive+domain",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "base-first",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "compatible",
+      "mode": "base-first+domain",
+      "attempts": 30,
+      "distinct": 30,
+      "baseReads": 1,
+      "jumps": 0,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.27.5"
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "discovery",
+      "attempts": 454,
+      "distinct": 69,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "retry",
+      "attempts": 97,
+      "distinct": 49,
+      "baseReads": 25,
+      "jumps": 3,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "retry+domain",
+      "attempts": 79,
+      "distinct": 46,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 1,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "inert",
+      "attempts": 97,
+      "distinct": 49,
+      "baseReads": 25,
+      "jumps": 3,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "guard",
+      "attempts": 97,
+      "distinct": 49,
+      "baseReads": 25,
+      "jumps": 3,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "guard+domain",
+      "attempts": 79,
+      "distinct": 46,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 1,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "adaptive",
+      "attempts": 97,
+      "distinct": 49,
+      "baseReads": 25,
+      "jumps": 3,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "domain",
+      "attempts": 454,
+      "distinct": 69,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "adaptive+domain",
+      "attempts": 79,
+      "distinct": 46,
+      "baseReads": 25,
+      "jumps": 2,
+      "manual": 0,
+      "aliasClauses": 1,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "base-first",
+      "attempts": 454,
+      "distinct": 69,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "unsatisfiable",
+      "mode": "base-first+domain",
+      "attempts": 454,
+      "distinct": 69,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": null
+    },
+    {
+      "scenario": "mixed",
+      "mode": "discovery",
+      "attempts": 277,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "retry",
+      "attempts": 277,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "retry+domain",
+      "attempts": 181,
+      "distinct": 100,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 5,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "inert",
+      "attempts": 277,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "guard",
+      "attempts": 277,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "guard+domain",
+      "attempts": 181,
+      "distinct": 100,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 5,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "adaptive",
+      "attempts": 319,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 44,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "domain",
+      "attempts": 181,
+      "distinct": 100,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "adaptive+domain",
+      "attempts": 181,
+      "distinct": 100,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 26,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "base-first",
+      "attempts": 277,
+      "distinct": 196,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 0,
+      "chosen": "0.21.5"
+    },
+    {
+      "scenario": "mixed",
+      "mode": "base-first+domain",
+      "attempts": 181,
+      "distinct": 100,
+      "baseReads": 25,
+      "jumps": 24,
+      "manual": 0,
+      "aliasClauses": 4,
+      "chosen": "0.21.5"
+    }
+  ],
+  "sweep": {
+    "retry": {
+      "cases": 6561,
+      "better": 243,
+      "worse": 756,
+      "attempts": [
+        105518,
+        108515
+      ],
+      "minRatio": 0.7727272727272727,
+      "maxRatio": 1.2608695652173914,
+      "worst": {
+        "code": 2196,
+        "stock": 23,
+        "candidate": 29
+      }
+    },
+    "guarded": {
+      "cases": 6561,
+      "better": 243,
+      "worse": 0,
+      "attempts": [
+        105518,
+        104627
+      ],
+      "minRatio": 0.7727272727272727,
+      "maxRatio": 1
+    },
+    "combined": {
+      "cases": 6561,
+      "better": 2691,
+      "worse": 0,
+      "attempts": [
+        105518,
+        100829
+      ],
+      "minRatio": 0.7407407407407407,
+      "maxRatio": 1
+    }
+  },
+  "stress": {
+    "fixed": {
+      "n": 5000,
+      "better": 274,
+      "worse": 40,
+      "different": 0,
+      "invalid": 0,
+      "extraBaseRead": 1,
+      "extraRealRead": 3,
+      "attempts": [
+        143514,
+        143091
+      ],
+      "maxRatio": 1.1176470588235294,
+      "worst": 1832,
+      "realExample": 1296,
+      "readExample": 2641
+    },
+    "dynamicGuard": {
+      "n": 2500,
+      "better": 191,
+      "worse": 136,
+      "different": 4,
+      "invalid": 0,
+      "extraBaseRead": 65,
+      "extraRealRead": 89,
+      "attempts": [
+        76524,
+        76384
+      ],
+      "maxRatio": 1.48,
+      "worst": 1426,
+      "realExample": 9,
+      "readExample": 99,
+      "differentExample": 170
+    },
+    "dynamicInert": {
+      "n": 2500,
+      "better": 126,
+      "worse": 42,
+      "different": 1,
+      "invalid": 0,
+      "extraBaseRead": 31,
+      "extraRealRead": 41,
+      "attempts": [
+        76524,
+        76298
+      ],
+      "maxRatio": 1.48,
+      "worst": 1426,
+      "readExample": 99,
+      "realExample": 99,
+      "differentExample": 170
+    }
+  }
+}

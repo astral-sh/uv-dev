@@ -1,5 +1,7 @@
 # Retrying a rejected base before its extra proxies
 
+**Withheld after further tests.** See [the failure, minimized example and executable evidence](ORDERING.md).
+
 The experiment is **ungraded**. No build VM was available. None of the numbers below measure uv wall time. The source edits are in [`c3a84099`](https://github.com/astral-sh/uv-dev/commit/c3a84099014691d24a716b39bef5eb940d55c465). The permanent-promotion comparison is [`2997961a`](https://github.com/astral-sh/uv-dev/commit/2997961ab80fabf4fc8ab96b5198a515384fd0af). Both use stock uv `3f339bd8176a51e7cc1d810b81a0dac46e79b722` as their baseline.
 
 A proxy such as `unstructured[docx]` selects a version before uv inspects the dependencies of the underlying `unstructured` release. If these dependencies contradict an earlier decision, even an immediate rejection may require a backjump to undo the proxy pin. Give the base's next queue entry precedence over its proxies after a direct rejection. This preserves the priority among package names. Once PubGrub refreshes that entry again, discovery order applies unless another direct rejection renewed the tiebreaker.
