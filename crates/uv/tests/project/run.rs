@@ -11,7 +11,8 @@ use std::io;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::Path;
-use uv_cache::Cache;
+use uv_cache::{Cache, CacheBucket, CacheEntry};
+use uv_cache_key::cache_digest;
 use uv_python_discovery::{PYTHON_VERSION_FILENAME, ProjectEnvironmentCache};
 use uv_static::EnvVars;
 use wiremock::matchers::{method, path};
@@ -4950,6 +4951,42 @@ fn run_active_script_environment_non_virtualenv() -> Result<()> {
     active_environment
         .child("important.txt")
         .assert("important data");
+
+    Ok(())
+}
+
+/// Processes sharing a script environment can have different temporary directories.
+#[tokio::test]
+async fn run_script_environment_cache_lock() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let script = context.temp_dir.child("main.py");
+    script.write_str(indoc! { r"
+        # /// script
+        # dependencies = []
+        # ///
+        "
+    })?;
+
+    // Simulate another process creating the environment for this script.
+    let digest = cache_digest(&script.path());
+    let environment = context
+        .cache_bucket(CacheBucket::Environments)
+        .child(format!("main-{digest}"));
+    let _lock = CacheEntry::from_path(environment.with_added_extension("lock"))
+        .lock()
+        .await?;
+
+    uv_snapshot!(context.filters(), context.run()
+        .arg(script.path())
+        .env("TMPDIR", context.temp_dir.path())
+        .env("TMP", context.temp_dir.path())
+        .env(EnvVars::UV_LOCK_TIMEOUT, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Could not acquire lock
+      cause: Timeout ([TIME]) when waiting for lock on `[CACHE_DIR]/environments-[VERSION]/main-[HASH].lock` at `[CACHE_DIR]/environments-[VERSION]/main-[HASH].lock`, is another uv process running? You can set `UV_LOCK_TIMEOUT` to increase the timeout.
+    ");
+    environment.assert(predicate::path::missing());
 
     Ok(())
 }
