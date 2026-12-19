@@ -1,0 +1,111 @@
+diff --git a/src/internal/partial_solution.rs b/src/internal/partial_solution.rs
+index ae53789f5067fc36054f9efa8b9594a281c78fb6..764fa32c39ec84b0d9c273274bd49ebd0c3cd12b 100644
+--- a/src/internal/partial_solution.rs
++++ b/src/internal/partial_solution.rs
+@@ -729,12 +729,30 @@
+     /// Retrieve the constraints on a package that will not change.
+     #[cfg(feature = "unstable-state-api")]
+     pub fn unchanging_term_for_package(&self, package: Id<DP::P>) -> Option<&Term<DP::VS>> {
++        self.derived_term_at(package, DecisionLevel::new(1))
++    }
++
++    /// Return the latest accumulated derivation at or below the shallowest backtrack so far.
++    ///
++    /// Returns `None` before the first backtrack or if no derivation exists at those levels.
++    /// The term can guide speculation, but a shallower backtrack can invalidate it. For a
++    /// permanent constraint use [`Self::unchanging_term_for_package`].
++    #[cfg(feature = "unstable-state-api")]
++    pub fn term_at_shallowest_backtrack(&self, package: Id<DP::P>) -> Option<&Term<DP::VS>> {
++        // Generation zero is a sentinel. Each completed generation records the minimum
++        // backtrack target from that generation onward, so entry one covers all backtracks.
++        let level = *self.last_valid_decision_levels.get(1)?;
++        self.derived_term_at(package, level)
++    }
++
++    #[cfg(feature = "unstable-state-api")]
++    fn derived_term_at(&self, package: Id<DP::P>, level: DecisionLevel) -> Option<&Term<DP::VS>> {
+         let pa = self.package_assignments.get(&package)?;
+ 
+         let idx_newer = pa
+             .dated_derivations
+             .as_slice()
+-            .partition_point(|dd| dd.decision_level <= DecisionLevel::new(1));
++            .partition_point(|dd| dd.decision_level <= level);
+         let idx = idx_newer.checked_sub(1)?;
+         Some(&pa.dated_derivations[idx].accumulated_intersection)
+     }
+@@ -815,7 +833,74 @@
+ mod tests {
+     use super::*;
+ 
++    #[cfg(feature = "unstable-state-api")]
+     #[test]
++    fn shallower_backtrack_widens_the_observed_constraint() {
++        use crate::{OfflineDependencyProvider, Ranges, State};
++
++        type Solver = State<OfflineDependencyProvider<&'static str, Ranges<u32>>>;
++
++        fn decide(
++            state: &mut Solver,
++            package: Id<&'static str>,
++            deps: impl IntoIterator<Item = (&'static str, Ranges<u32>)>,
++        ) {
++            let conflict =
++                state.add_package_version_dependencies(package, 1, Ranges::singleton(1u32), deps);
++            assert!(conflict.is_none());
++            assert!(state.unit_propagation(package).is_ok());
++        }
++
++        let mut state = Solver::init("root", 1);
++        let root = state.root_package;
++        assert!(state.unit_propagation(root).is_ok());
++        decide(
++            &mut state,
++            root,
++            [
++                ("entry", Ranges::full()),
++                ("target", Ranges::higher_than(1u32)),
++            ],
++        );
++        let entry = state.package_store.alloc("entry");
++        let target = state.package_store.alloc("target");
++        decide(
++            &mut state,
++            entry,
++            [
++                ("proxy", Ranges::full()),
++                ("target", Ranges::higher_than(3u32)),
++            ],
++        );
++        let proxy = state.package_store.alloc("proxy");
++        decide(&mut state, proxy, [("target", Ranges::singleton(6u32))]);
++        let observed = |s: &Solver| {
++            s.partial_solution
++                .term_at_shallowest_backtrack(target)
++                .cloned()
++        };
++        assert_eq!(observed(&state), None);
++
++        assert_eq!(state.backtrack_package(proxy), Some(1));
++        state.partial_solution.add_decision(proxy, 1);
++        assert!(state.unit_propagation(proxy).is_ok());
++        assert_eq!(
++            state.partial_solution.term_intersection_for_package(target),
++            Some(&Term::Positive(Ranges::singleton(6u32))),
++        );
++        assert_eq!(
++            observed(&state),
++            Some(Term::Positive(Ranges::higher_than(3u32))),
++        );
++
++        assert_eq!(state.backtrack_package(entry), Some(2));
++        assert_eq!(
++            observed(&state),
++            Some(Term::Positive(Ranges::higher_than(1u32))),
++        );
++    }
++
++    #[test]
+     fn contradiction_cache_tracks_backtrack_generations() {
+         let current_generation = ContradictionCache {
+             decision_level: DecisionLevel::new(3),
