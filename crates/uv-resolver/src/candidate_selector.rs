@@ -1,5 +1,7 @@
+use crate::resolver::PreferenceMatches;
 use std::fmt::{Display, Formatter};
 use std::ops::Bound;
+use uv_pep508::MarkerTree;
 
 use either::Either;
 use itertools::Itertools;
@@ -81,6 +83,7 @@ impl CandidateSelector {
     /// the [`VersionMap`].
     pub(crate) fn select<'a, InstalledPackages: InstalledPackagesProvider>(
         &'a self,
+        matches: Option<&mut PreferenceMatches<'_>>,
         package_name: &'a PackageName,
         range: &Range<Version>,
         version_maps: &'a [VersionMap],
@@ -108,6 +111,7 @@ impl CandidateSelector {
         // practice, preferences should be empty if `--upgrade` is provided, but it's the caller's
         // responsibility to ensure that.
         if let Some(preferred) = self.get_preferred(
+            matches,
             package_name,
             range,
             version_maps,
@@ -184,6 +188,7 @@ impl CandidateSelector {
     /// we may have more recent version in some cases, but overall more versions.
     fn get_preferred<'a, InstalledPackages: InstalledPackagesProvider>(
         &'a self,
+        matches: Option<&mut PreferenceMatches<'_>>,
         package_name: &'a PackageName,
         range: &Range<Version>,
         version_maps: &'a [VersionMap],
@@ -217,21 +222,11 @@ impl CandidateSelector {
 
                 // Sort the preferences by priority.
                 let highest = self.use_highest_version(package_name, env);
-                preferences.sort_by_key(|entry| {
-                    let marker = entry.marker();
-
-                    // Prefer preferences that match the current environment.
-                    let matches_env = env.included_by_marker(marker.pep508());
-
-                    // Prefer the latest (or earliest) version.
-                    let version = if highest {
-                        Either::Left(entry.pin().version())
-                    } else {
-                        Either::Right(std::cmp::Reverse(entry.pin().version()))
-                    };
-
-                    std::cmp::Reverse((matches_env, version))
-                });
+                if let Some(cache) = matches {
+                    sort_preferences(&mut preferences, highest, cache.matcher(env));
+                } else {
+                    sort_preferences(&mut preferences, highest, |m| env.included_by_marker(m));
+                }
 
                 Either::Right(
                     preferences
@@ -809,6 +804,28 @@ fn is_after(version: &Version, bound: Bound<&Version>) -> bool {
         Bound::Excluded(end) => version >= end,
         Bound::Unbounded => false,
     }
+}
+
+fn sort_preferences(
+    preferences: &mut [&Entry],
+    highest: bool,
+    mut matches: impl FnMut(MarkerTree) -> bool,
+) {
+    preferences.sort_by_key(|entry| {
+        let marker = entry.marker();
+
+        // Prefer preferences that match the current environment.
+        let matches_env = matches(marker.pep508());
+
+        // Prefer the latest (or earliest) version.
+        let version = if highest {
+            Either::Left(entry.pin().version())
+        } else {
+            Either::Right(std::cmp::Reverse(entry.pin().version()))
+        };
+
+        std::cmp::Reverse((matches_env, version))
+    });
 }
 
 #[cfg(test)]

@@ -160,7 +160,7 @@ pub async fn lock(
     };
 
     // Initialize any shared state.
-    let state = UniversalState::default();
+    let state = UniversalState::for_standalone_lock();
 
     // Perform the lock operation.
     match Box::pin(

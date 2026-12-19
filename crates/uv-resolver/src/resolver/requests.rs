@@ -102,6 +102,12 @@ impl RegisteredVariantsJson<'_> {
 }
 
 impl MetadataRequests {
+    fn send(&self, request: Request) -> Result<(), ResolveError> {
+        self.index.queued();
+        self.sender.blocking_send(request)?;
+        Ok(())
+    }
+
     pub(crate) fn new(
         index: InMemoryIndex,
         sender: Sender<Request>,
@@ -131,8 +137,7 @@ impl MetadataRequests {
             self.index.implicit().register(name.clone())
         };
         if registered {
-            self.sender
-                .blocking_send(Request::Package(name.clone(), index.cloned()))?;
+            self.send(Request::Package(name.clone(), index.cloned()))?;
         }
         Ok(())
     }
@@ -153,8 +158,7 @@ impl MetadataRequests {
                 .register_entry((name.clone(), index.url().clone()))
             {
                 Registration::New(entry) => {
-                    self.sender
-                        .blocking_send(Request::Package(name.clone(), Some(index.clone())))?;
+                    self.send(Request::Package(name.clone(), Some(index.clone())))?;
                     entry
                 }
                 Registration::Existing(entry) => entry,
@@ -163,8 +167,7 @@ impl MetadataRequests {
         } else {
             let entry = match self.index.implicit().register_entry(name.clone()) {
                 Registration::New(entry) => {
-                    self.sender
-                        .blocking_send(Request::Package(name.clone(), None))?;
+                    self.send(Request::Package(name.clone(), None))?;
                     entry
                 }
                 Registration::Existing(entry) => entry,
@@ -182,7 +185,7 @@ impl MetadataRequests {
             recorder.dependency_metadata(request.name());
         }
         if self.index.distributions().register(request.id()) {
-            self.sender.blocking_send(request.into_request())?;
+            self.send(request.into_request())?;
         }
         Ok(())
     }
@@ -201,7 +204,7 @@ impl MetadataRequests {
         let entry = match self.index.distributions().register_entry(request.id()) {
             Registration::New(entry) => {
                 validate(&request)?;
-                self.sender.blocking_send(request.into_request())?;
+                self.send(request.into_request())?;
                 entry
             }
             Registration::Existing(entry) => entry,
@@ -220,8 +223,7 @@ impl MetadataRequests {
             .register_entry(variants_json.clone())
         {
             Registration::New(entry) => {
-                self.sender
-                    .blocking_send(Request::VariantsJson(variants_json.clone()))?;
+                self.send(Request::VariantsJson(variants_json.clone()))?;
                 entry
             }
             Registration::Existing(entry) => entry,
@@ -235,7 +237,7 @@ impl MetadataRequests {
         wheel: BuiltDist,
     ) -> Result<Option<ParsedVariantsJsonResponse>, ResolveError> {
         let (send, recv) = oneshot::channel();
-        self.sender.blocking_send(Request::WheelVariant {
+        self.send(Request::WheelVariant {
             wheel,
             response: send,
         })?;
@@ -250,7 +252,7 @@ impl MetadataRequests {
         range: &Range<Version>,
         python_requirement: &PythonRequirement,
     ) -> Result<(), ResolveError> {
-        self.sender.blocking_send(Request::Prefetch(
+        self.send(Request::Prefetch(
             name.clone(),
             range.clone(),
             python_requirement.clone(),
