@@ -1,6 +1,9 @@
 # Rejecting release intervals with certified dependency bounds
 
-**Status — standalone mechanism test.** The wheel hashes and checked-in project constraints are real. The counts below come from a reduced dependency walk and a finite-domain solver. This algorithm has not been integrated into uv. Its cold and warm elapsed-time effects are unknown.
+**Withdrawn.** Do not use this prototype to implement release skipping.
+Its standalone tests don't establish correctness under uv's upgrade policy.
+
+**Scope of the original study.** The wheel hashes and checked-in project constraints are real. The counts below come from a reduced dependency walk and a finite-domain solver. This algorithm has not been integrated into uv. Its cold and warm elapsed-time effects are unknown.
 
 ## The simplest useful implication
 
