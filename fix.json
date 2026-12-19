@@ -1,0 +1,10 @@
+{
+  "outcome": "fixed",
+  "summary": "uv now warns when `package = false` is ignored for a local wheel or source distribution. The updated regression tests verify that project and script locks emit the warning and that frozen sync still installs the archives.",
+  "validation": [
+    "Four package override tests passed, including all three updated parent regressions.",
+    "Both local archive lockfile integrity tests passed.",
+    "Formatting and whitespace checks passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3726"
+}

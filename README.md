@@ -4,11 +4,11 @@ Issue astral-sh/uv#24125
 
 ## Summary
 
-A local wheel or source distribution in `[tool.uv.sources]` accepts `package = false` without a diagnostic, and uv still installs the dependency. The report supplies a wheel source entry but gives no command, uv or Python version, or platform. It asks whether archive sources should support the override and proposes a warning for the current behavior.
+Before the fix, a local wheel or source distribution in `[tool.uv.sources]` accepted `package = false` without a diagnostic, and uv still installed the dependency. The report supplies a wheel source entry but gives no command, uv or Python version, or platform. It asks whether archive sources should support the override and proposes a warning for the current behavior.
 
 ## Classification
 
-**Bug report.** The reported issue is the silent acceptance of an ineffective setting. The reproduction confirms the behavior. Whether uv should warn, reject the setting, or support virtual archive dependencies remains a design decision. Applying the existing directory semantics to archives would skip installation of the archive itself while retaining its dependencies, changing behavior for projects that already use the setting.
+**Bug report.** The reported issue is the silent acceptance of an ineffective setting. A warning addresses the silent acceptance while preserving existing installs. Rejecting the setting or supporting virtual archive dependencies would change behavior for projects that already use it.
 
 ## Reproduction
 
@@ -71,9 +71,18 @@ The existing `sync_override_package` test in `crates/uv/tests/sync/sync.rs` uses
 
 ## Implementation and documentation
 
-In the checkout, `path_source` in `crates/uv-distribution/src/metadata/lowering.rs` uses the override to compute virtual status for directories. For local files it returns `PackagedFile` for `Some(true)` and constructs the same `RequirementSource::Path` for `Some(false)` and `None`.
+`path_source` in `crates/uv-distribution/src/metadata/lowering.rs` uses the override to compute virtual status for directories and returns `PackagedFile` for `Some(true)` on local files. Before the fix, both `Some(false)` and `None` entered the same archive path branch without a diagnostic. Project and inline script metadata both use this lowering function.
 
 `docs/concepts/projects/dependencies.md` defines path sources to include directories, wheels, and source distributions. Its examples for virtual dependencies use directories.
+
+## Fix
+
+Local archive path lowering now warns once per archive when it encounters `package = false` in project or inline script metadata. The warning explains that virtual dependencies require a local directory. The lockfile still records the archive as an installable path source, which frozen sync consumes as before.
+
+The three parent regression tests in `crates/uv/tests/sync/sync.rs` from astral-sh/uv-dev#3725 passed on the original implementation and confirmed the silent install. After their lock snapshots were updated to require a warning, all three failed on the missing warning. The focused debug-profile checks below passed with the fix.
+
+- `cargo test --locked --package uv --test sync sync_override_package` passed all three updated lock-to-frozen-sync cases and the existing directory override test.
+- `cargo test --locked --package uv --test lock -- --exact lock::lock_wheel_path_relock_hash_mismatch lock::lock_sdist_path_locked_hash_mismatch` passed both local archive integrity tests, whose fixtures omit the override.
 
 ## Related
 
@@ -85,3 +94,5 @@ In the checkout, `path_source` in `crates/uv-distribution/src/metadata/lowering.
 ## Search scope
 
 Prior issue and pull request searches across states covered the source table, both `package` values, wheels, source distributions, the directory-only diagnostic, and proposed warning or validation changes. Release notes, pull request listings, file history, and linked discussions supplied the related items above. The search found no separate report of the silent archive behavior. astral-sh/uv#12352 concerns explicit `uv build`, and astral-sh/uv#22932 and astral-sh/uv#22937 concern dynamic versions of already-virtual workspace projects.
+
+Pull request: https://github.com/astral-sh/uv-dev/pull/3726
