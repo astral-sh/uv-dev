@@ -463,7 +463,7 @@ fn compile_constraints_many_versions() -> Result<()> {
 fn compile_prefetch_retains_transitive_lower_bound() -> Result<()> {
     let server = PackseServer::from_inline_toml(indoc! {r#"
         [packages.entry.versions]
-        "1" = { requires = ["reader[doc]>=5"] }
+        "1" = { requires = ["reader[doc]>=3"] }
 
         [packages.storage.versions]
         "1" = { requires = ["shared==1"] }
@@ -518,7 +518,7 @@ fn compile_prefetch_retains_transitive_lower_bound() -> Result<()> {
 
     let stderr = String::from_utf8_lossy(&output.get_output().stderr);
     assert!(
-        stderr.contains("Stopping ordered prefetch for reader before 4 "),
+        stderr.contains("Stopping ordered prefetch for reader before 2 "),
         "expected prefetch to stop at the first excluded release:\n{stderr}"
     );
     Ok(())
