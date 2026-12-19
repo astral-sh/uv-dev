@@ -32,25 +32,53 @@ enum Visit {
 }
 
 #[derive(Clone)]
-pub(super) struct VersionVisits(FxHashMap<Version, Visit>);
+pub(super) struct VersionVisits(Versions);
+
+#[derive(Clone)]
+enum Versions {
+    // Most packages resolve on the first release.
+    One(Version, Visit),
+    Many(FxHashMap<Version, Visit>),
+}
 
 impl VersionVisits {
     fn new(version: &Version, visit: Visit) -> Self {
-        Self(FxHashMap::from_iter([(version.clone(), visit)]))
+        Self(Versions::One(version.clone(), visit))
     }
 
     fn record(&mut self, version: &Version, visit: Visit) {
-        if visit == Visit::DependenciesAdded || !self.0.contains_key(version) {
-            self.0.insert(version.clone(), visit);
+        match &mut self.0 {
+            Versions::One(first, status) if *first == *version => {
+                if visit == Visit::DependenciesAdded {
+                    *status = visit;
+                }
+            }
+            Versions::One(first, status) => {
+                self.0 = Versions::Many(FxHashMap::from_iter([
+                    (first.clone(), *status),
+                    (version.clone(), visit),
+                ]));
+            }
+            Versions::Many(versions) => {
+                if visit == Visit::DependenciesAdded || !versions.contains_key(version) {
+                    versions.insert(version.clone(), visit);
+                }
+            }
         }
     }
 
     pub(super) fn count(&self) -> usize {
-        self.0.len()
+        match &self.0 {
+            Versions::One(..) => 1,
+            Versions::Many(versions) => versions.len(),
+        }
     }
 
     pub(super) fn dependencies_added(&self, version: &Version) -> bool {
-        self.0.get(version) == Some(&Visit::DependenciesAdded)
+        match &self.0 {
+            Versions::One(first, visit) => *visit == Visit::DependenciesAdded && first == version,
+            Versions::Many(versions) => versions.get(version) == Some(&Visit::DependenciesAdded),
+        }
     }
 }
 
