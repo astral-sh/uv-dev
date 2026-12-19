@@ -34828,6 +34828,41 @@ fn lock_multiple_sources_conflict() -> Result<()> {
     Ok(())
 }
 
+/// The second source also applies on PyPy 3.11. Its Python version
+/// condition alone would make the sources appear disjoint.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_multiple_sources_overlap_on_pypy() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.11"
+        dependencies = ["b"]
+
+        [tool.uv.sources]
+        b = [
+            { path = "one", marker = "python_version < '3.12'" },
+            { path = "two", marker = "python_version >= '3.12' or implementation_name == 'pypy'" },
+        ]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: Failed to parse `tool.uv.sources`
+      cause: Source markers must be disjoint, but the following markers overlap: `python_full_version < '3.12'` and `python_full_version >= '3.12' or implementation_name == 'pypy'`.
+
+    hint: replace `python_full_version >= '3.12' or implementation_name == 'pypy'` with `python_full_version >= '3.12'`
+    ");
+
+    Ok(())
+}
+
 /// Ensure that non-adjacent overlapping source markers are rejected.
 #[cfg(feature = "test-universal")]
 #[test]

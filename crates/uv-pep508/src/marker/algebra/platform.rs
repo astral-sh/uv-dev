@@ -77,6 +77,9 @@ impl InternerGuard<'_> {
             return self.canonicalize(intersection).is_false();
         }
 
+        if self.state.python.proves_disjoint(self.shared, xi, yi) {
+            return true;
+        }
         self.disjoint_edges(xi, yi)
     }
 
