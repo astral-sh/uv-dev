@@ -173,6 +173,12 @@ impl MetadataRequests {
         }
     }
 
+    /// A prediction never claims a once-map entry. Drop the hint if the fetcher
+    /// already has a full queue.
+    pub(super) fn predict(&self, dist: Dist) -> bool {
+        self.sender.try_send(Request::Predict(dist)).is_ok()
+    }
+
     /// Schedule metadata retrieval without retaining or cloning its cache identity.
     pub(crate) fn enqueue_metadata(
         &self,
