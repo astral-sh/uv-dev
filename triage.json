@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 18506,
+        "title": "Roadmap: `uv audit`",
+        "url": "https://github.com/astral-sh/uv/issues/18506",
+        "state": "open",
+        "reason": "The comments discuss excluding internal packages from OSV lookups by index or name and preserving coverage for PyPI mirrors. That discussion is about keeping internal names private. This report is about assigning a public advisory to an unrelated local package."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18322,
+        "title": "Filter down to auditable packages",
+        "url": "https://github.com/astral-sh/uv/pull/18322",
+        "state": "merged",
+        "reason": "Excluded workspace members because they lack a meaningful external identity for advisory lookup. A separate project added by a local path is outside that exclusion."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18936,
+        "title": "Reject locked malware installations",
+        "url": "https://github.com/astral-sh/uv/pull/18936",
+        "state": "merged",
+        "reason": "Uses the locked source to filter the separate malware check during installation. The explicit `uv audit` vulnerability lookup still uses name and version."
+      },
+      {
+        "kind": "pull_request",
+        "number": 24083,
+        "title": "Clarify which `uv audit` queries skip flat indexes",
+        "url": "https://github.com/astral-sh/uv/pull/24083",
+        "state": "merged",
+        "reason": "Clarified after 0.14.0 that flat-index packages are excluded from PEP 792 project-status checks and still included in vulnerability lookups. The change was a comment and left OSV matching unchanged."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests using `uv audit`, `mismatch by package name`, `numpy`, and `0.14.0`, then broader searches for false positives, same-name packages, local paths, and wrong-package findings. Searched separately for OSV matching, package origin, private indexes, and package exclusions. Reviewed the `area:uv-audit` label, roadmap comments, linked items, PR listings, and audit-file history. GitHub’s PR keyword search omitted known PRs, so listings, links, and commit history supplemented it. Ruled out astral-sh/uv#22985 and astral-sh/uv#22990 because they concern duplicate advisory records for the same package, and astral-sh/uv#14030 because it concerns conflicting installed modules. Verification was source-only."
+  },
+  "type": "bug",
+  "type_reason": "In 0.14.0, `uv audit` includes versioned local dependencies outside the workspace and queries OSV in the PyPI ecosystem using only the locked name and version. An advisory for a different PyPI project can therefore be reported as a known vulnerability in the local dependency. The same lookup appears in 0.13.12, and no earlier fix or existing discussion tracking this specific mismatch was found.",
+  "summary": "No duplicate or prior fix was found. The closest history covers workspace exclusions, private-package audit policy, and the distinction between registry status checks and OSV vulnerability lookups.",
+  "draft_response": "Your local `numpy` example shows a bug in how `uv audit` attributes findings. In 0.14.0, uv sends the locked name and version to OSV as a PyPI package even when the dependency comes from a local path. A match can therefore make an advisory for NumPy on PyPI appear to apply to your unrelated local project. The next step is to cover this case with a regression test that checks advisory attribution for both a local dependency and its PyPI namesake."
+}
