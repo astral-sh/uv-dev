@@ -60,7 +60,7 @@ use crate::prioritized_distribution::{
 };
 use crate::pubgrub::{
     DependencySource, PubGrubDependency, PubGrubPackage, PubGrubPackageInner, PubGrubPriorities,
-    PubGrubPython, Range,
+    PubGrubPython, PubGrubTiebreaker, Range,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::{ResolutionGraphBuilder, ResolverOutput};
@@ -508,9 +508,17 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         // Choose a package.
                         // We aren't allowed to use the term intersection as it would extend the
                         // mutable borrow of `state`.
+                        let retry_base = state.conflict_tracker.retry_base.take();
                         let Some((highest_priority_pkg, _)) =
                             state.pubgrub.partial_solution.pick_highest_priority_pkg(
-                                |id, _range| state.priorities.get(&state.pubgrub.package_store[id]),
+                                |id, _range| {
+                                    let mut priority =
+                                        state.priorities.get(&state.pubgrub.package_store[id]);
+                                    if retry_base == Some(id) {
+                                        priority.1 = PubGrubTiebreaker::RETRY;
+                                    }
+                                    priority
+                                },
                             )
                         else {
                             // All packages have been assigned, the fork has been successfully resolved
@@ -3295,12 +3303,13 @@ impl<'index> ForkState<'index> {
         // Don't track conflicts between a marker package and the main package, when the
         // marker is "copying" the obligations from the main package through conflicts.
         if culprit_is_real {
-            if version.is_some() {
-                // A direct dependency rejected the candidate we just popped from the priority
-                // queue. When PubGrub requeues it, try its next version before a proxy pins it
-                // again. This lets another direct rejection propagate without a backjump.
-                self.priorities
-                    .prefer_base(&self.pubgrub.package_store[affected]);
+            if version.is_some()
+                && let PubGrubPackageInner::Package { kind, marker, .. } =
+                    &*self.pubgrub.package_store[affected]
+                && kind.is_base()
+                && marker.is_true()
+            {
+                self.conflict_tracker.retry_base = Some(affected);
             }
 
             if tracing::enabled!(Level::DEBUG) {
@@ -4338,6 +4347,12 @@ fn find_environments(id: Id<PubGrubPackage>, state: &State<UvDependencyProvider>
 
 #[derive(Debug, Default, Clone)]
 struct ConflictTracker {
+    /// A direct rejection whose next queue entry should precede proxies of the same name.
+    ///
+    /// A proxy could pin the base to another incompatible version and force a backjump.
+    /// PubGrub already popped the rejected base, so we can set the tiebreaker when it is
+    /// requeued. Limit this to one entry because a later conflict may be in an extra.
+    retry_base: Option<Id<PubGrubPackage>>,
     /// How often a decision on the package was discarded due to another package decided earlier.
     affected: FxHashMap<Id<PubGrubPackage>, usize>,
     /// Package(s) to be prioritized after the next unit propagation

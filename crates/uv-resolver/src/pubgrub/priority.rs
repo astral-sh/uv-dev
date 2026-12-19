@@ -97,18 +97,6 @@ impl PubGrubPriorities {
         }
     }
 
-    /// Check the base package's dependencies before committing a proxy to another version.
-    /// This changes only the tiebreaker within a name. Each name has exactly one unmarked base.
-    pub(crate) fn prefer_base(&mut self, package: &PubGrubPackage) {
-        if let PubGrubPackageInner::Package { kind, marker, .. } = &**package
-            && kind.is_base()
-            && marker.is_true()
-            && let Some(tiebreaker) = self.virtual_package_tiebreaker.get_mut(package)
-        {
-            *tiebreaker = PubGrubTiebreaker::from(0);
-        }
-    }
-
     fn get_index(
         entry: &OccupiedEntry<'_, PackageName, PubGrubPriority, FxBuildHasher>,
     ) -> Option<usize> {
@@ -269,6 +257,10 @@ pub(crate) enum PubGrubPriority {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PubGrubTiebreaker(Reverse<u32>);
+
+impl PubGrubTiebreaker {
+    pub(crate) const RETRY: Self = Self(Reverse(0));
+}
 
 impl From<u32> for PubGrubTiebreaker {
     fn from(value: u32) -> Self {
