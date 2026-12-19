@@ -153,7 +153,13 @@ impl ResolverEnvironment {
     /// although we don't guarantee any specific treatment (similar to, at time
     /// of writing, how the order of dependencies specified is also significant
     /// but has no specific guarantees around it).
-    pub fn universal(initial_forks: Vec<MarkerTree>) -> Self {
+    pub fn universal(mut initial_forks: Vec<MarkerTree>) -> Self {
+        // A lockfile can list the same environment thousands of times. Keep its first
+        // occurrence to preserve the order in which we solve distinct environments.
+        if initial_forks.len() > 1 {
+            let mut seen = crate::FxHashbrownSet::default();
+            initial_forks.retain(|marker| seen.insert(*marker));
+        }
         let kind = Kind::Universal {
             initial_forks: initial_forks.into(),
             markers: MarkerTree::TRUE,

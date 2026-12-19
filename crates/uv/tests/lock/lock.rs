@@ -43,6 +43,50 @@ use uv_test::{diff_snapshot, uv_snapshot};
 #[cfg(feature = "test-universal")]
 use uv_test::{download_to_disk, venv_bin_path};
 
+/// Older lockfiles can list a resolution marker more than once. Reusing these markers during a
+/// targeted upgrade should solve each distinct environment once.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_duplicate_resolution_marker() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "project"
+            version = "1"
+            requires-python = ">=3.12"
+        "#})?;
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+        resolution-markers = [
+            "sys_platform == 'linux'",
+            "sys_platform != 'linux'",
+            "sys_platform == 'linux'",
+        ]
+
+        [[package]]
+        name = "project"
+        version = "1"
+        source = { virtual = "." }
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--offline")
+        .arg("--upgrade-package")
+        .arg("project")
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env(EnvVars::RUST_LOG, "uv_resolver::resolver=info"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    INFO Solved your requirements for 2 environments
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
+
 /// Lock validation warnings should explain why a local dependency's metadata could not be read.
 #[cfg(feature = "test-universal")]
 #[test]
