@@ -16,24 +16,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 464,
-        "modeledDrainedMs": 576,
+        "modeledDemandMs": 444,
+        "modeledDrainedMs": 556,
         "requests": 42,
         "bytes": 688128,
         "unconsumed": 14,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 464,
-        "modeledDrainedMs": 488,
+        "modeledDemandMs": 444,
+        "modeledDrainedMs": 468,
         "requests": 31,
         "bytes": 507904,
         "unconsumed": 3,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 464,
-        "modeledDrainedMs": 488,
+        "modeledDemandMs": 444,
+        "modeledDrainedMs": 468,
         "requests": 31,
         "bytes": 507904,
         "unconsumed": 3,
@@ -68,24 +68,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 262.625,
-        "modeledDrainedMs": 302.625,
+        "modeledDemandMs": 242.625,
+        "modeledDrainedMs": 282.625,
         "requests": 42,
         "bytes": 10752,
         "unconsumed": 14,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 262.625,
-        "modeledDrainedMs": 263,
+        "modeledDemandMs": 242.625,
+        "modeledDrainedMs": 243,
         "requests": 31,
         "bytes": 7936,
         "unconsumed": 3,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 262.625,
-        "modeledDrainedMs": 263,
+        "modeledDemandMs": 242.625,
+        "modeledDrainedMs": 243,
         "requests": 31,
         "bytes": 7936,
         "unconsumed": 3,
@@ -172,24 +172,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 584,
-        "modeledDrainedMs": 696,
+        "modeledDemandMs": 572,
+        "modeledDrainedMs": 684,
         "requests": 58,
         "bytes": 950272,
         "unconsumed": 14,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 584,
-        "modeledDrainedMs": 608,
+        "modeledDemandMs": 572,
+        "modeledDrainedMs": 596,
         "requests": 47,
         "bytes": 770048,
         "unconsumed": 3,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 584,
-        "modeledDrainedMs": 608,
+        "modeledDemandMs": 572,
+        "modeledDrainedMs": 596,
         "requests": 47,
         "bytes": 770048,
         "unconsumed": 3,
@@ -224,24 +224,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 302.75,
-        "modeledDrainedMs": 342.75,
+        "modeledDemandMs": 282.875,
+        "modeledDrainedMs": 322.875,
         "requests": 58,
         "bytes": 14848,
         "unconsumed": 14,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 302.75,
-        "modeledDrainedMs": 303.125,
+        "modeledDemandMs": 282.875,
+        "modeledDrainedMs": 283.25,
         "requests": 47,
         "bytes": 12032,
         "unconsumed": 3,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 302.75,
-        "modeledDrainedMs": 303.125,
+        "modeledDemandMs": 282.875,
+        "modeledDrainedMs": 283.25,
         "requests": 47,
         "bytes": 12032,
         "unconsumed": 3,
@@ -328,24 +328,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 504,
-        "modeledDrainedMs": 616,
+        "modeledDemandMs": 484,
+        "modeledDrainedMs": 596,
         "requests": 42,
         "bytes": 688128,
         "unconsumed": 14,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 504,
-        "modeledDrainedMs": 528,
+        "modeledDemandMs": 484,
+        "modeledDrainedMs": 508,
         "requests": 31,
         "bytes": 507904,
         "unconsumed": 3,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 504,
-        "modeledDrainedMs": 528,
+        "modeledDemandMs": 484,
+        "modeledDrainedMs": 508,
         "requests": 31,
         "bytes": 507904,
         "unconsumed": 3,
@@ -380,24 +380,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 302.625,
-        "modeledDrainedMs": 342.625,
+        "modeledDemandMs": 282.625,
+        "modeledDrainedMs": 322.625,
         "requests": 42,
         "bytes": 10752,
         "unconsumed": 14,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 302.625,
-        "modeledDrainedMs": 303,
+        "modeledDemandMs": 282.625,
+        "modeledDrainedMs": 283,
         "requests": 31,
         "bytes": 7936,
         "unconsumed": 3,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 302.625,
-        "modeledDrainedMs": 303,
+        "modeledDemandMs": 282.625,
+        "modeledDrainedMs": 283,
         "requests": 31,
         "bytes": 7936,
         "unconsumed": 3,
@@ -484,24 +484,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 92,
-        "modeledDrainedMs": 92,
+        "modeledDemandMs": 72,
+        "modeledDrainedMs": 72,
         "requests": 4,
         "bytes": 65536,
         "unconsumed": 0,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 92,
-        "modeledDrainedMs": 92,
+        "modeledDemandMs": 72,
+        "modeledDrainedMs": 72,
         "requests": 4,
         "bytes": 65536,
         "unconsumed": 0,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 92,
-        "modeledDrainedMs": 92,
+        "modeledDemandMs": 72,
+        "modeledDrainedMs": 72,
         "requests": 4,
         "bytes": 65536,
         "unconsumed": 0,
@@ -520,24 +520,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 60.5,
-        "modeledDrainedMs": 60.5,
+        "modeledDemandMs": 40.5,
+        "modeledDrainedMs": 40.5,
         "requests": 4,
         "bytes": 1024,
         "unconsumed": 0,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 60.5,
-        "modeledDrainedMs": 60.5,
+        "modeledDemandMs": 40.5,
+        "modeledDrainedMs": 40.5,
         "requests": 4,
         "bytes": 1024,
         "unconsumed": 0,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 60.5,
-        "modeledDrainedMs": 60.5,
+        "modeledDemandMs": 40.5,
+        "modeledDrainedMs": 40.5,
         "requests": 4,
         "bytes": 1024,
         "unconsumed": 0,
@@ -592,24 +592,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 728,
-        "modeledDrainedMs": 728,
+        "modeledDemandMs": 708,
+        "modeledDrainedMs": 708,
         "requests": 51,
         "bytes": 835584,
         "unconsumed": 0,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 728,
-        "modeledDrainedMs": 728,
+        "modeledDemandMs": 708,
+        "modeledDrainedMs": 708,
         "requests": 51,
         "bytes": 835584,
         "unconsumed": 0,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 728,
-        "modeledDrainedMs": 728,
+        "modeledDemandMs": 708,
+        "modeledDrainedMs": 708,
         "requests": 51,
         "bytes": 835584,
         "unconsumed": 0,
@@ -628,24 +628,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 403.625,
-        "modeledDrainedMs": 403.625,
+        "modeledDemandMs": 383.625,
+        "modeledDrainedMs": 383.625,
         "requests": 51,
         "bytes": 13056,
         "unconsumed": 0,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 403.625,
-        "modeledDrainedMs": 403.625,
+        "modeledDemandMs": 383.625,
+        "modeledDrainedMs": 383.625,
         "requests": 51,
         "bytes": 13056,
         "unconsumed": 0,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 403.625,
-        "modeledDrainedMs": 403.625,
+        "modeledDemandMs": 383.625,
+        "modeledDrainedMs": 383.625,
         "requests": 51,
         "bytes": 13056,
         "unconsumed": 0,
@@ -700,24 +700,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 568,
-        "modeledDrainedMs": 568,
+        "modeledDemandMs": 548,
+        "modeledDrainedMs": 548,
         "requests": 41,
         "bytes": 671744,
         "unconsumed": 0,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 888,
-        "modeledDrainedMs": 888,
+        "modeledDemandMs": 868,
+        "modeledDrainedMs": 868,
         "requests": 41,
         "bytes": 671744,
         "unconsumed": 0,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 580,
-        "modeledDrainedMs": 580,
+        "modeledDemandMs": 560,
+        "modeledDrainedMs": 560,
         "requests": 41,
         "bytes": 671744,
         "unconsumed": 0,
@@ -768,24 +768,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 302.5,
-        "modeledDrainedMs": 302.5,
+        "modeledDemandMs": 282.5,
+        "modeledDrainedMs": 282.5,
         "requests": 41,
         "bytes": 10496,
         "unconsumed": 0,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 584.25,
-        "modeledDrainedMs": 584.25,
+        "modeledDemandMs": 564.25,
+        "modeledDrainedMs": 564.25,
         "requests": 41,
         "bytes": 10496,
         "unconsumed": 0,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 303.25,
-        "modeledDrainedMs": 303.25,
+        "modeledDemandMs": 283.25,
+        "modeledDrainedMs": 283.25,
         "requests": 41,
         "bytes": 10496,
         "unconsumed": 0,
@@ -904,24 +904,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 972,
-        "modeledDrainedMs": 1084,
+        "modeledDemandMs": 940,
+        "modeledDrainedMs": 1052,
         "requests": 84,
         "bytes": 1376256,
         "unconsumed": 28,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 884,
-        "modeledDrainedMs": 908,
+        "modeledDemandMs": 852,
+        "modeledDrainedMs": 876,
         "requests": 62,
         "bytes": 1015808,
         "unconsumed": 6,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 884,
-        "modeledDrainedMs": 908,
+        "modeledDemandMs": 852,
+        "modeledDrainedMs": 876,
         "requests": 62,
         "bytes": 1015808,
         "unconsumed": 6,
@@ -971,24 +971,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 505.125,
-        "modeledDrainedMs": 545.125,
+        "modeledDemandMs": 465.25,
+        "modeledDrainedMs": 505.25,
         "requests": 84,
         "bytes": 21504,
         "unconsumed": 28,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 485.125,
-        "modeledDrainedMs": 485.5,
+        "modeledDemandMs": 445.25,
+        "modeledDrainedMs": 445.625,
         "requests": 62,
         "bytes": 15872,
         "unconsumed": 6,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 485.125,
-        "modeledDrainedMs": 485.5,
+        "modeledDemandMs": 445.25,
+        "modeledDrainedMs": 445.625,
         "requests": 62,
         "bytes": 15872,
         "unconsumed": 6,
@@ -1105,24 +1105,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 356,
-        "modeledDrainedMs": 356,
+        "modeledDemandMs": 336,
+        "modeledDrainedMs": 336,
         "requests": 19,
         "bytes": 311296,
         "unconsumed": 1,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 384,
-        "modeledDrainedMs": 384,
+        "modeledDemandMs": 364,
+        "modeledDrainedMs": 364,
         "requests": 18,
         "bytes": 294912,
         "unconsumed": 0,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 364,
-        "modeledDrainedMs": 364,
+        "modeledDemandMs": 344,
+        "modeledDrainedMs": 344,
         "requests": 19,
         "bytes": 311296,
         "unconsumed": 1,
@@ -1161,24 +1161,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 222.125,
-        "modeledDrainedMs": 222.125,
+        "modeledDemandMs": 202.125,
+        "modeledDrainedMs": 202.125,
         "requests": 19,
         "bytes": 4864,
         "unconsumed": 1,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 242.25,
-        "modeledDrainedMs": 242.25,
+        "modeledDemandMs": 222.25,
+        "modeledDrainedMs": 222.25,
         "requests": 18,
         "bytes": 4608,
         "unconsumed": 0,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 222.25,
-        "modeledDrainedMs": 222.25,
+        "modeledDemandMs": 202.25,
+        "modeledDrainedMs": 202.25,
         "requests": 19,
         "bytes": 4864,
         "unconsumed": 1,
@@ -1273,24 +1273,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 312,
-        "modeledDrainedMs": 344,
+        "modeledDemandMs": 292,
+        "modeledDrainedMs": 324,
         "requests": 18,
         "bytes": 294912,
         "unconsumed": 4,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 312,
-        "modeledDrainedMs": 328,
+        "modeledDemandMs": 292,
+        "modeledDrainedMs": 308,
         "requests": 16,
         "bytes": 262144,
         "unconsumed": 2,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 312,
-        "modeledDrainedMs": 328,
+        "modeledDemandMs": 292,
+        "modeledDrainedMs": 308,
         "requests": 16,
         "bytes": 262144,
         "unconsumed": 2,
@@ -1320,24 +1320,24 @@
         "aliasClauses": 0
       },
       "stock": {
-        "modeledDemandMs": 201.75,
-        "modeledDrainedMs": 202.25,
+        "modeledDemandMs": 181.75,
+        "modeledDrainedMs": 182.25,
         "requests": 18,
         "bytes": 4608,
         "unconsumed": 4,
         "actions": []
       },
       "trim": {
-        "modeledDemandMs": 201.75,
-        "modeledDrainedMs": 202,
+        "modeledDemandMs": 181.75,
+        "modeledDrainedMs": 182,
         "requests": 16,
         "bytes": 4096,
         "unconsumed": 2,
         "actions": []
       },
       "resume": {
-        "modeledDemandMs": 201.75,
-        "modeledDrainedMs": 202,
+        "modeledDemandMs": 181.75,
+        "modeledDrainedMs": 182,
         "requests": 16,
         "bytes": 4096,
         "unconsumed": 2,
@@ -1408,56 +1408,56 @@
       "n": 4356,
       "win": 0,
       "loss": 2460,
-      "maxRatio": 2.3066722668906756,
+      "maxRatio": 2.415377616014559,
       "worst": {
         "n": 39,
         "k": 18,
         "slots": 128,
         "rate": 1048576,
-        "ref": 260.40625,
-        "trial": 600.671875
+        "ref": 240.40625,
+        "trial": 580.671875
       }
     },
     "cold/resume": {
       "n": 4356,
       "win": 0,
       "loss": 1316,
-      "maxRatio": 1.071293199554069,
+      "maxRatio": 1.0767707082833133,
       "worst": {
         "n": 30,
         "k": 9,
         "slots": 8,
         "rate": 1048576,
-        "ref": 280.3125,
-        "trial": 300.296875
+        "ref": 260.3125,
+        "trial": 280.296875
       }
     },
     "warm/trim": {
       "n": 4356,
       "win": 0,
       "loss": 2460,
-      "maxRatio": 2.3076763450411555,
+      "maxRatio": 2.4166464916902832,
       "worst": {
         "n": 39,
         "k": 18,
         "slots": 128,
         "rate": 1048576,
-        "ref": 260.00634765625,
-        "trial": 600.010498046875
+        "ref": 240.00634765625,
+        "trial": 580.010498046875
       }
     },
     "warm/resume": {
       "n": 4356,
       "win": 0,
       "loss": 1308,
-      "maxRatio": 1.0714264539192606,
+      "maxRatio": 1.076920693346354,
       "worst": {
         "n": 30,
         "k": 9,
         "slots": 8,
         "rate": 1048576,
-        "ref": 280.0048828125,
-        "trial": 300.004638671875
+        "ref": 260.0048828125,
+        "trial": 280.004638671875
       }
     }
   },
@@ -1475,24 +1475,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 349.375,
-          "modeledDrainedMs": 404.0625,
+          "modeledDemandMs": 329.375,
+          "modeledDrainedMs": 384.0625,
           "requests": 42,
           "bytes": 688128,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 349.375,
-          "modeledDrainedMs": 361.09375,
+          "modeledDemandMs": 329.375,
+          "modeledDrainedMs": 341.09375,
           "requests": 31,
           "bytes": 507904,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 349.375,
-          "modeledDrainedMs": 361.09375,
+          "modeledDemandMs": 329.375,
+          "modeledDrainedMs": 341.09375,
           "requests": 31,
           "bytes": 507904,
           "unconsumed": 3,
@@ -1527,24 +1527,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 241.708984375,
-          "modeledDrainedMs": 261.64794921875,
+          "modeledDemandMs": 221.708984375,
+          "modeledDrainedMs": 241.64794921875,
           "requests": 42,
           "bytes": 10752,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 241.708984375,
-          "modeledDrainedMs": 241.89208984375,
+          "modeledDemandMs": 221.708984375,
+          "modeledDrainedMs": 221.89208984375,
           "requests": 31,
           "bytes": 7936,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 241.708984375,
-          "modeledDrainedMs": 241.89208984375,
+          "modeledDemandMs": 221.708984375,
+          "modeledDrainedMs": 221.89208984375,
           "requests": 31,
           "bytes": 7936,
           "unconsumed": 3,
@@ -1631,24 +1631,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 407.96875,
-          "modeledDrainedMs": 462.65625,
+          "modeledDemandMs": 391.875,
+          "modeledDrainedMs": 446.5625,
           "requests": 58,
           "bytes": 950272,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 407.96875,
-          "modeledDrainedMs": 419.6875,
+          "modeledDemandMs": 391.875,
+          "modeledDrainedMs": 403.59375,
           "requests": 47,
           "bytes": 770048,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 407.96875,
-          "modeledDrainedMs": 419.6875,
+          "modeledDemandMs": 391.875,
+          "modeledDrainedMs": 403.59375,
           "requests": 47,
           "bytes": 770048,
           "unconsumed": 3,
@@ -1683,24 +1683,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 261.708984375,
-          "modeledDrainedMs": 281.64794921875,
+          "modeledDemandMs": 241.77001953125,
+          "modeledDrainedMs": 261.708984375,
           "requests": 58,
           "bytes": 14848,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 261.708984375,
-          "modeledDrainedMs": 261.89208984375,
+          "modeledDemandMs": 241.77001953125,
+          "modeledDrainedMs": 241.953125,
           "requests": 47,
           "bytes": 12032,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 261.708984375,
-          "modeledDrainedMs": 261.89208984375,
+          "modeledDemandMs": 241.77001953125,
+          "modeledDrainedMs": 241.953125,
           "requests": 47,
           "bytes": 12032,
           "unconsumed": 3,
@@ -1787,24 +1787,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 527.96875,
-          "modeledDrainedMs": 527.96875,
+          "modeledDemandMs": 507.96875,
+          "modeledDrainedMs": 507.96875,
           "requests": 51,
           "bytes": 835584,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 527.96875,
-          "modeledDrainedMs": 527.96875,
+          "modeledDemandMs": 507.96875,
+          "modeledDrainedMs": 507.96875,
           "requests": 51,
           "bytes": 835584,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 527.96875,
-          "modeledDrainedMs": 527.96875,
+          "modeledDemandMs": 507.96875,
+          "modeledDrainedMs": 507.96875,
           "requests": 51,
           "bytes": 835584,
           "unconsumed": 0,
@@ -1823,24 +1823,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 382.0751953125,
-          "modeledDrainedMs": 382.0751953125,
+          "modeledDemandMs": 362.0751953125,
+          "modeledDrainedMs": 362.0751953125,
           "requests": 51,
           "bytes": 13056,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 382.0751953125,
-          "modeledDrainedMs": 382.0751953125,
+          "modeledDemandMs": 362.0751953125,
+          "modeledDrainedMs": 362.0751953125,
           "requests": 51,
           "bytes": 13056,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 382.0751953125,
-          "modeledDrainedMs": 382.0751953125,
+          "modeledDemandMs": 362.0751953125,
+          "modeledDrainedMs": 362.0751953125,
           "requests": 51,
           "bytes": 13056,
           "unconsumed": 0,
@@ -1895,24 +1895,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 400.15625,
-          "modeledDrainedMs": 400.15625,
+          "modeledDemandMs": 380.15625,
+          "modeledDrainedMs": 380.15625,
           "requests": 41,
           "bytes": 671744,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 720.15625,
-          "modeledDrainedMs": 720.15625,
+          "modeledDemandMs": 700.15625,
+          "modeledDrainedMs": 700.15625,
           "requests": 41,
           "bytes": 671744,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 416.25,
-          "modeledDrainedMs": 416.25,
+          "modeledDemandMs": 396.25,
+          "modeledDrainedMs": 396.25,
           "requests": 41,
           "bytes": 671744,
           "unconsumed": 0,
@@ -1963,24 +1963,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 261.5869140625,
-          "modeledDrainedMs": 261.5869140625,
+          "modeledDemandMs": 241.5869140625,
+          "modeledDrainedMs": 241.5869140625,
           "requests": 41,
           "bytes": 10496,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 562.50244140625,
-          "modeledDrainedMs": 562.50244140625,
+          "modeledDemandMs": 542.50244140625,
+          "modeledDrainedMs": 542.50244140625,
           "requests": 41,
           "bytes": 10496,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 262.44140625,
-          "modeledDrainedMs": 262.44140625,
+          "modeledDemandMs": 242.44140625,
+          "modeledDrainedMs": 242.44140625,
           "requests": 41,
           "bytes": 10496,
           "unconsumed": 0,
@@ -2101,24 +2101,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 286.875,
-          "modeledDrainedMs": 310.78125,
+          "modeledDemandMs": 262.96875,
+          "modeledDrainedMs": 286.875,
           "requests": 42,
           "bytes": 688128,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 286.875,
-          "modeledDrainedMs": 286.875,
+          "modeledDemandMs": 262.96875,
+          "modeledDrainedMs": 262.96875,
           "requests": 31,
           "bytes": 507904,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 286.875,
-          "modeledDrainedMs": 286.875,
+          "modeledDemandMs": 262.96875,
+          "modeledDrainedMs": 262.96875,
           "requests": 31,
           "bytes": 507904,
           "unconsumed": 3,
@@ -2153,24 +2153,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 240.732421875,
-          "modeledDrainedMs": 260.79345703125,
+          "modeledDemandMs": 220.67138671875,
+          "modeledDrainedMs": 240.732421875,
           "requests": 42,
           "bytes": 10752,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 240.732421875,
-          "modeledDrainedMs": 240.732421875,
+          "modeledDemandMs": 220.67138671875,
+          "modeledDrainedMs": 220.67138671875,
           "requests": 31,
           "bytes": 7936,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 240.732421875,
-          "modeledDrainedMs": 240.732421875,
+          "modeledDemandMs": 220.67138671875,
+          "modeledDrainedMs": 220.67138671875,
           "requests": 31,
           "bytes": 7936,
           "unconsumed": 3,
@@ -2257,24 +2257,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 310.78125,
-          "modeledDrainedMs": 334.6875,
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 310.78125,
           "requests": 58,
           "bytes": 950272,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 310.78125,
-          "modeledDrainedMs": 310.78125,
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
           "requests": 47,
           "bytes": 770048,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 310.78125,
-          "modeledDrainedMs": 310.78125,
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
           "requests": 47,
           "bytes": 770048,
           "unconsumed": 3,
@@ -2309,24 +2309,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 260.79345703125,
-          "modeledDrainedMs": 280.8544921875,
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 260.79345703125,
           "requests": 58,
           "bytes": 14848,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 260.79345703125,
-          "modeledDrainedMs": 260.79345703125,
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
           "requests": 47,
           "bytes": 12032,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 260.79345703125,
-          "modeledDrainedMs": 260.79345703125,
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
           "requests": 47,
           "bytes": 12032,
           "unconsumed": 3,
@@ -2413,24 +2413,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 454.21875,
-          "modeledDrainedMs": 454.21875,
+          "modeledDemandMs": 430.3125,
+          "modeledDrainedMs": 430.3125,
           "requests": 51,
           "bytes": 835584,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 454.21875,
-          "modeledDrainedMs": 454.21875,
+          "modeledDemandMs": 430.3125,
+          "modeledDrainedMs": 430.3125,
           "requests": 51,
           "bytes": 835584,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 454.21875,
-          "modeledDrainedMs": 454.21875,
+          "modeledDemandMs": 430.3125,
+          "modeledDrainedMs": 430.3125,
           "requests": 51,
           "bytes": 835584,
           "unconsumed": 0,
@@ -2449,24 +2449,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 381.15966796875,
-          "modeledDrainedMs": 381.15966796875,
+          "modeledDemandMs": 361.0986328125,
+          "modeledDrainedMs": 361.0986328125,
           "requests": 51,
           "bytes": 13056,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 381.15966796875,
-          "modeledDrainedMs": 381.15966796875,
+          "modeledDemandMs": 361.0986328125,
+          "modeledDrainedMs": 361.0986328125,
           "requests": 51,
           "bytes": 13056,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 381.15966796875,
-          "modeledDrainedMs": 381.15966796875,
+          "modeledDemandMs": 361.0986328125,
+          "modeledDrainedMs": 361.0986328125,
           "requests": 51,
           "bytes": 13056,
           "unconsumed": 0,
@@ -2521,24 +2521,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 310.78125,
-          "modeledDrainedMs": 310.78125,
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
           "requests": 41,
           "bytes": 671744,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 669.375,
-          "modeledDrainedMs": 669.375,
+          "modeledDemandMs": 645.46875,
+          "modeledDrainedMs": 645.46875,
           "requests": 41,
           "bytes": 671744,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 310.78125,
-          "modeledDrainedMs": 310.78125,
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
           "requests": 41,
           "bytes": 671744,
           "unconsumed": 0,
@@ -2589,24 +2589,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 260.79345703125,
-          "modeledDrainedMs": 260.79345703125,
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
           "requests": 41,
           "bytes": 10496,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 561.708984375,
-          "modeledDrainedMs": 561.708984375,
+          "modeledDemandMs": 541.64794921875,
+          "modeledDrainedMs": 541.64794921875,
           "requests": 41,
           "bytes": 10496,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 260.79345703125,
-          "modeledDrainedMs": 260.79345703125,
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
           "requests": 41,
           "bytes": 10496,
           "unconsumed": 0,
@@ -2727,24 +2727,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 286.875,
-          "modeledDrainedMs": 286.875,
+          "modeledDemandMs": 262.96875,
+          "modeledDrainedMs": 262.96875,
           "requests": 42,
           "bytes": 688128,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 286.875,
-          "modeledDrainedMs": 286.875,
+          "modeledDemandMs": 262.96875,
+          "modeledDrainedMs": 262.96875,
           "requests": 31,
           "bytes": 507904,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 286.875,
-          "modeledDrainedMs": 286.875,
+          "modeledDemandMs": 262.96875,
+          "modeledDrainedMs": 262.96875,
           "requests": 31,
           "bytes": 507904,
           "unconsumed": 3,
@@ -2779,24 +2779,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 240.732421875,
-          "modeledDrainedMs": 240.732421875,
+          "modeledDemandMs": 220.67138671875,
+          "modeledDrainedMs": 220.67138671875,
           "requests": 42,
           "bytes": 10752,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 240.732421875,
-          "modeledDrainedMs": 240.732421875,
+          "modeledDemandMs": 220.67138671875,
+          "modeledDrainedMs": 220.67138671875,
           "requests": 31,
           "bytes": 7936,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 240.732421875,
-          "modeledDrainedMs": 240.732421875,
+          "modeledDemandMs": 220.67138671875,
+          "modeledDrainedMs": 220.67138671875,
           "requests": 31,
           "bytes": 7936,
           "unconsumed": 3,
@@ -2883,24 +2883,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 286.875,
-          "modeledDrainedMs": 286.875,
+          "modeledDemandMs": 262.96875,
+          "modeledDrainedMs": 262.96875,
           "requests": 58,
           "bytes": 950272,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 286.875,
-          "modeledDrainedMs": 286.875,
+          "modeledDemandMs": 262.96875,
+          "modeledDrainedMs": 262.96875,
           "requests": 47,
           "bytes": 770048,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 286.875,
-          "modeledDrainedMs": 286.875,
+          "modeledDemandMs": 262.96875,
+          "modeledDrainedMs": 262.96875,
           "requests": 47,
           "bytes": 770048,
           "unconsumed": 3,
@@ -2935,24 +2935,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 240.732421875,
-          "modeledDrainedMs": 240.732421875,
+          "modeledDemandMs": 220.67138671875,
+          "modeledDrainedMs": 220.67138671875,
           "requests": 58,
           "bytes": 14848,
           "unconsumed": 14,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 240.732421875,
-          "modeledDrainedMs": 240.732421875,
+          "modeledDemandMs": 220.67138671875,
+          "modeledDrainedMs": 220.67138671875,
           "requests": 47,
           "bytes": 12032,
           "unconsumed": 3,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 240.732421875,
-          "modeledDrainedMs": 240.732421875,
+          "modeledDemandMs": 220.67138671875,
+          "modeledDrainedMs": 220.67138671875,
           "requests": 47,
           "bytes": 12032,
           "unconsumed": 3,
@@ -3039,24 +3039,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 454.21875,
-          "modeledDrainedMs": 454.21875,
+          "modeledDemandMs": 430.3125,
+          "modeledDrainedMs": 430.3125,
           "requests": 51,
           "bytes": 835584,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 454.21875,
-          "modeledDrainedMs": 454.21875,
+          "modeledDemandMs": 430.3125,
+          "modeledDrainedMs": 430.3125,
           "requests": 51,
           "bytes": 835584,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 454.21875,
-          "modeledDrainedMs": 454.21875,
+          "modeledDemandMs": 430.3125,
+          "modeledDrainedMs": 430.3125,
           "requests": 51,
           "bytes": 835584,
           "unconsumed": 0,
@@ -3075,24 +3075,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 381.15966796875,
-          "modeledDrainedMs": 381.15966796875,
+          "modeledDemandMs": 361.0986328125,
+          "modeledDrainedMs": 361.0986328125,
           "requests": 51,
           "bytes": 13056,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 381.15966796875,
-          "modeledDrainedMs": 381.15966796875,
+          "modeledDemandMs": 361.0986328125,
+          "modeledDrainedMs": 361.0986328125,
           "requests": 51,
           "bytes": 13056,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 381.15966796875,
-          "modeledDrainedMs": 381.15966796875,
+          "modeledDemandMs": 361.0986328125,
+          "modeledDrainedMs": 361.0986328125,
           "requests": 51,
           "bytes": 13056,
           "unconsumed": 0,
@@ -3147,24 +3147,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 310.78125,
-          "modeledDrainedMs": 310.78125,
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
           "requests": 41,
           "bytes": 671744,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 669.375,
-          "modeledDrainedMs": 669.375,
+          "modeledDemandMs": 645.46875,
+          "modeledDrainedMs": 645.46875,
           "requests": 41,
           "bytes": 671744,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 310.78125,
-          "modeledDrainedMs": 310.78125,
+          "modeledDemandMs": 286.875,
+          "modeledDrainedMs": 286.875,
           "requests": 41,
           "bytes": 671744,
           "unconsumed": 0,
@@ -3215,24 +3215,24 @@
           "aliasClauses": 0
         },
         "stock": {
-          "modeledDemandMs": 260.79345703125,
-          "modeledDrainedMs": 260.79345703125,
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
           "requests": 41,
           "bytes": 10496,
           "unconsumed": 0,
           "actions": []
         },
         "trim": {
-          "modeledDemandMs": 561.708984375,
-          "modeledDrainedMs": 561.708984375,
+          "modeledDemandMs": 541.64794921875,
+          "modeledDrainedMs": 541.64794921875,
           "requests": 41,
           "bytes": 10496,
           "unconsumed": 0,
           "actions": []
         },
         "resume": {
-          "modeledDemandMs": 260.79345703125,
-          "modeledDrainedMs": 260.79345703125,
+          "modeledDemandMs": 240.732421875,
+          "modeledDrainedMs": 240.732421875,
           "requests": 41,
           "bytes": 10496,
           "unconsumed": 0,

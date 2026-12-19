@@ -29,7 +29,17 @@ function solve({sizes, dependencies, rank, aliases, preference, available, widen
   let shallowest = Infinity
   let level = 1
 
+  let order = []
+  const previsited = new Map()
+  function rewind() {
+    while(trail.at(-1).level > level)dirty.add(trail.pop().p)
+    const live = new Set(trail.map(a=>a.p))
+    order = order.filter(p=>live.has(p))
+  }
   function assign(p, mask, cause) {
+    let index = order.indexOf(p)
+    if(index===-1)index = order.push(p)-1
+    if(!cause)[order[level-1],order[index]]=[order[index],order[level-1]]
     const narrowed = domain(p) & mask
     if (!narrowed) throw Error("empty assignment")
     dirty.add(p)
@@ -80,7 +90,7 @@ function solve({sizes, dependencies, rank, aliases, preference, available, widen
       if (!decision) continue
       level=decision.level-1
       shallowest=Math.min(shallowest,level)
-      while(trail.at(-1).level>level)dirty.add(trail.pop().p)
+      rewind()
       counts.manual++
     }
   }
@@ -99,7 +109,7 @@ function solve({sizes, dependencies, rank, aliases, preference, available, widen
         level = prev
         shallowest=Math.min(shallowest,level)
         counts.jumps++
-        while (trail.at(-1).level > level) dirty.add(trail.pop().p)
+        rewind()
         if (learned) clauses.push(c)
         derive(c,p)
         return p
@@ -168,9 +178,12 @@ function solve({sizes, dependencies, rank, aliases, preference, available, widen
   load("root",1)
   while (propagate(next)) {
     if (++steps > 100000) throw Error("step limit")
-    if(emit) for(const p of priority.keys()) {
+    if(emit) for(const p of order.slice(level)) {
       const assignment=trail.findLast(a=>a.p===p)
-      if(assignment?.cause && !(assignment.domain & 1n)) emit({event:'visit',p,mask:assignment.domain})
+      if(assignment.level===level && !(assignment.domain & 1n) && previsited.get(p)!==assignment.domain) {
+        previsited.set(p,assignment.domain)
+        emit({event:'visit',p,mask:assignment.domain})
+      }
     }
     reprioritize()
     emit?.({event:'prefix',level:shallowest})
