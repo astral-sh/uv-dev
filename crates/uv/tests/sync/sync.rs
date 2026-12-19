@@ -10866,8 +10866,7 @@ fn sync_override_package() -> Result<()> {
     Ok(())
 }
 
-/// A local wheel is installed without warning even though its source sets `package = false`
-/// (astral-sh/uv#24125).
+/// Frozen sync checks that warning about the override still leaves the wheel installable.
 #[test]
 fn sync_override_package_wheel() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -10891,6 +10890,7 @@ fn sync_override_package_wheel() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: Ignoring `package = false` for archive source `file://[TEMP_DIR]/foo-1.0.0-py3-none-any.whl`. Only local directories can be virtual dependencies
     Resolved 2 packages in [TIME]
     ");
     uv_snapshot!(context.filters(), context.sync().args(["--offline", "--frozen"]), @"
@@ -10903,8 +10903,6 @@ fn sync_override_package_wheel() -> Result<()> {
     Ok(())
 }
 
-/// A local sdist is built and installed without warning even though its source sets
-/// `package = false` (astral-sh/uv#24125).
 #[test]
 fn sync_override_package_sdist() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -10931,6 +10929,7 @@ fn sync_override_package_sdist() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: Ignoring `package = false` for archive source `file://[TEMP_DIR]/foo-1.0.0.tar.gz`. Only local directories can be virtual dependencies
     Resolved 2 packages in [TIME]
     ");
     uv_snapshot!(context.filters(), context.sync().args(["--offline", "--frozen"]), @"
@@ -14538,8 +14537,6 @@ fn sync_dry_run_and_frozen() -> Result<()> {
     Ok(())
 }
 
-/// Inline script metadata also silently accepts `package = false` for a local wheel, which
-/// sync installs from the script lockfile (astral-sh/uv#24125).
 #[test]
 fn sync_override_package_script_wheel() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&["3.12"]);
@@ -14560,6 +14557,7 @@ fn sync_override_package_script_wheel() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().args(["--offline", "--script", "script.py"]), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: Ignoring `package = false` for archive source `file://[TEMP_DIR]/foo-1.0.0-py3-none-any.whl`. Only local directories can be virtual dependencies
     Resolved 1 package in [TIME]
     ");
     uv_snapshot!(context.filters(), context.sync().args(["--offline", "--frozen", "--script", "script.py"]), @"
