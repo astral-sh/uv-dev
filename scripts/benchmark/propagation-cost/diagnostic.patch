@@ -1,0 +1,86 @@
+diff --git a/src/internal/core.rs b/src/internal/core.rs
+--- a/src/internal/core.rs
++++ b/src/internal/core.rs
+@@ -328,15 +328,22 @@
+             // We only care about incompatibilities if it contains the current package.
+             let mut ids = self.incompatibilities[&current_package].as_slice();
+             let mut cache_if_complete = ids.len() >= MIN_PREFIX_LEN;
++            let before = ids.len();
++            let eligible = usize::from(cache_if_complete);
++            let mut probes = 0;
++            let mut visits = 0_usize;
++            let mut relations = 0_usize;
+             if cache_if_complete {
+                 ids = self
+                     .partial_solution
+-                    .after_contradicted_prefix(current_package, ids);
++                    .after_contradicted_prefix(current_package, ids, &mut probes);
+             }
+             for &incompat_id in ids.iter().rev() {
++                visits += 1;
+                 if self.partial_solution.is_contradicted(incompat_id) {
+                     continue;
+                 }
++                relations += 1;
+                 let current_incompat = &self.incompatibility_store[incompat_id];
+                 match self.partial_solution.relation(current_incompat) {
+                     // If the partial solution satisfies the incompatibility
+@@ -372,6 +379,10 @@
+                     Relation::Inconclusive => cache_if_complete = false,
+                 }
+             }
++            let complete = conflict_id.is_none();
++            let skipped = if complete { before - ids.len() } else { 0 };
++            let write = usize::from(complete && cache_if_complete);
++            eprintln!("PGCOST1 scan {eligible} {probes} {visits} {relations} {skipped} {write}");
+             if let Some(incompat_id) = conflict_id {
+                 let (package_almost, root_cause) = self
+                     .conflict_resolution(incompat_id, &mut satisfier_causes)
+@@ -545,6 +556,10 @@
+                         // dependencies don't read the whole list.
+                         let ids = self.incompatibilities.get_mut(&pkg).unwrap();
+                         let pos = ids.iter().rposition(|id| id == past).unwrap();
++                        let before = ids.len();
++                        let reads = before - pos;
++                        let moves = reads - 1;
++                        eprintln!("PGCOST1 edit {before} {reads} {moves}");
+                         ids.remove(pos);
+                     }
+                     *past = new;
+@@ -725,7 +740,7 @@
+         }
+         assert!(state.unit_propagation(a).is_ok());
+         let ids = &state.incompatibilities[&a];
+-        let suffix = state.partial_solution.after_contradicted_prefix(a, ids);
++        let suffix = state.partial_solution.after_contradicted_prefix(a, ids, &mut 0);
+         assert!(suffix.is_empty());
+ 
+         // The b clause merges with a==2's dependency. Its new ID is allocated
+@@ -736,7 +751,7 @@
+             [("b", NumVS::singleton(2)), ("c", NumVS::singleton(1))],
+         );
+         let ids = &state.incompatibilities[&a];
+-        let suffix = state.partial_solution.after_contradicted_prefix(a, ids);
++        let suffix = state.partial_solution.after_contradicted_prefix(a, ids, &mut 0);
+         assert!((2..=4).contains(&suffix.len()));
+         assert!(suffix[suffix.len() - 2].into_raw() > suffix[suffix.len() - 1].into_raw());
+         assert!(state.unit_propagation(a).is_ok());
+diff --git a/src/internal/partial_solution.rs b/src/internal/partial_solution.rs
+--- a/src/internal/partial_solution.rs
++++ b/src/internal/partial_solution.rs
+@@ -256,6 +256,7 @@
+         &self,
+         package: Id<DP::P>,
+         ids: &'a [IncompDpId<DP>],
++        probes: &mut usize,
+     ) -> &'a [IncompDpId<DP>] {
+         if let Some((cached, limit)) = self.contradicted_prefix
+             && package == cached
+@@ -268,6 +269,7 @@
+             // clauses this leaves at most 2n to scan, including when n is zero.
+             let mut distance = 1;
+             while let Some(i) = ids.len().checked_sub(distance) {
++                *probes += 1;
+                 if ids[i].into_raw() < limit as usize {
+                     return &ids[i + 1..];
+                 }

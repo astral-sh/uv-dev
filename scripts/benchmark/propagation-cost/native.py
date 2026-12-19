@@ -43,7 +43,7 @@ def lock(uv):
     return sorted(json.dumps(p, sort_keys=True) for p in packages)
 
 
-def main(uv_repo, pg_repo, out):
+def main(uv_repo, pg_repo, out, diagnostic=False):
     out.mkdir(parents=True, exist_ok=False)
     target = out / "target"
     os.environ["CARGO_TARGET_DIR"] = str(target)
@@ -54,7 +54,10 @@ def main(uv_repo, pg_repo, out):
         "uv": UV,
         "pubgrub_local_base": PG,
     }
-    for variant in ("stock", "local-base", "cache", "remove", "combined"):
+    variants = ("stock", "local-base", "cache", "remove", "combined")
+    if diagnostic:
+        variants = ("diagnostic",)
+    for variant in variants:
         work = out / variant
         work.mkdir()
         uv, pg = work / "uv-dev", work / "pubgrub"
@@ -65,10 +68,15 @@ def main(uv_repo, pg_repo, out):
         if variant != "stock":
             checkout(pg_repo, pg, PG)
             if variant != "local-base":
-                patch = HERE / (variant + ".patch")
+                name = "combined" if diagnostic else variant
+                patch = HERE / (name + ".patch")
                 record["patch_sha256"] = hash_file(patch)
                 run(pg, "git", "apply", "--check", str(patch))
                 run(pg, "git", "apply", str(patch))
+                if diagnostic:
+                    counters = HERE / "diagnostic.patch"
+                    record["diagnostic_patch_sha256"] = hash_file(counters)
+                    run(pg, "git", "apply", str(counters))
             for name, folder in LOCAL.items():
                 value = json.dumps(str(pg / folder))
                 cargo += ["--config", f"patch.crates-io.{name}.path={value}"]
@@ -122,4 +130,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("uv_repo", "pg_repo", "out"):
         parser.add_argument(arg, type=lambda s: Path(s).resolve())
+    parser.add_argument("--diagnostic", action="store_true")
     main(**vars(parser.parse_args()))

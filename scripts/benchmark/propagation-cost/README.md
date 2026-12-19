@@ -31,3 +31,15 @@ python3.11 native.py /path/to/uv-dev /path/to/personal-pubgrub /tmp/propagation-
 The unexecuted recipe builds five optimized uv binaries at [3f339bd](https://github.com/astral-sh/uv-dev/commit/3f339bd8176a51e7cc1d810b81a0dac46e79b722), including crates.io stock and a local unmodified baseline. It checks the resolved crate paths and build artifact IDs, runs correctness tests and records binary hashes.
 
 Compare those binaries with the [paired replay runner](https://github.com/astral-sh/uv-dev/blob/d09c49cc0c70f26b007af29a971d265e05eb273d/scripts/resolver-replay/pairs/README.md). Separate diagnostics from timing. Fewer visits are insufficient evidence of an elapsed-time win.
+
+For a work-count run, build the combined revision with additional counters.
+
+```sh
+study="$PWD"
+python3.11 native.py --diagnostic /path/to/uv-dev /path/to/personal-pubgrub /tmp/pgdiag
+cd /path/to/restored/project
+/tmp/pgdiag/diagnostic/uv --no-progress lock --upgrade 2> /tmp/pgcost.log
+python3.11 "$study/collect.py" < /tmp/pgcost.log
+```
+
+Use the same frozen fixture, resolver flags and cache setup as the timed runs. The example shows a full upgrade. The log distinguishes probes, visits, relation calls, prefix writes, merge comparisons and stable moves. Visits skipped in a scan interrupted by a conflict count as zero, since stock wouldn't have reached that prefix either. Keep this stderr-instrumented binary out of timing trials.
