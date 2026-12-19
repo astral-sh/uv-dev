@@ -66,6 +66,14 @@ impl Lookahead {
         }
     }
 
+    /// Another pre-visit may have narrowed the parent's range during the fetch.
+    pub(super) fn still_permits(&self, name: &PackageName, version: &Version) -> bool {
+        self.latest
+            .borrow()
+            .get(name)
+            .is_none_or(|(_, range)| range.contains(version))
+    }
+
     pub(super) fn mismatch(&self, requirements: &[Requirement]) -> bool {
         // Leave half the capacity for predictions driven by actual demand.
         if self
@@ -201,6 +209,8 @@ mod tests {
 
         lookahead.observe(name, &observed, &range);
         assert!(lookahead.mismatch(&deps));
+        assert!(lookahead.still_permits(name, &observed));
+        assert!(!lookahead.still_permits(name, &version("1")));
         assert!(!lookahead.mismatch(&[requirement("runtime<2; extra == 'optional'")]));
         assert!(!lookahead.mismatch(&[requirement("runtime @ https://example.org/2.zip")]));
 

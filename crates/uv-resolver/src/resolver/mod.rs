@@ -2436,6 +2436,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 .get_registered(prediction.distribution_id())
                 .is_some()
                 || !self.hasher.allows_package(name, &version)
+                || !lookahead.still_permits(name, &version)
                 || !lookahead
                     .predict(provider, prediction, step < LIMIT)
                     .boxed_local()
