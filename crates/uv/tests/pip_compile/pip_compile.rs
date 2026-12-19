@@ -8408,6 +8408,48 @@ fn invalid_metadata_backtrack() -> Result<()> {
     Ok(())
 }
 
+/// Each marker fork must select its own files even for a shared package and range.
+#[cfg(feature = "test-universal")]
+#[test]
+fn select_shared_dependency_in_sibling_forks() -> Result<()> {
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.common.versions]
+        "1" = {}
+
+        [packages.platform-helper.versions]
+        "1" = {}
+        "2" = {}
+    "#})?;
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(indoc! {r#"
+            common
+            platform-helper==1 ; sys_platform == 'win32'
+            platform-helper==2 ; sys_platform != 'win32'
+        "#})?;
+    let result = context
+        .pip_compile()
+        .arg("requirements.in")
+        .arg("--universal")
+        .arg("--no-header")
+        .arg("--no-annotate")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .assert()
+        .success();
+    let requirements = String::from_utf8_lossy(&result.get_output().stdout);
+    let mut lines: Vec<_> = requirements.lines().collect();
+    lines.sort_unstable();
+    insta::assert_snapshot!(lines.join("\n"), @"
+    common==1
+    platform-helper==1 ; sys_platform == 'win32'
+    platform-helper==2 ; sys_platform != 'win32'
+    ");
+    Ok(())
+}
+
 /// Resolve nested `-r` requirements files with relative paths.
 #[test]
 fn compile_relative_subfile() -> Result<()> {

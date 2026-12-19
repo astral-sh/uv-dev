@@ -443,6 +443,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         );
 
         'FORK: while let Some(fork) = forked_states.pop() {
+            let mut selected_versions = FxHashMap::<_, (Range<Version>, Version)>::default();
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
@@ -523,6 +524,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
+                            drop(selected_versions);
                             let (resolution, mut arena) = state.into_resolution();
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);
@@ -635,8 +637,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         PackageSource::Url(_) | PackageSource::Registry(Some(_)) => false,
                     };
                     let decision = if cache_selected_version
-                        && let Some((selected_range, version)) =
-                            state.selected_versions.get(&next_id)
+                        && let Some((selected_range, version)) = selected_versions.get(&next_id)
                         && selected_range == range
                     {
                         Some(ResolverVersion::Unforked(version.clone()))
@@ -658,9 +659,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         if cache_selected_version
                             && let Some(ResolverVersion::Unforked(version)) = &decision
                         {
-                            state
-                                .selected_versions
-                                .insert(next_id, (range.clone(), version.clone()));
+                            selected_versions.insert(next_id, (range.clone(), version.clone()));
                         }
 
                         decision
@@ -3023,8 +3022,6 @@ pub(crate) struct ForkState<'index> {
     added_dependencies: FxHashMap<Id<PubGrubPackage>, FxHashSet<Version>>,
     /// The last range scheduled for prefetch for each undecided package.
     pre_visited: FxHashMap<Id<PubGrubPackage>, Range<Version>>,
-    /// The last version selected for each package and range in a specific environment.
-    selected_versions: FxHashMap<Id<PubGrubPackage>, (Range<Version>, Version)>,
     /// A cache for parsed version maps.
     ///
     /// Per fork, since the index for a package can differ between forks.
@@ -3081,7 +3078,6 @@ impl<'index> ForkState<'index> {
             priorities: PubGrubPriorities::default(),
             added_dependencies: FxHashMap::default(),
             pre_visited: FxHashMap::default(),
-            selected_versions: FxHashMap::default(),
             known_versions: KnownVersions::default(),
             env,
             python_requirement,
@@ -3427,7 +3423,6 @@ impl<'index> ForkState<'index> {
 
     /// Narrow the environment and Python requirement, invalidating candidates from the parent fork.
     fn with_env(mut self, env: ResolverEnvironment) -> Self {
-        self.selected_versions.clear();
         self.env = env;
         // If the fork contains a narrowed Python requirement, apply it.
         if let Some(req) = self.env.narrow_python_requirement(&self.python_requirement) {
