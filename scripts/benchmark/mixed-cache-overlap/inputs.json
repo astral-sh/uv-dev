@@ -1,0 +1,752 @@
+{
+  "boto3": [
+    {
+      "url": "https://files.pythonhosted.org/packages/78/de/cf71466f55516e61d8048374776b390a036a1b48c9a7a4cd8e21f8b27980/boto3-1.43.116-py3-none-any.whl.metadata",
+      "version": "1.43.116",
+      "size": 6571,
+      "sha256": "31b2f160abe38b88d1d4d749f35cdf285056d755c1671bc612c98a2bd499f71b"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/be/bc/40dffae3238ef8d3415393132751fe2c88e8663ef84a31f0950e439ed2d5/boto3-1.43.115-py3-none-any.whl.metadata",
+      "version": "1.43.115",
+      "size": 6571,
+      "sha256": "56d82e561b6d75016cbdd068f50f83ddf575c4f21f2a7a409800f25bf83968df"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c8/f8/0799a101e6f65c8b687f50c218654cef1e44658e946c7d33d362e2572621/boto3-1.43.114-py3-none-any.whl.metadata",
+      "version": "1.43.114",
+      "size": 6571,
+      "sha256": "7a2ff77732088da662168c3ddfd6b14548b03ef288f55bee44d45523421788c0"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/78/22/f058fdadd4b4bb58640c430d3864f37bbe934827d58182583324b5ed9244/boto3-1.43.113-py3-none-any.whl.metadata",
+      "version": "1.43.113",
+      "size": 6571,
+      "sha256": "3b54714292ac93d9736c2f9cc886609faf79c86e01a5f89ad93a1292f0786db0"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c1/33/88d5fa546f2b1ec726cfa1b3f9316a28a3c416f44572abc734a0d5f3c2bc/boto3-1.43.112-py3-none-any.whl.metadata",
+      "version": "1.43.112",
+      "size": 6571,
+      "sha256": "e83b3e79291c37e29ad224186dc18143c5907ca25cffbfa512c7d13bd5ba5117"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/f1/3b/bca42f8f7b76e567c66cc39bacc6bf31b353c9edfbb0fb1f5c534fc65369/boto3-1.43.111-py3-none-any.whl.metadata",
+      "version": "1.43.111",
+      "size": 6571,
+      "sha256": "1804c3530dc71fd887a5f01d1a4aa0e290abe9b63d49d371f3d805acba71cc8d"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/1c/97/3295f3f87138c3647be183e08b4f585ae26e794e7ae9f3c44c24880483bd/boto3-1.43.110-py3-none-any.whl.metadata",
+      "version": "1.43.110",
+      "size": 6571,
+      "sha256": "6aaacc0caf7f451a904d10188fbcc60d394352f729ce5f537235d8776f4465b9"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/a1/56/c83a8fdadf06f631d1a0c4d82fc8daa9e1a40f6354264fba20c186363f49/boto3-1.43.109-py3-none-any.whl.metadata",
+      "version": "1.43.109",
+      "size": 6571,
+      "sha256": "ac4c04d4283c1f2a52857b8051d38ce109dbdfe26e6541b2486df0d58459c7d3"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/74/e4/7e88c40e9f61888e12dac0de41a5fddc2bcd1c3992d9b28e17d915cce0df/boto3-1.43.108-py3-none-any.whl.metadata",
+      "version": "1.43.108",
+      "size": 6571,
+      "sha256": "0882cb73f2c1e7f5966cab62470d0da7f2c9e5cfcbe77710400ce7d28e2ace0c"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/01/5c/a865e8902370151daf915e3a072ee57e693144838427e42c9bbd986ecb88/boto3-1.43.107-py3-none-any.whl.metadata",
+      "version": "1.43.107",
+      "size": 6571,
+      "sha256": "ce0f7d7c644914ae2a73489893cb4335750b5dc84b701aa49f915c52dd790b16"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/72/d8/a01764ffd32fbcd66c5575eb85764ae9ea7b7d03dc591592e132c43af1f5/boto3-1.43.106-py3-none-any.whl.metadata",
+      "version": "1.43.106",
+      "size": 6571,
+      "sha256": "ccfc45a8b87f0296e5f5add11e7affd17cbcf7f6e43e18fafbc306f0671291a5"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/bc/8e/0310a37ff609529dab9153cbc9fd0b66c685364d741bb6d1ae31134b728e/boto3-1.43.105-py3-none-any.whl.metadata",
+      "version": "1.43.105",
+      "size": 6571,
+      "sha256": "26329f2f341870799d3751c466316c11913991a346423abb9a02268edddb3038"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c7/94/518f876ac2ea906c67ab3d08c7659c78bbeed358604911bfba773bc2bbda/boto3-1.43.104-py3-none-any.whl.metadata",
+      "version": "1.43.104",
+      "size": 6571,
+      "sha256": "83549fee5d8927bc9a6c2b64e09064baf8f0acee691c03f321316d5ff9e2442e"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/f2/66/6eb2e92c57b30e54c87fe14c8cd71de3aed9184f3cec95c39132a3fcc61f/boto3-1.43.103-py3-none-any.whl.metadata",
+      "version": "1.43.103",
+      "size": 6571,
+      "sha256": "a90b597a5c6703d804523bc95a10af358621ff47ec365ce79049c3f1989a399d"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/46/ea/5bb0e8a8a4b04221b054365a5904fd63b6bcc22edcf4aa75a253f946b86e/boto3-1.43.102-py3-none-any.whl.metadata",
+      "version": "1.43.102",
+      "size": 6571,
+      "sha256": "ecfda0e6c61eba7a5813b0be14364808ad56ad66e9af31b9a6a07e9a5d27fccb"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/d7/73/8dd65374f88b1b2a33656d9c808dc36aef0cb4a22c74d618ba6fe0092cd2/boto3-1.43.101-py3-none-any.whl.metadata",
+      "version": "1.43.101",
+      "size": 6571,
+      "sha256": "b2c27f9901dfa80c739d133547dfa64baa1e6396a445c8999bcc8943a8b27eb9"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/98/37/0ffe0ceb6227381f852f51777c9338115958d24d436bef990c73b6660bf4/boto3-1.43.100-py3-none-any.whl.metadata",
+      "version": "1.43.100",
+      "size": 6571,
+      "sha256": "30fec1c7c1ace0acc7393daf8413e59202237af718a4ce47934cd8c874ed91fa"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/6f/37/d59247c882bc078b73cfa6f6bb247ac51bedc7637f6a8800def385dcfbba/boto3-1.43.99-py3-none-any.whl.metadata",
+      "version": "1.43.99",
+      "size": 6569,
+      "sha256": "08b751044c1c0ca7095b34d6db5694b1fb51f84afc9e450c43a8c4ce801edd94"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/bc/46/d29efd46ecac6637065a39418c5fb95500d70ec63e76065b5a72c936172f/boto3-1.43.98-py3-none-any.whl.metadata",
+      "version": "1.43.98",
+      "size": 6569,
+      "sha256": "dd4cbb2987637600c60a07dbd117ac996973730e74292f8903a03b79226c8659"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/a7/7f/068104b9d07b0e3e262074bf4efb36a72c836654a14bdfa911ad1e42b393/boto3-1.43.97-py3-none-any.whl.metadata",
+      "version": "1.43.97",
+      "size": 6569,
+      "sha256": "b5fad9445c55222613838caa24650f89faa332b983bdac76c5f136d7667cae80"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/01/21/7629ebb023a4857102e57231be4332bf1c8b5c1dcb9103223184b0c91b77/boto3-1.43.96-py3-none-any.whl.metadata",
+      "version": "1.43.96",
+      "size": 6569,
+      "sha256": "5e8386a289a10d0e071bd47a199d44e943cf8b2f022cd315004ded0106dd4824"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/66/6e/9c6fb58b1cdddf13b3e9edc94e0c6e08fff456355f6e097684d6117aa8d4/boto3-1.43.95-py3-none-any.whl.metadata",
+      "version": "1.43.95",
+      "size": 6561,
+      "sha256": "23cac039c092d69f90b0663f273a37895e38158b5b38787ff3cb8c325040e154"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/ab/7a/046ba99f6bac067e73272930ba806f2860c50495b8f271f5fb2363f69d2b/boto3-1.43.94-py3-none-any.whl.metadata",
+      "version": "1.43.94",
+      "size": 6561,
+      "sha256": "078e2ec9e5fee88345613a80eb555566e675d19351833e583de03e9d5b2a7f6f"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/ea/68/f8f661b9e68daba4f775bfa1e750732ec52fc89b32d55f300aef530e1d62/boto3-1.43.93-py3-none-any.whl.metadata",
+      "version": "1.43.93",
+      "size": 6561,
+      "sha256": "775c02256eb575630ab00acf8a182e89ed557f9c5b8b4878c501aa9a1ac7494f"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/46/fa/51808a448896a4707321b6b325c21637f4e10f51beb3304525686693b8a7/boto3-1.43.92-py3-none-any.whl.metadata",
+      "version": "1.43.92",
+      "size": 6561,
+      "sha256": "cad3ef832fd7715dfcb8ad94b277e530d960b9364e25899764392ddb94208acb"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/24/3f/0288c2383455f1c94741fd8de819fb6d7360065274d905711a62fc6cd1f2/boto3-1.43.91-py3-none-any.whl.metadata",
+      "version": "1.43.91",
+      "size": 6561,
+      "sha256": "0abe29ccc4d1d3ee72ad4a020de890e6f776806a89e26233c26cf655f7110a7a"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/4b/c3/1d5c5ea7f599e2b80d122beeb2a9c1a8daff78325ea2391521e5fd5af1fd/boto3-1.43.90-py3-none-any.whl.metadata",
+      "version": "1.43.90",
+      "size": 6561,
+      "sha256": "9112052f6b365c90521d8d0d8c5dc25ca6018fd3737f38613d2a257a933d3bea"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/cd/12/e1b5cb4a00a9bfd72cf2d3f982c5826757aacdfc90aa4bd61902dcc94856/boto3-1.43.89-py3-none-any.whl.metadata",
+      "version": "1.43.89",
+      "size": 6561,
+      "sha256": "3e4f8898c2f9190e2a52926ba8364aee0ea399377c71c41ad8f691792d132dd4"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/fc/04/b024d6c8ba2ae18ebaf6597981069a6f51d97ab64d769d466936f1454954/boto3-1.43.88-py3-none-any.whl.metadata",
+      "version": "1.43.88",
+      "size": 6561,
+      "sha256": "a62ae7abe2987b9bce1dc73e5b2d86bb7516a10d51e8c0f72fb7448f69a38c9b"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/9c/a9/7dd7cc1a2387f3c78f66e49682957b7e7d590706dc6552d108b48125022d/boto3-1.43.87-py3-none-any.whl.metadata",
+      "version": "1.43.87",
+      "size": 6561,
+      "sha256": "fd02f1ac17ec30f964617ece25fc13ddb8b8b5d5d893d0ebbdb39c14b9724cd4"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/f9/dd/f4874f7bab882a778178b03965b1474c63f2e8bd2eea5dd714f06b0e8713/boto3-1.43.86-py3-none-any.whl.metadata",
+      "version": "1.43.86",
+      "size": 6561,
+      "sha256": "2326f990cbff60dabd4a1fd45658226924842d309c5432d79f4f2f0f850c91e6"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/fb/57/a58073f8659d7673b0b629987ab4295b56f44759c1b1f79b3c87330e452a/boto3-1.43.85-py3-none-any.whl.metadata",
+      "version": "1.43.85",
+      "size": 6561,
+      "sha256": "9c3aa2b52bb92662717fbeb639dcc238b062e590e569c2b9b3d046b2a4f1beb4"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/e0/ee/0aa69f63752dcd99a2f2832883dbc1c50c2e157172c00b2243413d3d5f0f/boto3-1.43.84-py3-none-any.whl.metadata",
+      "version": "1.43.84",
+      "size": 6561,
+      "sha256": "9d94b69d980f3d95aefd14e31767471cedbbd860222dfe6344f98cd5bd008b5e"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/f2/4b/843f30dc77324778efa90c4169d503963668760b8d8abdf26a61bd090141/boto3-1.43.83-py3-none-any.whl.metadata",
+      "version": "1.43.83",
+      "size": 6561,
+      "sha256": "adf61a4154dc7743592c5502cb04f6f871e542bdbfd5c51d4727813226c20fda"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/70/d7/743fafc6d544b3552517d45958b093ec70b934b513d95b238abe935e54a3/boto3-1.43.82-py3-none-any.whl.metadata",
+      "version": "1.43.82",
+      "size": 6561,
+      "sha256": "f3d9e635096514b383f6903882aaef53907798104c79e2169f1e9d863885b832"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/4a/b5/5dff3a52a7882a94537112ecd167f81d8384964c28833f03737a2375a64e/boto3-1.43.81-py3-none-any.whl.metadata",
+      "version": "1.43.81",
+      "size": 6561,
+      "sha256": "f5305956e206be78a096f5798c2228bcc7650948f7427843f58f254549fd1809"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/79/66/415da75a7846e46156a4746aae72a8e4b0c4d263e2c2559a083ad247ba39/boto3-1.43.80-py3-none-any.whl.metadata",
+      "version": "1.43.80",
+      "size": 6561,
+      "sha256": "08e4c7d7d7ad46f6571b12746df233016b15415c8d4e965a2d1c2e2d1080afa7"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/7a/90/eef59b9b64442b4c966b027e8db407f59d99200b82b71316fc4466562a53/boto3-1.43.79-py3-none-any.whl.metadata",
+      "version": "1.43.79",
+      "size": 6561,
+      "sha256": "4c99bae531ade750cf6b53b286beef7a72406d63c3d30ca62cc575d41a9e6f8a"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/e3/55/288b1f0d987e15db0417f5ea43da564bfa042063f508c259eec893134628/boto3-1.43.78-py3-none-any.whl.metadata",
+      "version": "1.43.78",
+      "size": 6561,
+      "sha256": "67f693e357f6826551327b04e95b9a542136eadea7f616161d85a3b57233a420"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/9f/e1/d0ddad94091eae29b14d974d02fd6f30e7dfca71e36bc0484d64f921dc0f/boto3-1.43.77-py3-none-any.whl.metadata",
+      "version": "1.43.77",
+      "size": 6561,
+      "sha256": "4dc6caae3068e534029dd4f32f223aa468885ad3e54bc16d71de72b45a77767b"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/db/81/5179853e14d7068e02d2f535ca620d98d1a95249ccfc2933f414ed51ded4/boto3-1.43.76-py3-none-any.whl.metadata",
+      "version": "1.43.76",
+      "size": 6561,
+      "sha256": "2cc2b1e90d4fb4af09aca36312255157b8a7f8c347af86255ea0dd656b827f46"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/52/89/d0baf1269e57ac548387c11e5d9ba78d1e118ceb43f1e5e5114bdd2e8391/boto3-1.43.75-py3-none-any.whl.metadata",
+      "version": "1.43.75",
+      "size": 6561,
+      "sha256": "498a0e8384b91f84b999040e53b89b4af98f72081a487049dd86cfa85cb92c38"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/5b/a1/61f89804cfa2f3517319bd92fffca12d35dfe90621f9d4f2ca95818eaa96/boto3-1.43.74-py3-none-any.whl.metadata",
+      "version": "1.43.74",
+      "size": 6561,
+      "sha256": "60471ea5c82b69e9498218612bfc8d35027ec5a636c00cb121835ab2a722dcc2"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/97/20/e4a415a5a3185bd13aec89603917203ff0b274caa9f0b0329d12aa397ff0/boto3-1.43.73-py3-none-any.whl.metadata",
+      "version": "1.43.73",
+      "size": 6561,
+      "sha256": "8aba3610c3d781a21574ee4d76044632fc959c13fbf286d4cce61d046da14eea"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c4/b7/fa7b827ce0fc9bd697381e40f59d69a74c6ab553e246271685ec0acc75b2/boto3-1.43.72-py3-none-any.whl.metadata",
+      "version": "1.43.72",
+      "size": 6561,
+      "sha256": "06237526cf3076965e36bca63d650deae9d84419d37587d155c9751c8e6b35f8"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/4f/16/7b54e7f5271756ab13beaaf6da03f62edcc3ee5ded651c2b17297e107040/boto3-1.43.71-py3-none-any.whl.metadata",
+      "version": "1.43.71",
+      "size": 6561,
+      "sha256": "0f6e47990a93d7abbaeaca77ecf6466cd59f3d9ccd4fc613b3df42945599537b"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/6e/d1/c95cae121ef5b77ecec08cb8e045eeb2a2c8ec605a5734b6f24bfb3a6326/boto3-1.43.70-py3-none-any.whl.metadata",
+      "version": "1.43.70",
+      "size": 6561,
+      "sha256": "c0eb2e7679ba9692857a86207cbdad00145afecf3b4ddfdb4139ec753284053e"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/7a/57/67ebb743ab0556c14db656e91e49024f3e1b0585f1a15c2d025176fb3c1e/boto3-1.43.69-py3-none-any.whl.metadata",
+      "version": "1.43.69",
+      "size": 6561,
+      "sha256": "2f999517b24c77121d51dc5f13c5c1ad3b6106be57feafa14e3c610b071f5669"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/96/bd/36dd3f5718160ea7f8ef5a81b461cfb9d0f0b289bb31ed416ae6a1cbfee3/boto3-1.43.68-py3-none-any.whl.metadata",
+      "version": "1.43.68",
+      "size": 6561,
+      "sha256": "5fa9e19940349c5201bcaeca48c66711729242163ac71ee6a8504ebcd332589c"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/77/0f/b41f8968452dc6bf3b83f15f5e9f76a27fd93e246906aeb2e0555f494375/boto3-1.43.67-py3-none-any.whl.metadata",
+      "version": "1.43.67",
+      "size": 6561,
+      "sha256": "24f67c60a795b6a2af65c7fbe6dabc123c7f1eb7ce7400787b892834101b0144"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/07/bc/131d596cf673f7b7c6b52ff88fa05f73bbdf9dff70d93e31d4b62645def3/boto3-1.43.66-py3-none-any.whl.metadata",
+      "version": "1.43.66",
+      "size": 6561,
+      "sha256": "deec212c65ecbfed220beda00f0bd383e4af1fb44bbb71d453ff3addaa917aba"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/ec/df/694d81db07214fd98e37836ad114d175680daa127f5be8fb2abe00d949af/boto3-1.43.65-py3-none-any.whl.metadata",
+      "version": "1.43.65",
+      "size": 6561,
+      "sha256": "27c683e207a9304f5e0ea3bee497f27131e7b3ee50aecf47ee2d0d9cbe402bec"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/15/94/14cf3ec553edf78e5196289087ac52862c87ac179fa1cfdf1022ec366b79/boto3-1.43.64-py3-none-any.whl.metadata",
+      "version": "1.43.64",
+      "size": 6561,
+      "sha256": "06e5b125e75e0d16778d234995621d24af0374a04ce1328167fb58152ee392b0"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/a6/57/a91420a14ef26fe52fc0706b5af21c00b2e4ff1c57b0c4272370c9b80399/boto3-1.43.63-py3-none-any.whl.metadata",
+      "version": "1.43.63",
+      "size": 6561,
+      "sha256": "66b931aaef5c673ce3721829ea0cc99674835ed686746e6dab5b35e0230f9708"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/7c/f0/5e1a392c817e395b140c18c12a00c0c65c69f8d63da26ad4387aebf2172b/boto3-1.43.62-py3-none-any.whl.metadata",
+      "version": "1.43.62",
+      "size": 6561,
+      "sha256": "c5523d14cb3a750149dcdce8f105f6f4a768d847df1ada37b26ea768589e5c7e"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/64/b6/414bc692bd4d8e1f22336024026de31d7f2bfd2ba67b794c77e2181fa76a/boto3-1.43.61-py3-none-any.whl.metadata",
+      "version": "1.43.61",
+      "size": 6561,
+      "sha256": "cb62957ef20cff22197f90cba8b0deef02ad9cbf5456272d6ff9df7abc894f4d"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/17/2e/50fab08cecd00c9f7079d38b4d29325d90914c782740f9e91cf34d908814/boto3-1.43.60-py3-none-any.whl.metadata",
+      "version": "1.43.60",
+      "size": 6561,
+      "sha256": "0dbfca59f2cef100c002510c386629aaa4b29b38dd4c457563c83bee15af1433"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/2b/10/c5999e72b020012f2e0ccccf2a15632329edd34cb95b02b1ccfb1712ec08/boto3-1.43.59-py3-none-any.whl.metadata",
+      "version": "1.43.59",
+      "size": 6561,
+      "sha256": "16d713b81bf67264cce985047b29ee6563754715d5628a93bcd8d8ef45c44e00"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/1c/85/b0709066efb4ce7b86aba4092c739ad0e458be9d62cf32550fc4c130c93f/boto3-1.43.58-py3-none-any.whl.metadata",
+      "version": "1.43.58",
+      "size": 6561,
+      "sha256": "a84e5b5a0cbd7e7ebcad443cc6391d318f817b7a0bc3c74977a58d4add6762e6"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/80/a4/2c4ee25556a997a81ea01073962cf8351da3707412c584d053b3861d09e8/boto3-1.43.57-py3-none-any.whl.metadata",
+      "version": "1.43.57",
+      "size": 6561,
+      "sha256": "e008a3fed2618b055126cdde10571162bb049dc21b6cf318c2dddeac8fd37ffa"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/b8/57/3a960c9f581c00f2a591901b46e035ff79ab3956d16607f12306b3b8d483/boto3-1.43.56-py3-none-any.whl.metadata",
+      "version": "1.43.56",
+      "size": 6561,
+      "sha256": "351be00956417c3463627dd86d1f2f7cd24b284e358d8ca39d43d13ec59e64e7"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/f0/b4/354b0a469e7b215efe4ec9b4ef942ae14becedbfd14bf3f87bf72fb7350a/boto3-1.43.55-py3-none-any.whl.metadata",
+      "version": "1.43.55",
+      "size": 6561,
+      "sha256": "552eadd85ce7ebb3a975b7145527247edc477b01940bca79b7fa35056d294323"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c5/96/9ed374cee1431e9837a721a107f44b8b7f2b17c9c9fc3bacb479057c6e0f/boto3-1.43.54-py3-none-any.whl.metadata",
+      "version": "1.43.54",
+      "size": 6561,
+      "sha256": "f67e0d108292aa7444fba7fb56cc6a9e534f39f1876539c2e7a0d32aa135f142"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/45/27/7e72d25fdde77668b7bd4fa47381192dd2aa64fb77265e4bab786fd9fe2a/boto3-1.43.53-py3-none-any.whl.metadata",
+      "version": "1.43.53",
+      "size": 6561,
+      "sha256": "48a4989de4ad4b315e64491ed70ce30a9192775c3d485b80d54ac2eb42257230"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/a7/57/31e6f45c3e236273f9f83f047ae579a90c4be8c6dc1b8366d63a6dcd9841/boto3-1.43.52-py3-none-any.whl.metadata",
+      "version": "1.43.52",
+      "size": 6561,
+      "sha256": "ec3fc7352d08cec363fc6fc519fa46f382f3a99d6bc082479417cf0333f061e7"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/85/7e/86204db9235f08e051a83e039ec5af209211e3ac51ed3644c4350c150b72/boto3-1.43.51-py3-none-any.whl.metadata",
+      "version": "1.43.51",
+      "size": 6559,
+      "sha256": "aa0ed98e15c9c82d33d449ed47b497939049439219aff6bc7c2ec717136ee7a7"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/5c/db/603de8ccaac4ffa7ddc2cea6cdeb9f8f7d997d892af73edd5191e99d0ead/boto3-1.43.50-py3-none-any.whl.metadata",
+      "version": "1.43.50",
+      "size": 6559,
+      "sha256": "4d144e6583fe2259b1a2b1ec61179bd06d6b07a83b8c1c547250c0a10af02577"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/a3/08/73efb432f9da880deb91eded8ed41d23f03ec7ac47af9b8ecf884f276876/boto3-1.43.49-py3-none-any.whl.metadata",
+      "version": "1.43.49",
+      "size": 6559,
+      "sha256": "ee5923c5c3f36f407bc3b245f053a3b2099e29fd07e1706ea56dc3b483817f13"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/47/ec/3e4bff3d696121631174471505a7669d9d22c183991b4dcc245101603cec/boto3-1.43.48-py3-none-any.whl.metadata",
+      "version": "1.43.48",
+      "size": 6559,
+      "sha256": "dbd98b65bf3c55827c12c9d542dca5b2b7de775a3f802475f73b505b31293f1a"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/27/86/4aaa23e1433a6f4021258b1d8e4ec129bf691e419339454806807595a93d/boto3-1.43.47-py3-none-any.whl.metadata",
+      "version": "1.43.47",
+      "size": 6559,
+      "sha256": "401cc9397ea3e9be346217ec971bad06c4a65148abaa012e9ad59bc9e38930ef"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/ef/1d/c52e66ff32ba7911664e6c4c2ac62e1c6d2d1e7550c7ac185d3f4b70a8a4/boto3-1.43.46-py3-none-any.whl.metadata",
+      "version": "1.43.46",
+      "size": 6559,
+      "sha256": "59ef45a7847e7b888eaff8fa080c02d98a7996650cef4f25018ca8ac6b038785"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/d0/cf/0d7d1e537d301cf0d079fa4a0765c9febf0eb74d65c115cababa6368c1b3/boto3-1.43.45-py3-none-any.whl.metadata",
+      "version": "1.43.45",
+      "size": 6559,
+      "sha256": "7ec499c4ec07fb577d342162cd95c7849eeaedec887a025ef7251f930c52938c"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/44/f2/48081d32e813b14ec03495737984208f193d9a102820b25844c61c94d827/boto3-1.43.44-py3-none-any.whl.metadata",
+      "version": "1.43.44",
+      "size": 6559,
+      "sha256": "21e3dd275177401e45a41efa1e0a486a27c00053f89a0dd1fec1df533c71a765"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/d7/f9/e4ea46e75277f91a1b6e163c0f2ebf1476f27ade8472d88466a676ec1447/boto3-1.43.43-py3-none-any.whl.metadata",
+      "version": "1.43.43",
+      "size": 6559,
+      "sha256": "ec4c069aff0ee5b8ac79663bdc8f03086079611a69a1ba03e62ddc0307951dea"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/85/53/ccb197ae4659300370b2538fa8a73bde1dcb4118319f0e9a865a975ea2a7/boto3-1.43.42-py3-none-any.whl.metadata",
+      "version": "1.43.42",
+      "size": 6559,
+      "sha256": "c6c9c7bf06acb23e5f129b947b5c190bdd992d4d4a4458f12517187c8b403fcb"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/f9/4a/babb2de16f6ff0688697d2eac7d95566151c255f6b08f547306f57dabfc2/boto3-1.43.41-py3-none-any.whl.metadata",
+      "version": "1.43.41",
+      "size": 6559,
+      "sha256": "30a7926959c5a16e18679d498b33fa1fbf78d77d07467a46e5489e0a2005ab10"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/d7/3b/2abcc7f47e955a8cb45a6378ec69cd8ed2dcb3d14ceb67717dea020a794a/boto3-1.43.40-py3-none-any.whl.metadata",
+      "version": "1.43.40",
+      "size": 6559,
+      "sha256": "54f247b868323945a8366912274294f9b0ab1d04cbc8764ac4491a528f0ca1b4"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/1b/b4/2a105025fa85e27022d55b0dae02b490c74acd20e904e81003d3b622fbbe/boto3-1.43.39-py3-none-any.whl.metadata",
+      "version": "1.43.39",
+      "size": 6559,
+      "sha256": "f7b798c018fed687cb0d57a55df75c5a34218c6db5d4ae5dbc8b11934a6de003"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/0a/60/e0e3baeb394e084c5136a46b8e944ba87a26bb1f67f7b3064eb035bb7e77/boto3-1.43.38-py3-none-any.whl.metadata",
+      "version": "1.43.38",
+      "size": 6559,
+      "sha256": "ca187dbc7db08484c32e06f80454ade5cc345a702ded0c386c0b4728120e8aac"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/e2/48/c740abb7ba90d89ef63cf766c8e07d72e6422b3cf68aa4dccf0a83efed93/boto3-1.43.37-py3-none-any.whl.metadata",
+      "version": "1.43.37",
+      "size": 6559,
+      "sha256": "b7c08f55bc9668204eeb06cbd675582a840eb8b7678c03f690c8c20271d39487"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/9f/f1/274303f52483ecf199eae6f8d9b6f5951670397ee4d72c06cfd4eb644612/boto3-1.43.36-py3-none-any.whl.metadata",
+      "version": "1.43.36",
+      "size": 6559,
+      "sha256": "131dfadb891d5b1fa9f240000f98f39664e7c177aa69c5964fc94586ebb0667b"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/6a/72/a92face6b5284d1283f2cccae224d6a10ebc5735c5d6fa93837109ebb6a1/boto3-1.43.35-py3-none-any.whl.metadata",
+      "version": "1.43.35",
+      "size": 6559,
+      "sha256": "90bc2b7994ecbc43f7772493bceb73f24cb27484ecdc4e50f1117698d2c21f4e"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/4c/5f/ac0872df61c3cea3539252f867cf8d76c226e4952f52a981b3fa54381060/boto3-1.43.34-py3-none-any.whl.metadata",
+      "version": "1.43.34",
+      "size": 6559,
+      "sha256": "0a94d099816520d065e39d610d388d2e3eb6c1a8e12a8c2ba9dd876b727f8178"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/b1/42/bb88180fe1e46f77fe9507083a256dad243747e29aa0f2fbf6ff421b4132/boto3-1.43.33-py3-none-any.whl.metadata",
+      "version": "1.43.33",
+      "size": 6559,
+      "sha256": "37413f43cf5eb0db3427a8e62994ee635b526df5e674148ff128b0bdd2fde28b"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/e3/96/ab658327b0d628b6deb14dd0e4898557f495a7b236e5db0f437c4c2c0a38/boto3-1.43.32-py3-none-any.whl.metadata",
+      "version": "1.43.32",
+      "size": 6559,
+      "sha256": "4f610c1d6f4ffa556afd8b928895a3f5b3ddef52094d1963dcd7c3773bdb2b99"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/13/66/67b54f12fc0c5b2dc6fd0c04ea4cf1e7fc4a9843de680a22070d1fd77901/boto3-1.43.31-py3-none-any.whl.metadata",
+      "version": "1.43.31",
+      "size": 6559,
+      "sha256": "7950865de5ed9a3687952fbb6f56ffcb432f5bc717bbdec83e32a97fdabb3116"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/31/61/4031fd64c458ab7e01879e6ac8b42e256e37139df551315beafe04e74b57/boto3-1.43.30-py3-none-any.whl.metadata",
+      "version": "1.43.30",
+      "size": 6559,
+      "sha256": "9be07ea62259c015157f04217b38cd2f345c78dd98c49eaaf016a9f202cb01a2"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/07/5c/f12a9978526c7068c873ccf9788161fc6af338c6a025f1354a46134a6e46/boto3-1.43.29-py3-none-any.whl.metadata",
+      "version": "1.43.29",
+      "size": 6559,
+      "sha256": "bc03e5d648b3fc272905a11143b410c202086e3e1b04694f7132a4404addb79f"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c3/a5/47db150ea6380f11569b87d3ad064e3c929e5abe227a549d472fab6f5f3a/boto3-1.43.28-py3-none-any.whl.metadata",
+      "version": "1.43.28",
+      "size": 6559,
+      "sha256": "163c0def5e1dd29594a311d6fafa4feaf0a4399f7ba806eaa31a72bde044bd6a"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/9d/1b/e423f7ed0177f0cc629f9bba39f505ad4a571b1f73c51402e6000bbf453b/boto3-1.43.27-py3-none-any.whl.metadata",
+      "version": "1.43.27",
+      "size": 6559,
+      "sha256": "af6e1fa9b6cdd3bfe5ad43c82b327680aa64bc57b5b435ce9365e3a84c855152"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c9/39/06d683934d94972c070179952746a57adff5c1851e2396d505a9b8cd9754/boto3-1.43.26-py3-none-any.whl.metadata",
+      "version": "1.43.26",
+      "size": 6559,
+      "sha256": "da20a99ecd554c350e7f8bf4b42797b64160d019074570a0209366604de91ec0"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/82/89/d27be8bb3dc72a6d1d1d8f9e039e89ae86827c05c47385d78a1d964571f4/boto3-1.43.25-py3-none-any.whl.metadata",
+      "version": "1.43.25",
+      "size": 6559,
+      "sha256": "a654e4853514c9f1d21a07ae714c7a4883156137123cc259ba1a9059d99a09c7"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/59/b7/e66c9b37b96153aa371fe48d24194151293f6577dd3eaa1fc146c281456d/boto3-1.43.24-py3-none-any.whl.metadata",
+      "version": "1.43.24",
+      "size": 6559,
+      "sha256": "245b2b2ca47d287cdaebc77479b22f1989083688c62f2061554ab56e1c84806c"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/3a/1e/27b67ee4d10cc755aa9a35d45aa476d7bb2366c4dea91b0db94fa0fe27bd/boto3-1.43.23-py3-none-any.whl.metadata",
+      "version": "1.43.23",
+      "size": 6559,
+      "sha256": "12f58c16379aeaf119109f45fe8a7ad83153a00501985f92954c3ee2161b4257"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/8b/6b/c2fb3b91e849882df5426e68cc15eb2b5ba6ac28325ab2aa3a1065da5884/boto3-1.43.22-py3-none-any.whl.metadata",
+      "version": "1.43.22",
+      "size": 6559,
+      "sha256": "7d4642753416fe3e15876a7b76e4177670610e66a502000e18bfe74523abefe6"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/01/ea/5352950cbee9d1e8392e5396ddbc6defc982414e2abc004b501139bce13c/boto3-1.43.21-py3-none-any.whl.metadata",
+      "version": "1.43.21",
+      "size": 6559,
+      "sha256": "88d65b08685cc57e1f21a868f6acb21c310e95c8e6184c27b763871a0bc41363"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/5d/af/05411a9dc841d6e2344f2b8101338991bb32248e1bfa7cf8e2288327c025/boto3-1.43.20-py3-none-any.whl.metadata",
+      "version": "1.43.20",
+      "size": 6559,
+      "sha256": "d85025d090aea3e853f8ef12f572c133ae7841fed47e156b9294a209957323b0"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/be/cc/77097be39d83068f864767b710cee0d8f9cd61331de816dd2675a596c328/boto3-1.43.19-py3-none-any.whl.metadata",
+      "version": "1.43.19",
+      "size": 6559,
+      "sha256": "79512f286800c7e05262ee2bc55917fb5603982f7ce5744c160ee95f700516f7"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/a7/75/fcb2c10d516496536c50e397248de42a673d8ea8137caf5b578a72b11293/boto3-1.43.18-py3-none-any.whl.metadata",
+      "version": "1.43.18",
+      "size": 6559,
+      "sha256": "8d846dddb754ee5cc87ffef4a3f3d60c75ce72e9d2f04d6f0b6b18b235dc30f6"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/f9/1e/30b218998dee295873f33c591bb5daf08c42ec27e5fb0ebb13977677e96f/boto3-1.43.17-py3-none-any.whl.metadata",
+      "version": "1.43.17",
+      "size": 6559,
+      "sha256": "b169a10dabb94aef25b42897495182af29a0bd99da798df531060eb81ceb6fa9"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/af/c0/7d687e40f4b7046ede66026ecd1b0a93d47afe26d9170f5926a1605c8641/boto3-1.43.16-py3-none-any.whl.metadata",
+      "version": "1.43.16",
+      "size": 6559,
+      "sha256": "c72df5046e08e167efe6243d95b7c9691f54cab7ac3cb2eca5c4c8d18384ee36"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/af/8f/373833a5ca86f5b89c7d918c6130aece8d5e43b0c8bdbefac75145abf3f3/boto3-1.43.15-py3-none-any.whl.metadata",
+      "version": "1.43.15",
+      "size": 6559,
+      "sha256": "b967ec92569239d567b104f332b07447b78afe957d462f607d0b266b9a0a36d8"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/cb/00/59cb9329c18e2d3aa23062ceaa87d065f2e81e7d2931df24d64e9a7815aa/boto3-1.43.14-py3-none-any.whl.metadata",
+      "version": "1.43.14",
+      "size": 6559,
+      "sha256": "857c2fc5acce44c6a54a2d1713a5a98ca8d40e10ccf13418ecda3a7a8501e24b"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/9b/40/6ced1cd7c9ee81b1fa4b334ea90f05760c86463ad7ee34d44b06dd810b35/boto3-1.43.13-py3-none-any.whl.metadata",
+      "version": "1.43.13",
+      "size": 6559,
+      "sha256": "daa9122bb9116f6493b56fedb9b5b69a21e36a26c01933e96317719641a27c27"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/a2/35/b7ab4b6977811f9887405e24460640033c22f4515cf1e904480710bd6296/boto3-1.43.12-py3-none-any.whl.metadata",
+      "version": "1.43.12",
+      "size": 6559,
+      "sha256": "98aad564e9b5db4f2b49c9d1164713ca55ac97c67d13f6a40e54e461f4ced360"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/e3/23/8e0d9f563f2f7e8167f6d521205cb63c29e94249a13732e9c5ae9014dc59/boto3-1.43.11-py3-none-any.whl.metadata",
+      "version": "1.43.11",
+      "size": 6559,
+      "sha256": "be06e2a5b30915f5fda93ac00c59dfa4f91cf87fbf2a65d0de12206973b55871"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/0e/1b/439234598449f846b17333e67ec63c3dd8f8880c13de9089383b4bab58c3/boto3-1.43.10-py3-none-any.whl.metadata",
+      "version": "1.43.10",
+      "size": 6559,
+      "sha256": "a95555c1ae99b49895b6ede015621c818d604e9cf25a2b48237210109467023f"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/f4/dc/51286e9551f7852a79ce5d2a57468d9d905c30d32bcace55204551db202d/boto3-1.43.9-py3-none-any.whl.metadata",
+      "version": "1.43.9",
+      "size": 6557,
+      "sha256": "0fd2ec4573bda3bb08a094ba0c11ce8952ee7970dd5e91c70e7425c4aa87a24d"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/38/48/920c58e5b4450dd389ef3e56dca8803af093ccc0a8e04dd69a60812b7f94/boto3-1.43.8-py3-none-any.whl.metadata",
+      "version": "1.43.8",
+      "size": 6557,
+      "sha256": "1ebce0884218de66d09bad62b65df79bc4d5eacb846e7e755a82a83955032b6c"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/40/87/68fdfc7eaed69c4c77de1b9f1ddbd52e529510161baf9b2bf863be07aad1/boto3-1.43.7-py3-none-any.whl.metadata",
+      "version": "1.43.7",
+      "size": 6557,
+      "sha256": "25d9e13810e0aeb97af8e45933115005f03f30884193457e6676fdfdbbe10296"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c8/e2/3c2eef44f55eafab256836d1d9479bd6a74f70c26cbfdc0639a0e23e4327/boto3-1.43.6-py3-none-any.whl.metadata",
+      "version": "1.43.6",
+      "size": 6484,
+      "sha256": "7b3b16271c648ae117c5b2068f40c1f25e0afaac20dfc8254f38ccfa62ad17bf"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/10/bb/347307758c2003783df1d9a9b07596928d05a6ca0e17790cea3b18105244/boto3-1.43.5-py3-none-any.whl.metadata",
+      "version": "1.43.5",
+      "size": 6484,
+      "sha256": "218d042deca6dc8a5bc40364a107bc3cac7808c4db5e0efb783a317e73f691d0"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/cd/85/b25499be693449df63c2c91e4e966ee81e46eb86071747e699f458583ebc/boto3-1.43.4-py3-none-any.whl.metadata",
+      "version": "1.43.4",
+      "size": 6484,
+      "sha256": "fbd4c2b55b337243c7d65a770273eaca2eff658046ea4c3c2f252ce3c2f360d4"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c8/ad/8a6946a329f0127322108e537dc1c0d9f8eea4f1d1231702c073d2e85f46/boto3-1.43.3-py3-none-any.whl.metadata",
+      "version": "1.43.3",
+      "size": 6484,
+      "sha256": "3d8834a379bb60b6d1897de36f12eac45aa385dddb8cff6fca931a46b8bad23d"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/cb/e5/c9cee72ef678dabcc27acaf8228a2d4157ad26b00e1cc5d48886f8a94c2c/boto3-1.43.2-py3-none-any.whl.metadata",
+      "version": "1.43.2",
+      "size": 6484,
+      "sha256": "339719d44797c70d3d0b07c36f4bba60c12d3f2650ee7ec9ac56706982ef7b4d"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/e5/d1/b8b2d5420c51cd8f7ec044ceecbf24b060156680b26519e1d482e160c3c8/boto3-1.43.1-py3-none-any.whl.metadata",
+      "version": "1.43.1",
+      "size": 6484,
+      "sha256": "8e2ea5d946a2030f527bce752ed69a7ef9173756e7802ffc557709d2c8a3bb6d"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/b3/a0/3e6a0b1c1ea6bec76f71473727ef27abf3cd40e9709b3ebcbfbcfaae6f79/boto3-1.43.0-py3-none-any.whl.metadata",
+      "version": "1.43.0",
+      "size": 6484,
+      "sha256": "6f69ece47b000a5fd9395183e16137bb17aa8fd6c3f39df6cac709269a6c3ed6"
+    }
+  ],
+  "dagsterAws": [
+    {
+      "url": "https://files.pythonhosted.org/packages/57/12/6faea1d35871de791a1dbd84ef52aaebaf790ea03c66c329b01be86112ff/dagster_aws-0.29.10-py3-none-any.whl.metadata",
+      "version": "0.29.10",
+      "size": 771,
+      "sha256": "09dd47cc10388989ac007338e9891758fbc163c6c4a3667b66fe8a6291f02b25"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/4e/e6/2dce0eff14ff6af93d4b97324400bf4a28f630504efdcbc248c830903b34/dagster_aws-0.29.9-py3-none-any.whl.metadata",
+      "version": "0.29.9",
+      "size": 768,
+      "sha256": "2494af41933928d362c8a7f6abcce4dae83dcf587f8a7e5042392ed262e9e79b"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/e3/5b/89387e2f30ad49a6503c9c043199ac62e1d96a1a0152524069aaf3eab31a/dagster_aws-0.29.8-py3-none-any.whl.metadata",
+      "version": "0.29.8",
+      "size": 768,
+      "sha256": "5a8f6a9802b7872cd7953cbdd5a5f213e08c6f795dd59d17646139284cace649"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/d0/95/15e20d739d259103e3f5d4762bbdf11979c9f29fb00d49a17d27ddeecf3a/dagster_aws-0.29.7-py3-none-any.whl.metadata",
+      "version": "0.29.7",
+      "size": 768,
+      "sha256": "5552662fac71c9bd42a33b8ed70a60b8b5f14f1a65e090634d642f8d7ace2ad3"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/21/0b/0472572d42332d4cafb62881f66f5caf4f708a3bf8911dc5e5dd6e7bcfa1/dagster_aws-0.29.6-py3-none-any.whl.metadata",
+      "version": "0.29.6",
+      "size": 768,
+      "sha256": "ef4c19c13539412633a7f2ecda0f44879ff62da6df994e870c0b094956aeea45"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/37/55/c88ed7bd864feaea16ac3ae1605e57c925abd9e4b8306ccc0b6fec55dd2f/dagster_aws-0.29.5-py3-none-any.whl.metadata",
+      "version": "0.29.5",
+      "size": 1070,
+      "sha256": "78120c810ed072e0c10bd7feacce5a02aac27c487f835e446c8bb53bdc2841fe"
+    }
+  ],
+  "dagsterPandas": [
+    {
+      "url": "https://files.pythonhosted.org/packages/42/d2/a902907c96830ace650f4a79b8f527e49906332385ef5f97f64ea2d477cd/dagster_pandas-0.28.18-py3-none-any.whl.metadata",
+      "version": "0.28.18",
+      "size": 921,
+      "sha256": "0c5713aeeb35d5fb2b1ee7340f6aaa01b6b3c3aeba3ba11b8e28da4ca6219f5b"
+    }
+  ]
+}
