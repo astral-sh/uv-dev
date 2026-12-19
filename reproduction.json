@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Confirmed on Ubuntu 24.04.5 x86_64 with uv 0.14.0 and CPython 3.15.3. In a temporary directory, I initialized separate `numpy` and `consumer` projects with `uv init`, ran `uv --directory consumer add \"numpy @ file://$PWD/numpy\"`, then ran `uv --directory consumer audit`. The lockfile recorded `numpy` 0.1.0 as a local directory. The audit exited 1 and reported seven advisories for PyPI NumPy, including PYSEC-2017-1. A local OSV stub confirmed that uv queried PyPI for `numpy` 0.1.0 without sending the directory source. The installed uv 0.13.12 also reproduced the behavior with CPython 3.12.3. Updated $TMPDIR/README.md with the commands and results."
+}
