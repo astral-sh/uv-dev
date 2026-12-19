@@ -195,7 +195,14 @@ impl CandidateSelector {
         env: &ResolverEnvironment,
         tags: Option<&'a Tags>,
     ) -> Option<Candidate<'a>> {
-        let preferences = preferences.get(package_name);
+        let preferences = match &self.resolution_strategy {
+            ResolutionStrategy::Highest | ResolutionStrategy::Lowest => {
+                preferences.get(package_name)
+            }
+            // Directness depends on the environment. Keep evaluating those
+            // marker intersections even if all preferences select the same pin.
+            ResolutionStrategy::LowestDirect(_) => preferences.all(package_name),
+        };
 
         // If there are multiple preferences for the same package, we need to sort them by priority.
         let preferences = match preferences {

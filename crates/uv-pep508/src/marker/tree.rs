@@ -887,6 +887,12 @@ impl MarkerTree {
         self.negate().or(consequent)
     }
 
+    /// Whether [`Self::is_disjoint`] with this operand can be evaluated
+    /// without constructing or caching any new marker intersections.
+    pub fn has_read_only_disjointness(self) -> bool {
+        !self.0.tests_platform_key()
+    }
+
     /// Returns `true` if there is no environment in which both marker trees can apply,
     /// i.e. their conjunction is always `false`.
     ///

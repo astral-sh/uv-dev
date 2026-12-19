@@ -8016,6 +8016,81 @@ fn lock_check_refresh_workspace_conflicts() -> Result<()> {
     Ok(())
 }
 
+/// A later preference for the same version can cover a different Python range.
+#[cfg(feature = "test-universal")]
+#[test]
+fn overlapping_preference_markers() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    let name = "leaf".parse()?;
+    for version in ["1.0", "2.0"] {
+        let (filename, wheel) = WheelBuilder::new(&name, &version.parse()?).build();
+        wheels.child(filename).write_binary(&wheel)?;
+    }
+
+    let manifest = context.temp_dir.child("pyproject.toml");
+    let pinned = indoc! { r#"
+        [project]
+        name = "project"
+        version = "0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "leaf==1.0; python_full_version < '3.13' or python_full_version >= '3.14'",
+            "leaf==2.0; python_full_version >= '3.13' and python_full_version < '3.14'",
+        ]
+
+        [tool.uv]
+        no-index = true
+        find-links = ["wheels"]
+    "# };
+    manifest.write_str(pinned)?;
+    context.lock().assert().success();
+
+    let mut lock = context.read("uv.lock").parse::<toml_edit::DocumentMut>()?;
+    // Split the fork spanning Python 3.12 and 3.14 so that the 3.14
+    // preference has to match independently on the next lock.
+    let before = "python_full_version < '3.13'";
+    let after = "python_full_version >= '3.14'";
+    lock["resolution-markers"] = toml_edit::value(toml_edit::Array::from_iter([
+        before,
+        "python_full_version == '3.13.*'",
+        after,
+    ]));
+
+    // Of these overlapping preferences for 1.0, only the last matches 3.14.
+    let leaf = lock["package"]
+        .as_array_of_tables_mut()
+        .and_then(|packages| {
+            packages
+                .iter_mut()
+                .find(|package| package["version"].as_str() == Some("1.0"))
+        })
+        .ok_or_else(|| anyhow!("expected leaf 1.0 in the lock"))?;
+    let mut markers = toml_edit::Array::from_iter([before]);
+    for patch in 0..8 {
+        markers.push(format!("python_full_version == '3.12.{patch}'"));
+    }
+    markers.push(after);
+    leaf["resolution-markers"] = toml_edit::value(markers);
+    context
+        .temp_dir
+        .child("uv.lock")
+        .write_str(&lock.to_string())?;
+
+    manifest.write_str(&pinned.replace("==1.0", ">=1.0").replace("==2.0", "<3"))?;
+    context.lock().assert().success();
+    uv_snapshot!(context.filters(), context.export().args(["--frozen", "--no-hashes", "--no-header"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    leaf==1.0 ; python_full_version != '3.13.*'
+        # via project
+    leaf==2.0 ; python_full_version == '3.13.*'
+        # via project
+    ");
+    Ok(())
+}
+
 /// Respect the locked version in an existing lockfile.
 #[cfg(feature = "test-universal")]
 #[test]

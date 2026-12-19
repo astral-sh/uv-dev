@@ -1,12 +1,13 @@
 use std::str::FromStr;
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 use tracing::trace;
 
 use uv_distribution_types::{IndexUrl, InstalledDist, InstalledDistKind};
 use uv_normalize::PackageName;
 use uv_pep440::{Operator, Version};
-use uv_pep508::{MarkerTree, VersionOrUrl};
+use uv_pep508::{MarkerTree, MarkerTreeKind, VersionOrUrl};
 use uv_pypi_types::{HashDigest, HashDigests, HashError};
 use uv_requirements_txt::{RequirementEntry, RequirementsTxtRequirement};
 
@@ -128,7 +129,7 @@ impl Preference {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PreferenceIndex {
     /// The preference should match to any index.
     Any,
@@ -204,6 +205,119 @@ impl Entry {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct PreferenceList {
+    entries: Vec<Entry>,
+    choices: Option<Box<Choices>>,
+}
+
+impl PreferenceList {
+    fn push(&mut self, entry: Entry) {
+        // Most names have few preferences. Only build an index if preferences
+        // start accumulating across forks.
+        if self.entries.len() == 8 {
+            let mut choices = Box::<Choices>::default();
+            if self.entries.iter().all(|entry| choices.record(entry)) {
+                self.choices = Some(choices);
+            }
+        }
+        if let Some(choices) = &mut self.choices
+            && !choices.record(&entry)
+        {
+            self.choices = None;
+        }
+        self.entries.push(entry);
+    }
+
+    fn choices(&self) -> &[Entry] {
+        self.choices
+            .as_deref()
+            .map_or(&self.entries, |choices| choices.0.as_slice())
+    }
+}
+
+/// A subsequence of the preferences, in insertion order, for candidate selection.
+#[derive(Debug, Clone, Default)]
+struct Choices(SmallVec<[Entry; 1]>);
+
+impl Choices {
+    /// Returns false if selection should continue with the original list.
+    fn record(&mut self, entry: &Entry) -> bool {
+        // Drop this row if an earlier row would return the same candidate and
+        // matches at least the same environments. Even if neither marker matches,
+        // the earlier row will sort first. Keeping it in place preserves ties
+        // with other, equally ranked pins.
+        let version = entry.pin.version();
+        let marker = entry.marker.pep508();
+        // Comparing a platform marker can cache part of a later intersection.
+        // Leave those comparisons in place, since skipping one can make a later
+        // comparison recurse through a much deeper diagram.
+        if !marker.has_read_only_disjointness() {
+            return false;
+        }
+        if self.0.iter().any(|first| {
+            first.pin.version() == version
+                && first.pin.version().release().len() == version.release().len()
+                && (first.source == entry.source || !version.any_prerelease())
+                && first.index == entry.index
+                && Self::covers(first.marker.pep508(), marker)
+        }) {
+            return true;
+        }
+
+        // Bound both the scan above and the extra storage per name. If the
+        // selector will still need to sort, optimize simple version forks and
+        // leave recursive comparisons of compound markers on their usual path.
+        if self.0.len() == 32 || (!self.0.is_empty() && !Self::simple(marker)) {
+            return false;
+        }
+        if let [first] = self.0.as_slice()
+            && !Self::simple(first.marker.pep508())
+        {
+            return false;
+        }
+
+        // Selection doesn't read hashes. Keep them only in the original list.
+        self.0.push(Entry {
+            marker: entry.marker,
+            index: entry.index.clone(),
+            pin: version.clone().into(),
+            source: entry.source,
+        });
+        true
+    }
+
+    fn simple(marker: MarkerTree) -> bool {
+        if let MarkerTreeKind::Version(node) = marker.kind() {
+            return node.edges().len() <= 8
+                && node
+                    .edges()
+                    .all(|(_, child)| child.is_true() || child.is_false());
+        }
+        marker.is_true() || marker.is_false()
+    }
+
+    fn covers(first: MarkerTree, later: MarkerTree) -> bool {
+        if first == later || first.is_true() || later.is_false() {
+            return true;
+        }
+        let (MarkerTreeKind::Version(a), MarkerTreeKind::Version(b)) = (first.kind(), later.kind())
+        else {
+            return false;
+        };
+        if a.key() != b.key() || a.edges().len() > 4 || b.edges().len() > 4 {
+            return false;
+        }
+        // Wherever the earlier row might be false, the later one must be false.
+        // This is sufficient to prove coverage without traversing either diagram.
+        a.edges().all(|(x, earlier)| {
+            earlier.is_true()
+                || b.edges()
+                    .all(|(y, later)| later.is_false() || x.is_disjoint(y))
+        })
+    }
+}
+
 /// A set of pinned packages that should be preserved during resolution, if possible.
 ///
 /// The marker is the marker of the fork that resolved to the pin, if any.
@@ -211,7 +325,7 @@ impl Entry {
 /// Preferences should be prioritized first by whether their marker matches and then by the order
 /// they are stored, so that a lockfile has higher precedence than sibling forks.
 #[derive(Debug, Clone, Default)]
-pub struct Preferences(FxHashMap<PackageName, Vec<Entry>>);
+pub struct Preferences(FxHashMap<PackageName, PreferenceList>);
 
 impl Preferences {
     /// Create a map of pinned packages from an iterator of [`Preference`] entries.
@@ -222,7 +336,7 @@ impl Preferences {
         preferences: impl IntoIterator<Item = Preference>,
         env: &ResolverEnvironment,
     ) -> Self {
-        let mut map = FxHashMap::<PackageName, Vec<_>>::default();
+        let mut map = FxHashMap::<PackageName, PreferenceList>::default();
         for preference in preferences {
             // Filter non-matching preferences when resolving for an environment.
             if let Some(markers) = env.marker_environment() {
@@ -304,17 +418,25 @@ impl Preferences {
             (
                 name,
                 preferences
+                    .entries
                     .iter()
                     .map(|entry| (&entry.marker, &entry.index, entry.pin.version())),
             )
         })
     }
 
-    /// Return the pinned version for a package, if any.
+    pub(crate) fn all(&self, package_name: &PackageName) -> &[Entry] {
+        self.0
+            .get(package_name)
+            .map(|list| list.entries.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// Return the preferences to consider when selecting a candidate.
     pub(crate) fn get(&self, package_name: &PackageName) -> &[Entry] {
         self.0
             .get(package_name)
-            .map(Vec::as_slice)
+            .map(PreferenceList::choices)
             .unwrap_or_default()
     }
 
@@ -327,7 +449,7 @@ impl Preferences {
         self.0
             .get(package_name)
             .into_iter()
-            .flatten()
+            .flat_map(|list| &list.entries)
             .find(|entry| entry.pin.version() == version)
             .map(|entry| entry.pin.hashes())
     }
@@ -371,6 +493,28 @@ impl From<Version> for Pin {
 mod tests {
     use super::*;
     use std::str::FromStr;
+
+    #[test]
+    fn skip_covered_preferences() {
+        let row = |marker: &str| Entry {
+            marker: UniversalMarker::from_combined(marker.parse().unwrap()),
+            index: PreferenceIndex::Any,
+            pin: Version::new([1]).into(),
+            source: PreferenceSource::Lock,
+        };
+        let mut list = PreferenceList::default();
+        list.push(row("python_version != '3.13'"));
+        for _ in 0..8 {
+            list.push(row("python_version >= '3.14' and extra == 'optional'"));
+        }
+        assert_eq!(list.choices().len(), 1);
+        list.push(row("python_version == '3.13'"));
+        assert_eq!(list.choices().len(), 2);
+
+        // Restore every comparison when a platform intersection may be cached.
+        list.push(row("python_version >= '3.14' and sys_platform == 'linux'"));
+        assert_eq!(list.choices().len(), 11);
+    }
 
     /// Test that [`PreferenceIndex::matches`] correctly ignores credentials when comparing URLs.
     ///

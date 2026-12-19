@@ -39,7 +39,7 @@ fn is_platform_key(var: &Variable) -> bool {
 }
 
 impl NodeId {
-    fn tests_platform_key(self) -> bool {
+    pub(in crate::marker) fn tests_platform_key(self) -> bool {
         self.0 & PLATFORM_KEY != 0
     }
 
