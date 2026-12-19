@@ -1,0 +1,1295 @@
+{
+  "adversarial": [
+    "weaker bound",
+    "conditional dependency",
+    "duplicate dependency",
+    "folded dependency",
+    "dependency only in description",
+    "duplicate version with different case",
+    "dynamic metadata",
+    "different package",
+    "different Python requirement",
+    "hole excluded",
+    "corrupt digest"
+  ],
+  "pins": 117,
+  "checkedAssignments": 807534,
+  "blocked": 6786,
+  "summary": {
+    "1.43.29": {
+      "firstUnblocked": "1.43.29",
+      "distinctRejectedDependencies": 87,
+      "reads": [
+        88,
+        4
+      ],
+      "headers": [
+        88,
+        5
+      ],
+      "extraHashBytes": 570963,
+      "blocks": [
+        [
+          "1.43.96",
+          "1.43.116"
+        ],
+        [
+          "1.43.52",
+          "1.43.95"
+        ],
+        [
+          "1.43.31",
+          "1.43.51"
+        ],
+        [
+          "1.43.30",
+          "1.43.30"
+        ]
+      ]
+    },
+    "1.43.36": {
+      "firstUnblocked": "1.43.36",
+      "distinctRejectedDependencies": 80,
+      "reads": [
+        81,
+        3
+      ],
+      "headers": [
+        81,
+        4
+      ],
+      "extraHashBytes": 525050,
+      "blocks": [
+        [
+          "1.43.96",
+          "1.43.116"
+        ],
+        [
+          "1.43.52",
+          "1.43.95"
+        ],
+        [
+          "1.43.37",
+          "1.43.51"
+        ]
+      ]
+    },
+    "1.43.56": {
+      "firstUnblocked": "1.43.56",
+      "distinctRejectedDependencies": 60,
+      "reads": [
+        61,
+        2
+      ],
+      "headers": [
+        61,
+        3
+      ],
+      "extraHashBytes": 393860,
+      "blocks": [
+        [
+          "1.43.96",
+          "1.43.116"
+        ],
+        [
+          "1.43.57",
+          "1.43.95"
+        ]
+      ]
+    },
+    "1.43.62": {
+      "firstUnblocked": "1.43.62",
+      "distinctRejectedDependencies": 54,
+      "reads": [
+        55,
+        2
+      ],
+      "headers": [
+        55,
+        3
+      ],
+      "extraHashBytes": 354494,
+      "blocks": [
+        [
+          "1.43.96",
+          "1.43.116"
+        ],
+        [
+          "1.43.63",
+          "1.43.95"
+        ]
+      ]
+    },
+    "1.43.75": {
+      "firstUnblocked": "1.43.75",
+      "distinctRejectedDependencies": 41,
+      "reads": [
+        42,
+        2
+      ],
+      "headers": [
+        42,
+        3
+      ],
+      "extraHashBytes": 269201,
+      "blocks": [
+        [
+          "1.43.96",
+          "1.43.116"
+        ],
+        [
+          "1.43.76",
+          "1.43.95"
+        ]
+      ]
+    },
+    "1.43.116": {
+      "firstUnblocked": "1.43.116",
+      "distinctRejectedDependencies": 0,
+      "reads": [
+        1,
+        1
+      ],
+      "headers": [
+        1,
+        1
+      ],
+      "extraHashBytes": 0,
+      "blocks": []
+    }
+  },
+  "propagation": {
+    "transitive": {
+      "stock": {
+        "stats": {
+          "searches": 66,
+          "attempts": 66,
+          "pairs": 65,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 66,
+          "inspections": 3857,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "project": {
+        "stats": {
+          "searches": 66,
+          "attempts": 66,
+          "pairs": 65,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 66,
+          "inspections": 3857,
+          "resolutions": 0,
+          "projectionScans": 2,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "per-version": {
+        "stats": {
+          "searches": 8,
+          "attempts": 8,
+          "pairs": 7,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 66,
+          "inspections": 285,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 58,
+        "hashTrials": 59,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "block": {
+        "stats": {
+          "searches": 8,
+          "attempts": 8,
+          "pairs": 7,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 10,
+          "inspections": 37,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 59,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "hint": {
+        "stats": {
+          "searches": 8,
+          "attempts": 8,
+          "pairs": 7,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 10,
+          "inspections": 37,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 59,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "delayed": {
+        "stats": {
+          "searches": 8,
+          "attempts": 8,
+          "pairs": 7,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 10,
+          "inspections": 37,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 59,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      }
+    },
+    "earlyParent": {
+      "stock": {
+        "stats": {
+          "searches": 67,
+          "attempts": 67,
+          "pairs": 66,
+          "conflicts": 60,
+          "jumps": 60,
+          "clauses": 127,
+          "inspections": 9593,
+          "resolutions": 60,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "project": {
+        "stats": {
+          "searches": 67,
+          "attempts": 67,
+          "pairs": 66,
+          "conflicts": 60,
+          "jumps": 60,
+          "clauses": 127,
+          "inspections": 9593,
+          "resolutions": 60,
+          "projectionScans": 3720,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "per-version": {
+        "stats": {
+          "searches": 67,
+          "attempts": 67,
+          "pairs": 66,
+          "conflicts": 60,
+          "jumps": 60,
+          "clauses": 127,
+          "inspections": 9593,
+          "resolutions": 60,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "block": {
+        "stats": {
+          "searches": 67,
+          "attempts": 67,
+          "pairs": 66,
+          "conflicts": 60,
+          "jumps": 60,
+          "clauses": 127,
+          "inspections": 9593,
+          "resolutions": 60,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "hint": {
+        "stats": {
+          "searches": 10,
+          "attempts": 10,
+          "pairs": 9,
+          "conflicts": 3,
+          "jumps": 3,
+          "clauses": 15,
+          "inspections": 91,
+          "resolutions": 3,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 58,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "delayed": {
+        "stats": {
+          "searches": 11,
+          "attempts": 11,
+          "pairs": 10,
+          "conflicts": 4,
+          "jumps": 4,
+          "clauses": 17,
+          "inspections": 118,
+          "resolutions": 4,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 57,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      }
+    },
+    "keepPreferredParent": {
+      "stock": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "project": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "per-version": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "block": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "hint": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      },
+      "delayed": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          57,
+          57
+        ]
+      }
+    },
+    "compatibleHead": {
+      "stock": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "project": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "per-version": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "block": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "hint": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "delayed": {
+        "stats": {
+          "searches": 5,
+          "attempts": 5,
+          "pairs": 5,
+          "conflicts": 0,
+          "jumps": 0,
+          "clauses": 6,
+          "inspections": 16,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      }
+    },
+    "unsat": {
+      "stock": {
+        "stats": {
+          "searches": 65,
+          "attempts": 65,
+          "pairs": 64,
+          "conflicts": 3,
+          "jumps": 2,
+          "clauses": 66,
+          "inspections": 3734,
+          "resolutions": 63,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": null
+      },
+      "project": {
+        "stats": {
+          "searches": 65,
+          "attempts": 65,
+          "pairs": 64,
+          "conflicts": 3,
+          "jumps": 2,
+          "clauses": 66,
+          "inspections": 3734,
+          "resolutions": 63,
+          "projectionScans": 2,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": null
+      },
+      "per-version": {
+        "stats": {
+          "searches": 7,
+          "attempts": 7,
+          "pairs": 6,
+          "conflicts": 3,
+          "jumps": 2,
+          "clauses": 66,
+          "inspections": 142,
+          "resolutions": 63,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 58,
+        "hashTrials": 59,
+        "solution": null
+      },
+      "block": {
+        "stats": {
+          "searches": 7,
+          "attempts": 7,
+          "pairs": 6,
+          "conflicts": 2,
+          "jumps": 1,
+          "clauses": 9,
+          "inspections": 22,
+          "resolutions": 5,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 59,
+        "solution": null
+      },
+      "hint": {
+        "stats": {
+          "searches": 7,
+          "attempts": 7,
+          "pairs": 6,
+          "conflicts": 2,
+          "jumps": 1,
+          "clauses": 9,
+          "inspections": 22,
+          "resolutions": 5,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 59,
+        "solution": null
+      },
+      "delayed": {
+        "stats": {
+          "searches": 7,
+          "attempts": 7,
+          "pairs": 6,
+          "conflicts": 2,
+          "jumps": 1,
+          "clauses": 9,
+          "inspections": 22,
+          "resolutions": 5,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 59,
+        "solution": null
+      }
+    },
+    "mustReleaseCap": {
+      "stock": {
+        "stats": {
+          "searches": 69,
+          "attempts": 69,
+          "pairs": 66,
+          "conflicts": 3,
+          "jumps": 3,
+          "clauses": 68,
+          "inspections": 3994,
+          "resolutions": 61,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "project": {
+        "stats": {
+          "searches": 69,
+          "attempts": 69,
+          "pairs": 66,
+          "conflicts": 3,
+          "jumps": 3,
+          "clauses": 68,
+          "inspections": 3994,
+          "resolutions": 61,
+          "projectionScans": 5,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "per-version": {
+        "stats": {
+          "searches": 11,
+          "attempts": 11,
+          "pairs": 8,
+          "conflicts": 3,
+          "jumps": 3,
+          "clauses": 68,
+          "inspections": 402,
+          "resolutions": 61,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 58,
+        "hashTrials": 59,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "block": {
+        "stats": {
+          "searches": 11,
+          "attempts": 11,
+          "pairs": 8,
+          "conflicts": 2,
+          "jumps": 2,
+          "clauses": 11,
+          "inspections": 54,
+          "resolutions": 3,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 59,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "hint": {
+        "stats": {
+          "searches": 11,
+          "attempts": 11,
+          "pairs": 8,
+          "conflicts": 2,
+          "jumps": 2,
+          "clauses": 11,
+          "inspections": 54,
+          "resolutions": 3,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 59,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "delayed": {
+        "stats": {
+          "searches": 11,
+          "attempts": 11,
+          "pairs": 8,
+          "conflicts": 2,
+          "jumps": 2,
+          "clauses": 11,
+          "inspections": 54,
+          "resolutions": 3,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 2,
+        "hashTrials": 59,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      }
+    },
+    "staleHint": {
+      "stock": {
+        "stats": {
+          "searches": 10,
+          "attempts": 10,
+          "pairs": 7,
+          "conflicts": 2,
+          "jumps": 2,
+          "clauses": 11,
+          "inspections": 48,
+          "resolutions": 2,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          116,
+          117
+        ]
+      },
+      "project": {
+        "stats": {
+          "searches": 10,
+          "attempts": 10,
+          "pairs": 7,
+          "conflicts": 2,
+          "jumps": 2,
+          "clauses": 11,
+          "inspections": 48,
+          "resolutions": 2,
+          "projectionScans": 6,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          116,
+          117
+        ]
+      },
+      "per-version": {
+        "stats": {
+          "searches": 10,
+          "attempts": 10,
+          "pairs": 7,
+          "conflicts": 2,
+          "jumps": 2,
+          "clauses": 11,
+          "inspections": 48,
+          "resolutions": 2,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          116,
+          117
+        ]
+      },
+      "block": {
+        "stats": {
+          "searches": 10,
+          "attempts": 10,
+          "pairs": 7,
+          "conflicts": 2,
+          "jumps": 2,
+          "clauses": 11,
+          "inspections": 48,
+          "resolutions": 2,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          116,
+          117
+        ]
+      },
+      "hint": {
+        "stats": {
+          "searches": 10,
+          "attempts": 10,
+          "pairs": 7,
+          "conflicts": 2,
+          "jumps": 2,
+          "clauses": 12,
+          "inspections": 51,
+          "resolutions": 2,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 1,
+        "hashTrials": 20,
+        "solution": [
+          1,
+          1,
+          1,
+          116,
+          117
+        ]
+      },
+      "delayed": {
+        "stats": {
+          "searches": 10,
+          "attempts": 10,
+          "pairs": 7,
+          "conflicts": 2,
+          "jumps": 2,
+          "clauses": 11,
+          "inspections": 48,
+          "resolutions": 2,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          116,
+          117
+        ]
+      }
+    },
+    "releaseCapBeforeParent": {
+      "stock": {
+        "stats": {
+          "searches": 7,
+          "attempts": 7,
+          "pairs": 6,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 8,
+          "inspections": 23,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "project": {
+        "stats": {
+          "searches": 7,
+          "attempts": 7,
+          "pairs": 6,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 8,
+          "inspections": 23,
+          "resolutions": 0,
+          "projectionScans": 2,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "per-version": {
+        "stats": {
+          "searches": 7,
+          "attempts": 7,
+          "pairs": 6,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 8,
+          "inspections": 23,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "block": {
+        "stats": {
+          "searches": 7,
+          "attempts": 7,
+          "pairs": 6,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 8,
+          "inspections": 23,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "hint": {
+        "stats": {
+          "searches": 7,
+          "attempts": 7,
+          "pairs": 6,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 8,
+          "inspections": 23,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      },
+      "delayed": {
+        "stats": {
+          "searches": 7,
+          "attempts": 7,
+          "pairs": 6,
+          "conflicts": 1,
+          "jumps": 1,
+          "clauses": 8,
+          "inspections": 23,
+          "resolutions": 0,
+          "projectionScans": 0,
+          "projected": 0,
+          "proofNodes": 0
+        },
+        "extraClauses": 0,
+        "hashTrials": 0,
+        "solution": [
+          1,
+          1,
+          1,
+          117,
+          117
+        ]
+      }
+    }
+  }
+}
