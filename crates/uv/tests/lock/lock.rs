@@ -8016,6 +8016,61 @@ fn lock_check_refresh_workspace_conflicts() -> Result<()> {
     Ok(())
 }
 
+/// Two consecutive forks prefer the same leaf version. When solving the less
+/// constrained extra, matching platforms take priority, then version order.
+/// Version 4 is available but isn't preferred by any sibling.
+#[cfg(feature = "test-universal")]
+#[test]
+fn repeated_sibling_preferences() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    let name = "leaf".parse()?;
+    for version in ["1", "2", "3", "4"] {
+        let (filename, data) = WheelBuilder::new(&name, &version.parse()?).build();
+        wheels.child(filename).write_binary(&data)?;
+    }
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        a = ["leaf>=1"]
+        b = ["leaf==3; sys_platform == 'linux'", "leaf==2; sys_platform != 'linux'"]
+        c = ["leaf==2; sys_platform == 'linux'", "leaf==1; sys_platform != 'linux'"]
+        d = ["leaf==2; sys_platform == 'linux'", "leaf==1; sys_platform != 'linux'"]
+
+        [tool.uv]
+        no-index = true
+        find-links = ["wheels"]
+        environments = ["sys_platform == 'linux'", "sys_platform != 'linux'"]
+        conflicts = [[{extra = "a"}, {extra = "b"}, {extra = "c"}, {extra = "d"}]]
+    "#})?;
+
+    context.lock().arg("--offline").assert().success();
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen",
+        "--extra",
+        "a",
+        "--no-header",
+        "--no-annotate",
+        "--no-hashes",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    leaf==2 ; sys_platform != 'linux'
+    leaf==3 ; sys_platform == 'linux'
+    ");
+
+    Ok(())
+}
+
 /// Respect the locked version in an existing lockfile.
 #[cfg(feature = "test-universal")]
 #[test]

@@ -1,19 +1,22 @@
 use std::fmt::{Display, Formatter};
+use std::hash::BuildHasher;
 use std::ops::Bound;
 
 use either::Either;
 use itertools::Itertools;
-use smallvec::SmallVec;
+use rustc_hash::FxBuildHasher;
 use tracing::{debug, trace};
 
 use uv_configuration::IndexStrategy;
-use uv_distribution_types::{DistributionMetadata, IndexUrl, Name, ResolutionRecorder};
+use uv_distribution_types::{
+    DistributionMetadata, IndexUrl, InstalledDist, Name, ResolutionRecorder,
+};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_platform_tags::Tags;
 use uv_types::InstalledPackagesProvider;
 
-use crate::preferences::{Entry, PreferenceSource, Preferences};
+use crate::preferences::{PreferenceSource, Preferences};
 use crate::prerelease::{PrereleaseSelection, PrereleaseStrategy};
 use crate::prioritized_distribution::{
     CompatibleDist, IncompatibleDist, IncompatibleSource, IncompatibleWheel, PrioritizedDist,
@@ -131,13 +134,20 @@ impl CandidateSelector {
             Self::get_installed(package_name, range, installed_packages, tags)
         };
 
+        let use_installed = |dist: &'a InstalledDist| {
+            let version = dist.version();
+            trace!("Using installed {package_name} {version} that satisfies {range}");
+            Candidate {
+                name: package_name,
+                version,
+                dist: CandidateDist::Compatible(CompatibleDist::InstalledDist(dist)),
+                choice_kind: VersionChoiceKind::Installed,
+            }
+        };
+
         // If we're not upgrading, we should prefer the already-installed distribution.
         if !upgrade && let Some(installed) = installed {
-            trace!(
-                "Using installed {} {} that satisfies {range}",
-                installed.name, installed.version
-            );
-            return Some(installed);
+            return Some(use_installed(installed));
         }
 
         // Otherwise, find the best candidate from the version maps.
@@ -163,11 +173,7 @@ impl CandidateSelector {
                 }
             })
         {
-            trace!(
-                "Using installed {} {} that satisfies {range}",
-                installed.name, installed.version
-            );
-            return Some(installed);
+            return Some(use_installed(installed));
         }
 
         compatible
@@ -208,20 +214,32 @@ impl CandidateSelector {
                 Either::Left(std::iter::once((entry.pin().version(), entry.source())))
             }
             [..] => {
-                type Entries<'a> = SmallVec<[&'a Entry; 3]>;
+                let mut preferences = preferences
+                    .iter()
+                    .filter(|entry| index.is_none_or(|index| entry.index().matches(index)))
+                    .collect::<Vec<_>>();
 
-                let mut preferences = preferences.iter().collect::<Entries>();
+                // A sort can compare many pins with the same marker. Reuse
+                // recent matches within this sort, computing each only when
+                // a comparison needs it. Bound the scratch space for packages
+                // that have many distinct markers.
+                let buckets = preferences.len().min(64).next_power_of_two();
+                let mut cache = vec![None; buckets];
+                let mask = cache.len() - 1;
 
-                // Filter out preferences that map to a conflicting index.
-                preferences.retain(|entry| index.is_none_or(|index| entry.index().matches(index)));
-
-                // Sort the preferences by priority.
                 let highest = self.use_highest_version(package_name, env);
                 preferences.sort_by_key(|entry| {
-                    let marker = entry.marker();
-
-                    // Prefer preferences that match the current environment.
-                    let matches_env = env.included_by_marker(marker.pep508());
+                    let marker = entry.marker().pep508();
+                    let hash = FxBuildHasher.hash_one(marker).to_le_bytes()[0];
+                    let slot = &mut cache[usize::from(hash) & mask];
+                    let matches_env = match *slot {
+                        Some((key, result)) if key == marker => result,
+                        _ => {
+                            let result = env.included_by_marker(marker);
+                            *slot = Some((marker, result));
+                            result
+                        }
+                    };
 
                     // Prefer the latest (or earliest) version.
                     let version = if highest {
@@ -382,7 +400,7 @@ impl CandidateSelector {
         range: &Range<Version>,
         installed_packages: &'a InstalledPackages,
         tags: Option<&'a Tags>,
-    ) -> Option<Candidate<'a>> {
+    ) -> Option<&'a InstalledDist> {
         let installed_dists = installed_packages.get_packages(package_name);
         match installed_dists.as_slice() {
             [] => {}
@@ -405,12 +423,7 @@ impl CandidateSelector {
                     return None;
                 }
 
-                return Some(Candidate {
-                    name: package_name,
-                    version,
-                    dist: CandidateDist::Compatible(CompatibleDist::InstalledDist(dist)),
-                    choice_kind: VersionChoiceKind::Installed,
-                });
+                return Some(dist);
             }
             // We do not consider installed distributions with multiple versions because
             // during installation these must be reinstalled from the remote
