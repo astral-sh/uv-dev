@@ -1,0 +1,32 @@
+{
+  "source": "/bench/dify",
+  "project": "api",
+  "provenance": {
+    "sourceRevision": "8e8a3c54145f9d3d66388e53ba4c2d2602ddd10d",
+    "stockRevision": "3f339bd8176a51e7cc1d810b81a0dac46e79b722",
+    "candidateRevision": null,
+    "toolchain": "1.100.0",
+    "profile": "release",
+    "image": "REPLACE_WITH_PINNED_IMAGE_DIGEST",
+    "buildFlags": "REPLACE_WITH_ACTUAL_BUILD_COMMAND_AND_ENV"
+  },
+  "mode": "targeted",
+  "package": "unstructured",
+  "cutoff": "2026-09-11T00:00:00Z",
+  "python": "/bench/cpython-3.12.11/bin/python3.12",
+  "stock": "/bench/bin/stock/uv",
+  "candidate": null,
+  "path": "/bench/git-2.51.0/bin:/usr/local/bin:/usr/bin:/bin",
+  "simDir": "/bench/replay-git-fixed",
+  "fixture": "/bench/frozen-dify",
+  "snapshotSha": "REPLACE_WITH_SHA256",
+  "tls": "/bench/replay-tls",
+  "outputParent": "/bench/results",
+  "cache": "cold",
+  "warmSeedWaitMs": 0,
+  "blocks": 8,
+  "reverse": false,
+  "timeoutMs": 180000,
+  "simSha256Sums": "f207158f8ec39a4fad1b568d6a90dbf12a596349eb09f1c6f3f2c3233a5d95dd",
+  "difyGit": true
+}

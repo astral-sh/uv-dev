@@ -1,0 +1,116 @@
+[
+  {
+    "repo": "dagster-io/dagster-open-platform",
+    "commit": "dc5e7b4bb3873c4120a6f92f7960531291bef3f7",
+    "path": "uv.lock",
+    "blob": "a892b8240e75f03c182db776c86122713061c72d",
+    "python": ">=3.12, <3.14",
+    "counts": {
+      "pypi": 265,
+      "editable": 1
+    },
+    "external": [],
+    "reachable": 264
+  },
+  {
+    "repo": "langgenius/dify",
+    "commit": "8e8a3c54145f9d3d66388e53ba4c2d2602ddd10d",
+    "path": "api/uv.lock",
+    "blob": "9debbf825c2291e9bc75d5eb1d70743e46c2e3ee",
+    "python": "==3.12.*",
+    "counts": {
+      "pypi": 482,
+      "editable": 39,
+      "virtual": 1,
+      "git": 1
+    },
+    "external": [
+      "source = { git = \"https://github.com/asukaminato0721/flask-restx?rev=27758e26f8f740d7525d5039c51a9e524b6e2b68#27758e26f8f740d7525d5039c51a9e524b6e2b68\" }"
+    ],
+    "reachable": 482
+  },
+  {
+    "repo": "astral-sh/uv-dev",
+    "commit": "3f339bd8176a51e7cc1d810b81a0dac46e79b722",
+    "path": "uv.lock",
+    "blob": "6d437f8bbb7919fd9daa4a8cf5098b78d4310887",
+    "python": ">=3.8",
+    "counts": {
+      "pypi": 101,
+      "editable": 1
+    },
+    "external": [],
+    "reachable": 98
+  },
+  {
+    "repo": "konstin/warehouse",
+    "commit": "baae127d90417104c8dee3fdd3855e2ba17aa428",
+    "path": "uv.lock",
+    "blob": "6a1d61cd2f059ec3f92898dfa7bece53497e9275",
+    "python": ">=3.11, <3.12",
+    "counts": {
+      "pypi": 316,
+      "editable": 1
+    },
+    "external": [],
+    "reachable": 316
+  },
+  {
+    "repo": "konstin/transformers",
+    "commit": "da3c00433d93e43bf1e7360b1057e8c160e7978e",
+    "path": "uv.lock",
+    "blob": "570fefcc101030ec2ff72ed77965233c03274838",
+    "python": ">=3.9.0",
+    "counts": {
+      "pypi": 298,
+      "editable": 1
+    },
+    "external": [],
+    "reachable": 298
+  },
+  {
+    "repo": "PrefectHQ/prefect",
+    "commit": "1c2ba7a465a17e2f7b1e5693afdedbc420257748",
+    "path": "uv.lock",
+    "blob": "7199535c305a638f5e0f3edf53b81bbc842ffaf1",
+    "python": ">=3.9, <3.14",
+    "counts": {
+      "pypi": 309,
+      "editable": 1,
+      "directory": 18
+    },
+    "external": [],
+    "reachable": 299
+  },
+  {
+    "repo": "langflow-ai/langflow",
+    "commit": "a6b4cf90bfd77164cb5927eedede254e039813f1",
+    "path": "uv.lock",
+    "blob": "f92a273c23537afff7a00f396c4e5b21e5fa0cf0",
+    "python": ">=3.10, <3.15",
+    "counts": {
+      "pypi": 799,
+      "editable": 29,
+      "other-registry": 4
+    },
+    "external": [
+      "source = { registry = \"https://download.pytorch.org/whl/cpu\" }"
+    ]
+  },
+  {
+    "repo": "apache/airflow",
+    "commit": "7911e760dc2b5c557b94cfb6e1ea14f30fad9a69",
+    "path": "uv.lock",
+    "blob": "157eb691173660b4b8a4cd0a6d34e9be6c29b336",
+    "python": ">=3.10",
+    "counts": {
+      "pypi": 842,
+      "editable": 140,
+      "url": 1
+    },
+    "external": [
+      "source = { url = \"https://airflow.apache.org/sphinx-airflow-theme/sphinx_airflow_theme-0.3.14-py3-none-any.whl\" }"
+    ],
+    "reachable": 823
+  }
+]
