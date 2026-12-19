@@ -14,7 +14,7 @@ use pubgrub::{DerivationTree, Derived, External, Map, Ranges, ReportFormatter, T
 use reqwest::StatusCode;
 use rustc_hash::FxHashMap;
 
-use uv_configuration::{IndexStrategy, NoBinary, NoBuild};
+use uv_configuration::{BuildOptions, IndexStrategy, NoBinary, NoBuild};
 use uv_distribution_types::{
     Index, IndexCapabilities, IndexLocations, IndexMetadata, IndexUrl, RequiresPython,
 };
@@ -814,18 +814,13 @@ impl PubGrubReportFormatter<'_> {
                         )) = reason
                         {
                             match incompatibility {
-                                // Check for unavailable versions due to `--no-build` or `--no-binary`.
-                                IncompatibleDist::Wheel(IncompatibleWheel::NoBinary) => {
-                                    output_hints.insert(PubGrubHint::NoBinary {
-                                        package: name.clone(),
-                                        option: options.build_options.no_binary().clone(),
-                                    });
-                                }
-                                IncompatibleDist::Source(IncompatibleSource::NoBuild) => {
-                                    output_hints.insert(PubGrubHint::NoBuild {
-                                        package: name.clone(),
-                                        option: options.build_options.no_build().clone(),
-                                    });
+                                IncompatibleDist::Wheel(IncompatibleWheel::NoBinary)
+                                | IncompatibleDist::Source(IncompatibleSource::NoBuild) => {
+                                    if let Some(hint) =
+                                        Self::build_restriction_hint(name, &options.build_options)
+                                    {
+                                        output_hints.insert(hint);
+                                    }
                                 }
                                 // Check for unavailable versions due to incompatible tags.
                                 IncompatibleDist::Wheel(IncompatibleWheel::Tag(tag)) => {
@@ -1058,6 +1053,32 @@ impl PubGrubReportFormatter<'_> {
             }
         }
         exclude_newer_ranges
+    }
+
+    fn build_restriction_hint(name: &PackageName, options: &BuildOptions) -> Option<PubGrubHint> {
+        // A package-specific rule can override a global restriction. Only report a conflict
+        // when both restrictions apply to the package.
+        let restriction = match (
+            options.no_build_package(name),
+            options.no_binary_package(name),
+        ) {
+            (true, true) => BuildRestriction::Both,
+            (true, false) => BuildRestriction::Source,
+            (false, true) => BuildRestriction::Wheel,
+            (false, false) => return None,
+        };
+        let global = match restriction {
+            BuildRestriction::Source | BuildRestriction::Both => {
+                matches!(options.no_build(), NoBuild::All)
+            }
+            BuildRestriction::Wheel => matches!(options.no_binary(), NoBinary::All),
+        };
+        Some(PubGrubHint::BuildRestrictions {
+            package: name.clone(),
+            restriction,
+            global,
+            pip: options.is_pip(),
+        })
     }
 
     /// Report an index entry that was discarded because it named a different project.
@@ -1583,6 +1604,14 @@ pub struct ExcludeNewerVersionDetail {
     singleton: bool,
 }
 
+/// Distribution types the build policy excludes for a particular package.
+#[derive(Debug, Clone, Copy)]
+pub enum BuildRestriction {
+    Source,
+    Wheel,
+    Both,
+}
+
 #[derive(Debug, Clone)]
 pub enum PubGrubHint {
     /// An index listed a wheel for a different project.
@@ -1728,17 +1757,13 @@ pub enum PubGrubHint {
         // excluded from `PartialEq` and `Hash`
         next_index: IndexUrl,
     },
-    /// No wheels are available for a package, and using source distributions was disabled.
-    NoBuild {
+    /// The build policy rules out wheels, source distributions, or both.
+    BuildRestrictions {
         package: PackageName,
         // excluded from `PartialEq` and `Hash`
-        option: NoBuild,
-    },
-    /// No source distributions are available for a package, and using pre-built wheels was disabled.
-    NoBinary {
-        package: PackageName,
-        // excluded from `PartialEq` and `Hash`
-        option: NoBinary,
+        restriction: BuildRestriction,
+        global: bool,
+        pip: bool,
     },
     /// An index returned an Unauthorized (401) response.
     UnauthorizedIndex { index: IndexUrl },
@@ -1867,10 +1892,7 @@ enum PubGrubHintCore {
     ForbiddenIndex {
         index: IndexUrl,
     },
-    NoBuild {
-        package: PackageName,
-    },
-    NoBinary {
+    BuildRestrictions {
         package: PackageName,
     },
     LanguageTags {
@@ -1958,8 +1980,7 @@ impl From<PubGrubHint> for PubGrubHintCore {
             PubGrubHint::UncheckedIndex { name: package, .. } => Self::UncheckedIndex { package },
             PubGrubHint::UnauthorizedIndex { index } => Self::UnauthorizedIndex { index },
             PubGrubHint::ForbiddenIndex { index, .. } => Self::ForbiddenIndex { index },
-            PubGrubHint::NoBuild { package, .. } => Self::NoBuild { package },
-            PubGrubHint::NoBinary { package, .. } => Self::NoBinary { package },
+            PubGrubHint::BuildRestrictions { package, .. } => Self::BuildRestrictions { package },
             PubGrubHint::LanguageTags { package, .. } => Self::LanguageTags { package },
             PubGrubHint::AbiTags { package, .. } => Self::AbiTags { package },
             PubGrubHint::PlatformTags { package, .. } => Self::PlatformTags { package },
@@ -2323,33 +2344,51 @@ impl std::fmt::Display for PubGrubHint {
                     )
                 }
             }
-            Self::NoBuild { package, option } => {
-                let option = match option {
-                    NoBuild::All => "for all packages (i.e., with `--no-build`)".to_string(),
-                    NoBuild::Packages(_) => {
-                        format!("for `{package}` (i.e., with `--no-build-package {package}`)")
-                    }
-                    NoBuild::None => unreachable!(),
+            Self::BuildRestrictions {
+                package,
+                restriction,
+                global,
+                pip,
+            } => {
+                let (no_build, no_binary) = match (pip, global) {
+                    (true, true) => ("--only-binary :all:", "--no-binary :all:"),
+                    (false, true) => ("--no-build", "--no-binary"),
+                    (true, false) => ("--only-binary", "--no-binary"),
+                    (false, false) => ("--no-build-package", "--no-binary-package"),
                 };
-                write!(
-                    f,
-                    "Wheels are required for `{}` because building from source is disabled {option}",
-                    package.cyan(),
-                )
-            }
-            Self::NoBinary { package, option } => {
-                let option = match option {
-                    NoBinary::All => "for all packages (i.e., with `--no-binary`)".to_string(),
-                    NoBinary::Packages(_) => {
-                        format!("for `{package}` (i.e., with `--no-binary-package {package}`)")
-                    }
-                    NoBinary::None => unreachable!(),
+                let scope = if *global {
+                    "all packages"
+                } else {
+                    "this package"
                 };
-                write!(
-                    f,
-                    "A source distribution is required for `{}` because using pre-built wheels is disabled {option}",
-                    package.cyan(),
-                )
+                let example = |flag: &str| {
+                    if *global {
+                        flag.to_string()
+                    } else {
+                        format!("{flag} {package}")
+                    }
+                };
+                match restriction {
+                    BuildRestriction::Source => write!(
+                        f,
+                        "Wheels are required for `{}` because building from source is disabled for {scope} (e.g., by `{}`)",
+                        package.cyan(),
+                        example(no_build),
+                    ),
+                    BuildRestriction::Wheel => write!(
+                        f,
+                        "A source distribution is required for `{}` because using pre-built wheels is disabled for {scope} (e.g., by `{}`)",
+                        package.cyan(),
+                        example(no_binary),
+                    ),
+                    BuildRestriction::Both => write!(
+                        f,
+                        "Both source builds and pre-built wheels are disabled for `{}` (e.g., by `{}` and `{}`)",
+                        package.cyan(),
+                        example(no_build),
+                        example(no_binary),
+                    ),
+                }
             }
             Self::LanguageTags {
                 package,

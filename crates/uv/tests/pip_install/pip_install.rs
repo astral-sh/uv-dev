@@ -4383,7 +4383,7 @@ fn install_no_binary_env() {
       cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: A source distribution is required for `a` because using pre-built wheels is disabled for all packages (i.e., with `--no-binary`)
+    hint: A source distribution is required for `a` because using pre-built wheels is disabled for all packages (e.g., by `--no-binary :all:`)
     ");
 
     context.assert_not_installed("a");
@@ -4399,7 +4399,7 @@ fn install_no_binary_env() {
       cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: A source distribution is required for `a` because using pre-built wheels is disabled for `a` (i.e., with `--no-binary-package a`)
+    hint: A source distribution is required for `a` because using pre-built wheels is disabled for this package (e.g., by `--no-binary a`)
     ");
 
     context.assert_not_installed("a");
@@ -4422,7 +4422,7 @@ fn install_no_build_env() {
       cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `a` because building from source is disabled for all packages (i.e., with `--no-build`)
+    hint: Wheels are required for `a` because building from source is disabled for all packages (e.g., by `--only-binary :all:`)
     ");
 
     context.assert_not_installed("a");
@@ -4438,7 +4438,7 @@ fn install_no_build_env() {
       cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `a` because building from source is disabled for `a` (i.e., with `--no-build-package a`)
+    hint: Wheels are required for `a` because building from source is disabled for this package (e.g., by `--only-binary a`)
     ");
 
     context.assert_not_installed("a");
@@ -4504,8 +4504,8 @@ fn install_only_binary_comma_separated() {
     context.assert_command("import anyio").success();
 }
 
-/// Overlapping usage of `--no-binary` and `--only-binary`
-// TODO(zanieb): We should have a better error message here
+/// When both distribution types are disabled, explain the conflict even if the resolver
+/// reports only one reason for rejecting the available versions.
 #[test]
 fn install_only_binary_all_and_no_binary_all() {
     let context = uv_test::test_context!("3.12");
@@ -4527,7 +4527,7 @@ fn install_only_binary_all_and_no_binary_all() {
     error: No solution found when resolving dependencies
       cause: Because all versions of anyio have no usable wheels and you require anyio, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `anyio` because building from source is disabled for all packages (i.e., with `--no-build`)
+    hint: Both source builds and pre-built wheels are disabled for `anyio` (e.g., by `--only-binary :all:` and `--no-binary :all:`)
     "
     );
 
@@ -4689,7 +4689,7 @@ fn only_binary_requirements_txt() {
     error: No solution found when resolving dependencies
       cause: Because django-allauth==0.51.0 has no usable wheels and you require django-allauth==0.51.0, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `django-allauth` because building from source is disabled for `django-allauth` (i.e., with `--no-build-package django-allauth`)
+    hint: Wheels are required for `django-allauth` because building from source is disabled for this package (e.g., by `--only-binary django-allauth`)
     "
     );
 }

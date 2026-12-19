@@ -4963,7 +4963,7 @@ fn no_wheels_no_build() {
       cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `a` because building from source is disabled for `a` (i.e., with `--no-build-package a`)
+    hint: Wheels are required for `a` because building from source is disabled for this package (e.g., by `--only-binary a`)
     ");
 
     context.assert_not_installed("a");
@@ -5055,7 +5055,7 @@ fn only_wheels_no_binary() {
       cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: A source distribution is required for `a` because using pre-built wheels is disabled for `a` (i.e., with `--no-binary-package a`)
+    hint: A source distribution is required for `a` because using pre-built wheels is disabled for this package (e.g., by `--no-binary a`)
     ");
 
     context.assert_not_installed("a");
