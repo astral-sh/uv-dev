@@ -1485,12 +1485,14 @@ impl<'a> LockedDependencyBuilder<'a> {
             .lock
             .root()
             .is_some_and(|root| root.id == expected.package.id);
-        let has_conflicting_selection = expected
-            .lock
-            .conflicts
-            .contains(&package_id.name, ConflictKindRef::Project)
-            || expected.has_local_conflicting_extra(&package_id.name, extras);
-        if !is_group && is_root_package && has_conflicting_selection {
+        if !is_group
+            && is_root_package
+            && (expected
+                .lock
+                .conflicts
+                .contains(&package_id.name, ConflictKindRef::Project)
+                || expected.has_local_conflicting_extra(context, &package_id.name, extras))
+        {
             return false;
         }
 
@@ -2186,20 +2188,30 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
         alternatives
     }
 
-    /// Return whether a selected extra conflicts with another selection on its own package.
+    /// A requested extra selects its base package too. An alternative extra requested only
+    /// by another section cannot compete for that base edge in this section.
     fn has_local_conflicting_extra(
         &self,
+        context: DependencyContext<'_>,
         package: &PackageName,
         extras: &BTreeSet<ExtraName>,
     ) -> bool {
         extras.iter().any(|extra| {
-            let selected = ConflictItem::from((package.clone(), extra.clone()));
-            self.lock.conflicts.iter().any(|conflicts| {
-                conflicts.contains(package, extra)
-                    && conflicts.iter().any(|alternative| {
-                        alternative.package() == package && alternative != &selected
-                    })
-            })
+            self.lock
+                .conflicts
+                .iter()
+                .filter(|conflicts| conflicts.contains(package, extra))
+                .flat_map(ConflictSet::iter)
+                .filter(|item| item.package() == package)
+                .any(|item| match item.kind().as_ref() {
+                    ConflictKindRef::Project | ConflictKindRef::Group(_) => true,
+                    ConflictKindRef::Extra(other) => {
+                        other != extra
+                            && !context
+                                .requested_extra_marker(&self.declarations, package, other)
+                                .is_false()
+                    }
+                })
         })
     }
 
@@ -2341,6 +2353,7 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
                     .root()
                     .is_none_or(|root| root.id != self.package.id)
                     || !self.has_local_conflicting_extra(
+                        context,
                         &dependency.package_id.name,
                         &dependency.extra,
                     ))

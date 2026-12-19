@@ -5598,7 +5598,6 @@ fn pylock_workspace_member_conflict_markers() -> Result<()> {
     wheels = [{ url = "https://files.pythonhosted.org/packages/e9/44/75a9c9421471a6c4805dbf2356f7c181a29c1879239abab1ea2cc8f38b40/sniffio-1.3.1-py3-none-any.whl", upload-time = 2024-02-25T23:20:01Z, size = 10235, hashes = { sha256 = "2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2" } }]
 
     ----- stderr -----
-    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `root==0.1.0` differ; added: member==0.1.0
     Resolved 7 packages in [TIME]
     "#);
 
