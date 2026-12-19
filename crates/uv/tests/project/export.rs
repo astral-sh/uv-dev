@@ -2025,6 +2025,42 @@ fn requirements_txt_dependency_marker() -> Result<()> {
     Ok(())
 }
 
+/// The wildcard at the start of 3.14 gives the upper bound of the excluded minor a trailing
+/// zero. Exporting `>= '3.14.0'` would drop the dependency on 3.14.0rc2 in pip.
+#[cfg(feature = "test-universal")]
+#[test]
+fn requirements_txt_excluded_minor_prerelease() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "leaf ; python_full_version < '3.13' or python_full_version == '3.14.0.*' or python_full_version >= '3.14.1'",
+        ]
+    "#})?;
+    let (filename, wheel) = WheelBuilder::new(&"leaf".parse()?, &"1.0.0".parse()?).build();
+    context
+        .temp_dir
+        .child("wheels")
+        .child(filename)
+        .write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--offline", "--no-index", "--find-links", "wheels"])
+        .args(["--no-header", "--no-annotate", "--no-hashes"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    leaf==1.0.0 ; python_full_version != '3.13.*'
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn requirements_txt_dependency_multiple_markers() -> Result<()> {

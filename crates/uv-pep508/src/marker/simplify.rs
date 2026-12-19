@@ -295,13 +295,16 @@ fn star_range_specifier(range: &Ranges<Version>) -> Option<VersionSpecifier> {
     if let ((Bound::Unbounded, Bound::Excluded(v1)), (Bound::Included(v2), Bound::Unbounded)) =
         (b1, b2)
     {
+        // Equal bounds can be interned as either `3.14` or `3.14.0`. Both spellings
+        // end the same excluded minor, so neither should prevent wildcard simplification.
+        let upper = v2.only_release_trimmed();
         match *v1.only_release_trimmed().release() {
-            [major] if *v2.release() == [major, 1] => {
+            [major] if *upper.release() == [major, 1] => {
                 Some(VersionSpecifier::not_equals_star_version(Version::new([
                     major, 0,
                 ])))
             }
-            [major, minor] if *v2.release() == [major, minor + 1] => {
+            [major, minor] if *upper.release() == [major, minor + 1] => {
                 // Trailing zeros are significant in a wildcard, even though they don't
                 // affect the lower bound of the excluded range.
                 let version = Version::new([major, minor]);
