@@ -106,6 +106,21 @@ impl BatchPrefetcher {
                 .requests
                 .request_package(name, index)?
                 .wait();
+            // After a backtrack the next batch can cover mostly tried releases.
+            // Wait for a distinct choice only if this name is doing network
+            // work. Shifting a fully cached batch could create a cache miss.
+            if let Some(observed) = downloads
+                && observed.observed_any()
+                && self.tried_versions[name].contains(version)
+                && let VersionsResponse::Found(maps) = &*versions_response
+                && let [map] = maps.as_slice()
+                && let Some(source) = map.index()
+                && observed.contains(name, source)
+            {
+                trace!("Deferring prefetch at revisited release {name}=={version}");
+                return Ok(());
+            }
+
             let phase = BatchPrefetchStrategy::Compatible {
                 compatible: current_range.clone(),
                 previous: version.clone(),
