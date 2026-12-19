@@ -78,6 +78,8 @@ pub(super) struct VisitHistory {
     later: IndexMap<LaterVersion<Version>, Visit, FxBuildHasher>,
     promotions: Vec<Slot>,
     pending: VisitCheckpoint,
+    /// Exclusive upper bound on later versions that extended a protected package.
+    protected_end: usize,
 }
 
 impl VisitHistory {
@@ -103,11 +105,18 @@ impl VisitHistory {
             *self.visit_mut(slot) = Visit::Tried;
         }
         self.first.truncate(checkpoint.packages);
-        for (version, _) in self.later.drain(checkpoint.later_versions..) {
-            if version.package_slot < checkpoint.packages {
-                self.first[version.package_slot].count -= 1;
+        let keep = checkpoint.later_versions;
+        if keep < self.protected_end && checkpoint.packages != 0 {
+            for (version, _) in &self.later[keep..self.protected_end] {
+                if version.package_slot < checkpoint.packages {
+                    self.first[version.package_slot].count -= 1;
+                }
             }
         }
+        // Clamping retains an upper bound for older checkpoints, even when
+        // rewinding past several completed splits at once.
+        self.protected_end = self.protected_end.min(keep);
+        self.later.truncate(keep);
     }
 
     fn visit_mut(&mut self, slot: Slot) -> &mut Visit {
@@ -241,6 +250,9 @@ impl CandidateVisit<'_> {
                     visit,
                 );
                 self.history.first[package_slot].count += 1;
+                if package_slot < self.history.pending.packages {
+                    self.history.protected_end = self.history.later.len();
+                }
             }
             Location::Existing(slot, Visit::Tried) if visit == Visit::DependenciesAdded => {
                 self.history.promote(slot);
