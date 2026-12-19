@@ -499,7 +499,7 @@ function replay({events,f},mode,options) {
       }
       const history=tried.get(p)??new Set()
       const n=history.size, previous=last.get(p)??0
-      if([5,10,20].some(k=>n>=k && previous<k) || (n>=20 && n-previous>=20)) {
+      if((!options?.distinct || !history.has(e.v)) && ([5,10,20].some(k=>n>=k && previous<k) || (n>=20 && n-previous>=20))) {
         batches.push(p)
         const frozen={...e,observed:options?.recent?e.recent[options.recent]:e.observed,select,limit:Math.min(n,50)}
         const {sent,tail}=plan({...frozen,mode:pending.has(p)?"stock":mode})
@@ -551,10 +551,10 @@ function evaluate(c,tag,upgrade){
    .filter(p=>plain.solution[p]!==front.solution[p]).map(p=>[p,plain.solution[p],front.solution[p]])
  const stockCache=replay(plain,"stock").keys
  const costsOf=r=>costs.map(k=>Array.isArray(r[k])?r[k].length:r[k])
- const modes=[[plain,"stock"],[plain,"resume"],[front,"stock"],[front,"resume"],[hint,"stock"]]
+ const modes=[[plain,"stock"],[plain,"resume"],[front,"stock"],[front,"resume"],[hint,"stock"],[plain,"stock",true],[front,"stock",true],[front,"resume",true]]
  const network=settings.map(({cache,...opt})=>{
    const options=cache==="cold"?opt:{...opt,primed:stockCache,revalidate:cache==="stale"}
-   const run=([t,mode])=>costsOf(replay(t,mode,options))
+   const run=([t,mode,distinct])=>costsOf(replay(t,mode,{...options,distinct}))
    const [base,...others]=modes.map(run)
    if(delta(run(modes[0]),base))throw Error("A/A mismatch")
    return [base,...others.map(row=>delta(row,base))]
@@ -564,7 +564,9 @@ function evaluate(c,tag,upgrade){
 }
 
 function experiment(cases){
- const rows=Object.entries(cases).flatMap(([tag,c])=>upgrades.map(upgrade=>evaluate(c,tag,upgrade)))
+ return summarize(Object.entries(cases).flatMap(([tag,c])=>upgrades.map(upgrade=>evaluate(c,tag,upgrade))))
+}
+function summarize(rows) {
  const sum={}
  sum.cases=rows.length
  sum.selectedVersionChanges=rows.filter(r=>r.different.length).length
@@ -578,6 +580,9 @@ function experiment(cases){
    const changes=v=>rows.filter(r=>r.network[i][v]).length
    return {setting,defer:changes(1),siblings:changes(4),
      deferBeyondFrontier:rows.filter(r=>String(r.network[i][3])!==String(r.network[i][2])).length,
+     distinct:{requests:agg(vals(5,2)),modeledDrainedMs:agg(vals(5,1))},
+     distinctFrontier:{requests:agg(vals(6,2)),modeledDrainedMs:agg(vals(6,1))},
+     deferBeyondDistinctFrontier:rows.filter(r=>String(r.network[i][7])!==String(r.network[i][6])).length,
      frontier:{requests:agg(vals(2,2)),modeledDrainedMs:agg(vals(2,1)),
        pct:agg(rows.map(r=>{
          const [base,,front]=r.network[i]
