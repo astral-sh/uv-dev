@@ -263,7 +263,7 @@ impl TestClient {
             };
             let client = RegistryClientBuilder::new(base, cache);
             let client = if custom_client {
-                client.with_reqwest_client(reqwest::Client::new())
+                client.with_reqwest_client(uv_reqwest::Client::new())
             } else {
                 client
             };
@@ -399,7 +399,7 @@ impl TestClient {
     async fn run_https<F, Fut>(&self, cert: &TestCertificate, check: F)
     where
         F: FnOnce(
-            Result<reqwest::Response, reqwest_middleware::Error>,
+            Result<uv_reqwest::Response, uv_reqwest_middleware::Error>,
             tokio::task::JoinHandle<Result<()>>,
         ) -> Fut,
         Fut: std::future::Future<Output = ()>,
@@ -419,7 +419,7 @@ impl TestClient {
     async fn run_mtls<F, Fut>(&self, cert: &TestCertificate, check: F)
     where
         F: FnOnce(
-            Result<reqwest::Response, reqwest_middleware::Error>,
+            Result<uv_reqwest::Response, uv_reqwest_middleware::Error>,
             tokio::task::JoinHandle<Result<()>>,
         ) -> Fut,
         Fut: std::future::Future<Output = ()>,
@@ -444,7 +444,7 @@ async fn send_request(
     system_certs: bool,
     cert: Option<&Path>,
     retries: u32,
-) -> Result<reqwest::Response, reqwest_middleware::Error> {
+) -> Result<uv_reqwest::Response, uv_reqwest_middleware::Error> {
     let url = SafeUrl::from_str(&format!("https://{addr}")).unwrap();
     send_request_to_with_cert(&url, system_certs, cert, retries).await
 }
@@ -454,7 +454,7 @@ async fn send_request(
 async fn send_request_to(
     url: &SafeUrl,
     system_certs: bool,
-) -> Result<reqwest::Response, reqwest_middleware::Error> {
+) -> Result<uv_reqwest::Response, uv_reqwest_middleware::Error> {
     send_request_to_with_cert(url, system_certs, None, 3).await
 }
 
@@ -463,7 +463,7 @@ async fn send_request_to_with_cert(
     system_certs: bool,
     cert: Option<&Path>,
     retries: u32,
-) -> Result<reqwest::Response, reqwest_middleware::Error> {
+) -> Result<uv_reqwest::Response, uv_reqwest_middleware::Error> {
     let cache = Cache::temp().unwrap().init().await.unwrap();
     let custom_certificates = if let Some(cert) = cert {
         Some(Certificates::from_file(cert).expect("failed to load certificate file"))
@@ -492,12 +492,13 @@ async fn send_request_to_with_cert(
 }
 
 /// Assert that a request failed with a reqwest error without being retried.
-fn assert_fatal_reqwest_error(res: &Result<reqwest::Response, reqwest_middleware::Error>) {
-    let Some(reqwest_middleware::Error::Middleware(middleware_error)) = res.as_ref().err() else {
+fn assert_fatal_reqwest_error(res: &Result<uv_reqwest::Response, uv_reqwest_middleware::Error>) {
+    let Some(uv_reqwest_middleware::Error::Middleware(middleware_error)) = res.as_ref().err()
+    else {
         panic!("expected middleware error, got: {res:?}");
     };
-    let Some(reqwest_retry::RetryError::Error(reqwest_middleware::Error::Reqwest(_))) =
-        middleware_error.downcast_ref::<reqwest_retry::RetryError>()
+    let Some(uv_reqwest_retry::RetryError::Error(uv_reqwest_middleware::Error::Reqwest(_))) =
+        middleware_error.downcast_ref::<uv_reqwest_retry::RetryError>()
     else {
         panic!("expected fatal reqwest error without retries, got: {middleware_error:?}");
     };
@@ -609,11 +610,11 @@ async fn test_non_certificate_tls_errors_are_retried() -> Result<()> {
     });
 
     let response = send_request(addr, false, None, 3).await;
-    let Err(reqwest_middleware::Error::Middleware(middleware_error)) = response else {
+    let Err(uv_reqwest_middleware::Error::Middleware(middleware_error)) = response else {
         panic!("expected middleware error, got: {response:?}");
     };
-    let Some(reqwest_retry::RetryError::WithRetries { retries, .. }) =
-        middleware_error.downcast_ref::<reqwest_retry::RetryError>()
+    let Some(uv_reqwest_retry::RetryError::WithRetries { retries, .. }) =
+        middleware_error.downcast_ref::<uv_reqwest_retry::RetryError>()
     else {
         panic!("expected retries after a non-certificate TLS error, got: {middleware_error:?}");
     };

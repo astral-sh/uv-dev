@@ -34,6 +34,7 @@ uv-pep508 = { workspace = true }
 uv-pypi-types = { workspace = true }
 uv-preview = { workspace = true }
 uv-python-discovery = { workspace = true }
+uv-reqwest = { workspace = true, features = ["gzip", "rustls", "stream", "system-proxy"] }
 uv-settings = { workspace = true, features = ["schemars"] }
 uv-static = { workspace = true }
 uv-test = { workspace = true }
@@ -52,7 +53,6 @@ itertools = { workspace = true }
 markdown = { version = "1.0.0", default-features = false }
 poloto = { version = "19.1.2", default-features = false, optional = true }
 pretty_assertions = { version = "1.4.1", default-features = false, features = ["std"] }
-reqwest = { workspace = true, features = ["stream"] }
 resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts"], optional = true }
 schemars = { workspace = true }
 serde = { workspace = true }

@@ -8,17 +8,16 @@ use base64::prelude::BASE64_STANDARD;
 use base64::read::DecoderReader;
 use base64::write::EncoderWriter;
 use http::Uri;
-use reqsign::aws::DefaultSigner as AwsDefaultSigner;
-use reqsign::azure::DefaultSigner as AzureDefaultSigner;
-use reqsign::google::DefaultSigner as GcsDefaultSigner;
-use reqwest::Request;
-use reqwest::header::{HeaderValue, InvalidHeaderValue};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use uv_netrc::Netrc;
 use uv_redacted::SafeUrl;
+use uv_reqwest::Request;
+use uv_reqwest::header::{HeaderValue, InvalidHeaderValue};
 use uv_static::EnvVars;
+
+use crate::providers::{AwsDefaultSigner, AzureDefaultSigner, GcsDefaultSigner};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Credentials {
@@ -284,7 +283,7 @@ impl Credentials {
         // Then, attempt to pull the credentials from the headers
         Ok(request
             .headers()
-            .get(reqwest::header::AUTHORIZATION)
+            .get(uv_reqwest::header::AUTHORIZATION)
             .and_then(Self::from_header_value))
     }
 
@@ -377,9 +376,10 @@ impl Credentials {
     ///
     /// Any existing credentials will be overridden.
     fn authenticate(&self, mut request: Request) -> Result<Request, InvalidHeaderValue> {
-        request
-            .headers_mut()
-            .insert(reqwest::header::AUTHORIZATION, Self::to_header_value(self)?);
+        request.headers_mut().insert(
+            uv_reqwest::header::AUTHORIZATION,
+            Self::to_header_value(self)?,
+        );
         Ok(request)
     }
 }
@@ -521,7 +521,7 @@ impl Authentication {
         match self {
             Self::Credentials(credentials) => Ok(credentials.authenticate(request)?),
             Self::AwsSigner(signer) => {
-                // Build an `http::Request` from the `reqwest::Request`.
+                // Build an `http::Request` from the `uv_reqwest::Request`.
                 let uri = Uri::from_str(request.url().as_str())?;
                 let mut http_req = http::Request::builder()
                     .method(request.method().clone())
@@ -553,7 +553,7 @@ impl Authentication {
                 Ok(request)
             }
             Self::GcsSigner(signer) => {
-                // Build an `http::Request` from the `reqwest::Request`.
+                // Build an `http::Request` from the `uv_reqwest::Request`.
                 let uri = Uri::from_str(request.url().as_str())?;
                 let mut http_req = http::Request::builder()
                     .method(request.method().clone())
@@ -585,7 +585,7 @@ impl Authentication {
                 Ok(request)
             }
             Self::AzureSigner(signer) => {
-                // Build an `http::Request` from the `reqwest::Request`.
+                // Build an `http::Request` from the `uv_reqwest::Request`.
                 let uri = Uri::from_str(request.url().as_str())?;
                 let mut http_req = http::Request::builder()
                     .method(request.method().clone())
@@ -631,6 +631,7 @@ mod tests {
     use reqsign::{Context, ProvideCredential};
 
     use super::*;
+    use crate::providers::{AzureEndpointProvider, S3EndpointProvider};
 
     #[derive(Debug)]
     struct EmptyAwsCredentialProvider;
@@ -736,12 +737,12 @@ mod tests {
         auth_url.set_password(Some("password")).unwrap();
         let credentials = Credentials::from_url(&auth_url).unwrap().unwrap();
 
-        let mut request = Request::new(reqwest::Method::GET, url.into_unsafe_url());
+        let mut request = Request::new(uv_reqwest::Method::GET, url.into_unsafe_url());
         request = credentials.authenticate(request).unwrap();
 
         let mut header = request
             .headers()
-            .get(reqwest::header::AUTHORIZATION)
+            .get(uv_reqwest::header::AUTHORIZATION)
             .expect("Authorization header should be set")
             .clone();
         header.set_sensitive(false);
@@ -758,12 +759,12 @@ mod tests {
         auth_url.set_password(Some("password")).unwrap();
         let credentials = Credentials::from_url(&auth_url).unwrap().unwrap();
 
-        let mut request = Request::new(reqwest::Method::GET, url.into_unsafe_url());
+        let mut request = Request::new(uv_reqwest::Method::GET, url.into_unsafe_url());
         request = credentials.authenticate(request).unwrap();
 
         let mut header = request
             .headers()
-            .get(reqwest::header::AUTHORIZATION)
+            .get(uv_reqwest::header::AUTHORIZATION)
             .expect("Authorization header should be set")
             .clone();
         header.set_sensitive(false);
@@ -780,12 +781,12 @@ mod tests {
         auth_url.set_password(Some("password==")).unwrap();
         let credentials = Credentials::from_url(&auth_url).unwrap().unwrap();
 
-        let mut request = Request::new(reqwest::Method::GET, url.into_unsafe_url());
+        let mut request = Request::new(uv_reqwest::Method::GET, url.into_unsafe_url());
         request = credentials.authenticate(request).unwrap();
 
         let mut header = request
             .headers()
-            .get(reqwest::header::AUTHORIZATION)
+            .get(uv_reqwest::header::AUTHORIZATION)
             .expect("Authorization header should be set")
             .clone();
         header.set_sensitive(false);
@@ -796,13 +797,13 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_request_with_azure_signer() {
-        let signer = reqsign::azure::default_signer().with_credential_provider(
+        let signer = AzureEndpointProvider::create_signer().with_credential_provider(
             reqsign::azure::StaticCredentialProvider::new_bearer_token("token"),
         );
         let authentication = Authentication::from(signer);
 
         let request = Request::new(
-            reqwest::Method::GET,
+            uv_reqwest::Method::GET,
             SafeUrl::parse("https://account.blob.core.windows.net/container/blob.whl")
                 .unwrap()
                 .into_unsafe_url(),
@@ -811,7 +812,7 @@ mod tests {
 
         let authorization = request
             .headers()
-            .get(reqwest::header::AUTHORIZATION)
+            .get(uv_reqwest::header::AUTHORIZATION)
             .expect("Authorization header should be set");
         assert_eq!(authorization.to_str().unwrap(), "Bearer token");
         assert!(request.headers().contains_key("x-ms-date"));
@@ -819,12 +820,12 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_request_with_aws_signer_missing_credentials() {
-        let signer = reqsign::aws::default_signer("s3", "us-east-1")
+        let signer = S3EndpointProvider::create_signer()
             .with_credential_provider(EmptyAwsCredentialProvider);
         let authentication = Authentication::from(signer);
 
         let request = Request::new(
-            reqwest::Method::GET,
+            uv_reqwest::Method::GET,
             SafeUrl::parse("https://s3.amazonaws.com/bucket/blob.whl")
                 .unwrap()
                 .into_unsafe_url(),
@@ -839,12 +840,12 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_request_with_azure_signer_missing_credentials() {
-        let signer =
-            reqsign::azure::default_signer().with_credential_provider(EmptyAzureCredentialProvider);
+        let signer = AzureEndpointProvider::create_signer()
+            .with_credential_provider(EmptyAzureCredentialProvider);
         let authentication = Authentication::from(signer);
 
         let request = Request::new(
-            reqwest::Method::GET,
+            uv_reqwest::Method::GET,
             SafeUrl::parse("https://account.blob.core.windows.net/container/blob.whl")
                 .unwrap()
                 .into_unsafe_url(),

@@ -24,14 +24,14 @@ uv-macros = { workspace = true }
 uv-pep440 = { workspace = true }
 uv-platform = { workspace = true }
 uv-redacted = { workspace = true }
+uv-reqwest = { workspace = true, features = ["stream"] }
+uv-reqwest-middleware = { workspace = true }
+uv-reqwest-retry = { workspace = true, features = ["tracing"] }
 uv-static = { workspace = true }
 
 fs-err = { workspace = true, features = ["tokio"] }
 futures = { workspace = true }
 jiff = { workspace = true }
-reqwest = { workspace = true }
-reqwest-middleware = { workspace = true }
-reqwest-retry = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

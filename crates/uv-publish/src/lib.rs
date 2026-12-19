@@ -12,14 +12,6 @@ use std::{fmt, io};
 use fs_err::tokio::File;
 use glob::{GlobError, PatternError, glob};
 use itertools::Itertools;
-use reqwest::header::{
-    ACCEPT, AUTHORIZATION, CONTENT_TYPE, InvalidHeaderValue, LOCATION, ToStrError,
-};
-use reqwest::multipart::{Form, Part};
-use reqwest::{Body, Response, StatusCode};
-use reqwest_middleware::ClientWithMiddleware;
-use reqwest_retry::RetryError;
-use reqwest_retry::policies::ExponentialBackoff;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use tar_codec::{Archive as _, Member, MemberPayload as _, TarArchive};
@@ -28,6 +20,14 @@ use tokio::io::BufReader;
 use tokio::sync::Semaphore;
 use tokio_util::io::ReaderStream;
 use tracing::{Level, debug, enabled, trace, warn};
+use uv_reqwest::header::{
+    ACCEPT, AUTHORIZATION, CONTENT_TYPE, InvalidHeaderValue, LOCATION, ToStrError,
+};
+use uv_reqwest::multipart::{Form, Part};
+use uv_reqwest::{Body, Response, StatusCode};
+use uv_reqwest_middleware::ClientWithMiddleware;
+use uv_reqwest_retry::RetryError;
+use uv_reqwest_retry::policies::ExponentialBackoff;
 
 use uv_auth::{Credentials, CredentialsPrompt, CredentialsPromptError, Realm};
 use uv_cache::{Cache, Refresh};
@@ -177,9 +177,9 @@ fn is_archive_validation_failure(mut error: &(dyn std::error::Error + 'static)) 
 #[derive(Error, Debug)]
 pub enum PublishSendError {
     #[error("Failed to send POST request")]
-    ReqwestMiddleware(#[source] reqwest_middleware::Error),
+    ReqwestMiddleware(#[source] uv_reqwest_middleware::Error),
     #[error("Server returned status code {0}")]
-    StatusNoBody(StatusCode, #[source] reqwest::Error),
+    StatusNoBody(StatusCode, #[source] uv_reqwest::Error),
     #[error("Server returned status code {0}. Server says: {1}")]
     Status(StatusCode, String),
     #[error("Server returned status code {0}. {1}")]
@@ -1417,7 +1417,7 @@ impl PublishSession<'_> {
 
         if status_code.is_success() {
             if enabled!(Level::TRACE) {
-                match response.text().await {
+                match response.text_utf8_lossy().await {
                     Ok(response_content) => {
                         trace!("Response content for {registry}: {response_content}");
                     }
@@ -1491,7 +1491,6 @@ mod tests {
     use async_compression::tokio::write::GzipEncoder;
     use insta::{allow_duplicates, assert_debug_snapshot, assert_snapshot};
     use itertools::Itertools;
-    use reqwest::StatusCode;
     use tar_codec::{ArchiveBuilder as _, EntryMetadata, TarEncoder};
     use tempfile::NamedTempFile;
     use tokio::io::AsyncWriteExt as _;
@@ -1501,6 +1500,7 @@ mod tests {
     use uv_metadata::read_archive_metadata;
     use uv_pypi_types::{HashDigest, Metadata23};
     use uv_redacted::SafeUrl;
+    use uv_reqwest::StatusCode;
 
     use crate::{
         FormMetadata, PublishError, PublishOutcome, PublishPrepareError, PublishSendError,

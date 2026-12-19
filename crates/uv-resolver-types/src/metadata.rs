@@ -1,4 +1,3 @@
-use reqwest::StatusCode;
 use rustc_hash::FxHasher;
 use std::error::Error;
 use std::hash::BuildHasherDefault;
@@ -9,6 +8,7 @@ use uv_distribution_types::{
 };
 use uv_once_map::RegisteredOnceMap;
 use uv_pep440::{Version, VersionSpecifiers};
+use uv_reqwest::StatusCode;
 
 /// Metadata shared between resolution and lockfile validation.
 pub type DistributionMetadataIndex =

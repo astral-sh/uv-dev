@@ -3,8 +3,8 @@ use std::borrow::Cow;
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
 
-use reqwest::Proxy;
 use serde::{Deserialize, Deserializer, Serialize};
+use uv_reqwest::Proxy;
 
 use uv_redacted::SafeUrl;
 use uv_redacted::policy::Raw;
@@ -26,8 +26,8 @@ impl ProxyUrl {
         &self.0
     }
 
-    /// Constructs a [`reqwest::Proxy`] from this [`ProxyUrl`] for the given [`ProxyUrlKind`].
-    pub fn as_proxy(&self, kind: ProxyUrlKind) -> Result<Proxy, reqwest::Error> {
+    /// Constructs a [`uv_reqwest::Proxy`] from this [`ProxyUrl`] for the given [`ProxyUrlKind`].
+    pub fn as_proxy(&self, kind: ProxyUrlKind) -> Result<Proxy, uv_reqwest::Error> {
         match kind {
             ProxyUrlKind::Http => Proxy::http(self.0.as_str()),
             ProxyUrlKind::Https => Proxy::https(self.0.as_str()),

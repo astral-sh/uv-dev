@@ -38,7 +38,7 @@ pub enum Error {
     Client(#[from] uv_client::Error),
     /// An error during an HTTP request, including middleware errors.
     #[error(transparent)]
-    ReqwestMiddleware(#[from] reqwest_middleware::Error),
+    ReqwestMiddleware(#[from] uv_reqwest_middleware::Error),
     /// An error when constructing the URL for an API request.
     #[error("Invalid API URL: {0}")]
     Url(SafeUrl, #[source] SafeUrlError),
@@ -47,7 +47,7 @@ pub enum Error {
     MalformedRecord {
         id: String,
         #[source]
-        err: reqwest_middleware::Error,
+        err: uv_reqwest_middleware::Error,
     },
 }
 
@@ -352,10 +352,10 @@ impl Osv {
                     .send()
                     .await?
                     .error_for_status()
-                    .map_err(reqwest_middleware::Error::Reqwest)?
+                    .map_err(uv_reqwest_middleware::Error::Reqwest)?
                     .json()
                     .await
-                    .map_err(reqwest_middleware::Error::Reqwest)?;
+                    .map_err(uv_reqwest_middleware::Error::Reqwest)?;
 
                 for ((dep, _), batch_result) in
                     pending_batch.iter().zip(batch_response.results.iter())
@@ -440,7 +440,7 @@ impl Osv {
             .raw_client()
             .get(url.as_str())
             .build()
-            .map_err(reqwest_middleware::Error::Reqwest)?;
+            .map_err(uv_reqwest_middleware::Error::Reqwest)?;
 
         let vuln: Vulnerability = self
             .client
@@ -455,7 +455,7 @@ impl Osv {
                 CachedClientError::Client(err) => Error::Client(err),
                 CachedClientError::Callback { err, .. } => Error::MalformedRecord {
                     id: id.to_string(),
-                    err: reqwest_middleware::Error::Reqwest(err),
+                    err: uv_reqwest_middleware::Error::Reqwest(err),
                 },
             })?;
 

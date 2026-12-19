@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-use reqwest::{Response, StatusCode};
 use thiserror::Error;
+use uv_reqwest::{Response, StatusCode};
 
 #[derive(Debug)]
 pub(super) enum Service {
@@ -28,7 +28,7 @@ pub struct HttpStatusError {
     status: StatusCode,
     detail: String,
     #[source]
-    source: Option<reqwest::Error>,
+    source: Option<uv_reqwest::Error>,
 }
 
 impl HttpStatusError {
@@ -39,7 +39,7 @@ impl HttpStatusError {
     ) -> Self {
         let status = response.status();
         let status_error = response.error_for_status_ref().err();
-        let (body, source) = match response.text().await {
+        let (body, source) = match response.text_utf8_lossy().await {
             Ok(body) => (body, status_error),
             Err(err) => (String::new(), Some(err)),
         };
@@ -74,7 +74,7 @@ mod tests {
     #[tokio::test]
     async fn fulcio_rejection_retains_service_diagnostics() -> Result<(), Box<dyn Error>> {
         let response = http::Response::builder()
-            .status(reqwest::StatusCode::FORBIDDEN)
+            .status(uv_reqwest::StatusCode::FORBIDDEN)
             .body("issuer rejected token-secret")?;
         let error =
             HttpStatusError::from_response(Service::Fulcio, response.into(), Some("token-secret"))
@@ -82,10 +82,10 @@ mod tests {
         insta::assert_snapshot!(error, @"Fulcio returned HTTP 403 Forbidden: issuer rejected [REDACTED]");
         let source = error
             .source()
-            .and_then(|source| source.downcast_ref::<reqwest::Error>());
+            .and_then(|source| source.downcast_ref::<uv_reqwest::Error>());
         assert_eq!(
-            source.and_then(reqwest::Error::status),
-            Some(reqwest::StatusCode::FORBIDDEN)
+            source.and_then(uv_reqwest::Error::status),
+            Some(uv_reqwest::StatusCode::FORBIDDEN)
         );
         Ok(())
     }

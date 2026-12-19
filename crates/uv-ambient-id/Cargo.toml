@@ -1,0 +1,33 @@
+[package]
+name = "uv-ambient-id"
+version = "0.0.110"
+authors = ["William Woodruff <william@astral.sh>"]
+edition = { workspace = true }
+rust-version = { workspace = true }
+description = "Detects ambient OIDC credentials in a variety of environments"
+license = { workspace = true }
+homepage = { workspace = true }
+repository = { workspace = true }
+categories = ["security", "authentication", "asynchronous"]
+keywords = ["oidc", "trusted-publishing", "sigstore", "identity"]
+
+[lints]
+workspace = true
+
+[dependencies]
+uv-reqwest = { workspace = true, features = ["json", "gzip", "deflate", "http2", "query"] }
+uv-reqwest-middleware = { workspace = true, features = ["query"] }
+
+secrecy = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+default = ["rustls"]
+rustls = ["uv-reqwest/rustls"]
+native-tls = ["uv-reqwest/native-tls"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }
+wiremock = { workspace = true }

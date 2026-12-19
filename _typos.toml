@@ -16,6 +16,7 @@ extend-ignore-re = [
     "eb1ba5f5",
     "e8208120cae3ba69",
     "github_pat_[0-9a-zA-Z_]+",
+    "(?s)-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
     "LICENSEs",
     "astroid",
 ]

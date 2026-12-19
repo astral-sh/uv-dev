@@ -1127,7 +1127,7 @@ async fn read_url_to_string(
     let text = response
         .error_for_status()
         .map_err(|err| RequirementsTxtParserError::from_reqwest(url.clone(), err))?
-        .text()
+        .text_utf8_lossy()
         .await
         .map_err(|err| RequirementsTxtParserError::from_reqwest(url.clone(), err))?;
     Ok(text)
@@ -1251,7 +1251,7 @@ pub enum RequirementsTxtParserError {
         end: usize,
     },
     #[cfg(feature = "http")]
-    Reqwest(SafeUrl, reqwest_middleware::Error),
+    Reqwest(SafeUrl, uv_reqwest_middleware::Error),
     #[cfg(feature = "http")]
     ClientBuild(SafeUrl, Box<ClientBuildError>),
 }
@@ -1490,11 +1490,11 @@ impl From<io::Error> for RequirementsTxtParserError {
 
 #[cfg(feature = "http")]
 impl RequirementsTxtParserError {
-    fn from_reqwest(url: SafeUrl, err: reqwest::Error) -> Self {
-        Self::Reqwest(url, reqwest_middleware::Error::Reqwest(err))
+    fn from_reqwest(url: SafeUrl, err: uv_reqwest::Error) -> Self {
+        Self::Reqwest(url, uv_reqwest_middleware::Error::Reqwest(err))
     }
 
-    fn from_reqwest_middleware(url: SafeUrl, err: reqwest_middleware::Error) -> Self {
+    fn from_reqwest_middleware(url: SafeUrl, err: uv_reqwest_middleware::Error) -> Self {
         Self::Reqwest(url, err)
     }
 }

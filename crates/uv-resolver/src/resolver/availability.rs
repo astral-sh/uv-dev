@@ -3,7 +3,7 @@ use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::sync::Arc;
 
-use reqwest::StatusCode;
+use uv_reqwest::StatusCode;
 
 use uv_distribution::Error as DistributionError;
 use uv_distribution_types::{Requirement, RequirementSource};

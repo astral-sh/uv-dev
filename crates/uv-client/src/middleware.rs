@@ -2,9 +2,9 @@ use std::fmt::Debug;
 
 use anyhow::anyhow;
 use http::Extensions;
-use reqwest::header::HeaderValue;
-use reqwest::{Request, Response};
-use reqwest_middleware::{Middleware, Next};
+use uv_reqwest::header::HeaderValue;
+use uv_reqwest::{Request, Response};
+use uv_reqwest_middleware::{Middleware, Next};
 
 use uv_auth::AzureEndpointProvider;
 use uv_preview::Preview;
@@ -23,13 +23,13 @@ impl Middleware for StatusCodeMiddleware {
         request: Request,
         extensions: &mut Extensions,
         next: Next<'_>,
-    ) -> reqwest_middleware::Result<Response> {
+    ) -> uv_reqwest_middleware::Result<Response> {
         let response = next.run(request, extensions).await?;
         let status = response.status().as_u16();
         if status >= 600 {
             // Redirect targets can contain credentials in the path or query, so report only the
             // final URL's origin.
-            return Err(reqwest_middleware::Error::Middleware(anyhow!(
+            return Err(uv_reqwest_middleware::Error::Middleware(anyhow!(
                 "Invalid HTTP status code {status} from `{}`",
                 response.url().origin().ascii_serialization()
             )));
@@ -49,7 +49,7 @@ impl Middleware for AzureStorageMiddleware {
         mut request: Request,
         extensions: &mut Extensions,
         next: Next<'_>,
-    ) -> reqwest_middleware::Result<Response> {
+    ) -> uv_reqwest_middleware::Result<Response> {
         if AzureEndpointProvider::is_azure_endpoint(SafeUrl::ref_cast(request.url()), self.preview)?
         {
             // Anonymous requests need 2019-12-12 or later to return a 401
@@ -104,8 +104,8 @@ impl Middleware for OfflineMiddleware {
         req: Request,
         _extensions: &mut Extensions,
         _next: Next<'_>,
-    ) -> reqwest_middleware::Result<Response> {
-        Err(reqwest_middleware::Error::Middleware(
+    ) -> uv_reqwest_middleware::Result<Response> {
+        Err(uv_reqwest_middleware::Error::Middleware(
             OfflineError {
                 url: SafeUrl::from_url(req.url().clone()),
             }

@@ -1,0 +1,293 @@
+[package]
+name = "uv-reqwest"
+version = "0.0.110"
+description = "HTTP client for uv, derived from reqwest"
+keywords = ["http", "request", "client"]
+categories = ["web-programming::http-client", "wasm"]
+repository.workspace = true
+authors = ["Sean McArthur <sean@seanmonstar.com>", "Astral Software Inc. <hey@astral.sh>"]
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+edition = "2021"
+rust-version = "1.85.0"
+autotests = true
+include = [
+    "README.md",
+    "UPSTREAM.md",
+    "Cargo.toml",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "src/**/*.rs"
+]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+targets = ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
+
+[package.metadata.playground]
+features = [
+    "blocking",
+    "cookies",
+    "query",
+    "form",
+    "json",
+    "multipart",
+]
+
+[features]
+default = ["default-tls", "charset", "http2", "system-proxy"]
+
+default-tls = ["rustls"]
+
+http2 = ["dep:h2", "hyper/http2", "hyper-util/http2", "hyper-rustls?/http2"]
+
+rustls = ["__rustls-aws-lc-rs", "dep:rustls-platform-verifier", "__rustls"]
+rustls-no-provider = ["dep:rustls-platform-verifier", "__rustls"]
+
+native-tls = ["__native-tls", "__native-tls-alpn"]
+native-tls-no-alpn = ["__native-tls"]
+native-tls-vendored = ["__native-tls", "native-tls-crate?/vendored", "__native-tls-alpn"]
+native-tls-vendored-no-alpn = ["__native-tls", "native-tls-crate?/vendored"]
+
+blocking = ["dep:futures-channel", "futures-channel?/sink", "dep:futures-util", "futures-util?/io", "futures-util?/sink", "tokio/sync"]
+
+charset = ["dep:encoding_rs", "dep:mime"]
+
+cookies = ["dep:cookie_crate", "dep:cookie_store"]
+
+gzip = ["tower-http/decompression-gzip"]
+brotli = ["tower-http/decompression-br"]
+zstd = ["tower-http/decompression-zstd"]
+deflate = ["tower-http/decompression-deflate"]
+
+query = ["dep:serde", "dep:serde_urlencoded"]
+form = ["dep:serde", "dep:serde_urlencoded"]
+json = ["dep:serde", "dep:serde_json"]
+
+multipart = ["dep:mime_guess", "dep:futures-util"]
+
+hickory-dns = ["dep:hickory-resolver", "dep:once_cell"]
+
+stream = ["tokio/fs", "dep:futures-util", "dep:tokio-util", "dep:wasm-streams"]
+
+socks = []
+
+# Use the system's proxy configuration.
+system-proxy = ["hyper-util/client-proxy-system"]
+
+# Experimental HTTP/3 client.
+http3 = ["rustls", "dep:h3", "dep:h3-quinn", "dep:quinn", "tokio/macros"]
+
+
+# Internal (PRIVATE!) features used to aid testing.
+# Don't rely on these whatsoever. They may disappear at any time.
+
+# Enables common types used for TLS. Useless on its own.
+__tls = ["dep:rustls-pki-types", "tokio/io-util"]
+
+# Enables common rustls code.
+__rustls = ["dep:hyper-rustls", "dep:tokio-rustls", "dep:rustls", "__tls"]
+__rustls-aws-lc-rs = ["hyper-rustls?/aws-lc-rs", "tokio-rustls?/aws-lc-rs", "rustls?/aws-lc-rs", "quinn?/rustls-aws-lc-rs"]
+
+# Enables common native-tls code.
+__native-tls = ["dep:hyper-tls", "dep:native-tls-crate", "__tls", "dep:tokio-native-tls"]
+__native-tls-alpn = ["native-tls-crate?/alpn", "hyper-tls?/alpn"]
+
+[dependencies]
+base64 = { version = "0.23", default-features = false, features = ["std", "simd-unsafe"] }
+http = { version = "1.1", default-features = false, features = ["std"] }
+url = { version = "2.4", default-features = false, features = ["std"] }
+bytes = { version = "1.2", default-features = false, features = ["std"] }
+futures-core = { version = "0.3.28", default-features = false }
+futures-util = { version = "0.3.28", default-features = false, optional = true }
+sync_wrapper = { version = "1.0", default-features = false, features = ["futures"] }
+
+# Optional deps...
+
+serde = { version = "1.0", default-features = false, features = ["std"], optional = true }
+## query/form
+serde_urlencoded = { version = "0.7.1", default-features = false, optional = true }
+## json
+serde_json = { version = "1.0", default-features = false, features = ["std"], optional = true }
+## multipart
+mime_guess = { version = "2.0", default-features = false, optional = true }
+
+[target.'cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))'.dependencies]
+encoding_rs = { version = "0.8", default-features = false, features = ["alloc"], optional = true }
+http-body = { version = "1", default-features = false }
+http-body-util = { version = "0.1.2", default-features = false }
+hyper = { version = "1.1", default-features = false, features = ["http1", "client"] }
+hyper-util = { version = "0.1.12", default-features = false, features = ["http1", "client", "client-legacy", "client-proxy", "tokio"] }
+h2 = { version = "0.4", default-features = false, optional = true }
+log = { version = "0.4.17", default-features = false }
+percent-encoding = { version = "2.3", default-features = false, features = ["std"] }
+tokio = { version = "1.0", default-features = false, features = ["net", "time"] }
+tower = { version = "0.5.2", default-features = false, features = ["retry", "timeout", "util"] }
+tower-service = { version = "0.3", default-features = false }
+tower-http = { version = "0.6.8", default-features = false, features = ["follow-redirect"] }
+pin-project-lite = { version = "0.2.11", default-features = false }
+
+# Optional deps...
+rustls-pki-types = { version = "1.9.0", default-features = false, features = ["std"], optional = true }
+mime = { version = "0.3.16", default-features = false, optional = true }
+
+# native-tls
+hyper-tls = { version = "0.6", default-features = false, optional = true }
+native-tls-crate = { version = "0.2.16", default-features = false, optional = true, package = "native-tls" }
+tokio-native-tls = { version = "0.3.0", default-features = false, optional = true }
+
+# default rustls
+hyper-rustls = { version = "0.27.0", default-features = false, optional = true, features = ["http1", "tls12"] }
+rustls = { version = "0.23.4", optional = true, default-features = false, features = ["std", "tls12"] }
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["tls12"] }
+rustls-platform-verifier = { version = ">=0.6.0, <0.8.0", default-features = false, optional = true }
+
+## cookies
+cookie_crate = { version = "0.18.0", default-features = false, package = "cookie", optional = true }
+cookie_store = { version = "0.22.0", default-features = false, features = ["public_suffix", "serde_json"], optional = true }
+
+## stream
+tokio-util = { version = "0.7.9", default-features = false, features = ["io"], optional = true }
+
+## hickory-dns
+hickory-resolver = { version = "0.26", default-features = false, features = ["tokio", "system-config"], optional = true }
+once_cell = { version = "1.18", default-features = false, features = ["std"], optional = true }
+
+# HTTP/3 experimental support
+h3 = { version = "0.0.8", default-features = false, optional = true }
+h3-quinn = { version = "0.0.10", default-features = false, optional = true }
+quinn = { version = "0.11.1", default-features = false, features = ["runtime-tokio"], optional = true }
+futures-channel = { version = "0.3", default-features = false, features = ["std"], optional = true }
+
+[target.'cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))'.dev-dependencies]
+env_logger = { version = "0.11.10", default-features = false, features = ["auto-color", "humantime", "regex"] }
+hyper = { version = "1.1.0", default-features = false, features = ["http1", "http2", "client", "server"] }
+hyper-util = { version = "0.1.12", default-features = false, features = ["http1", "http2", "client", "client-legacy", "server-auto", "server-graceful", "tokio"] }
+serde = { version = "1.0", default-features = false, features = ["derive", "std"] }
+flate2 = { version = "1.0.13", default-features = false, features = ["rust_backend", "runtime_detection"] }
+brotli_crate = { package = "brotli", version = "8", default-features = false, features = ["std"] }
+zstd_crate = { package = "zstd", version = "0.13", default-features = false, features = ["legacy", "arrays", "zdict_builder"] }
+doc-comment = { version = "0.3", default-features = false }
+tokio = { version = "1.0", default-features = false, features = ["macros", "rt-multi-thread", "test-util"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
+temp-env = { workspace = true }
+futures-util = { version = "0.3.28", default-features = false, features = ["std", "alloc"] }
+
+# wasm
+
+[target.'cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))'.dependencies]
+js-sys = { version = "0.3.77", default-features = false, features = ["std", "unsafe-eval"] }
+wasm-bindgen = { version = "0.2.89", default-features = false, features = ["std"] }
+wasm-bindgen-futures = { version = "0.4.18", default-features = false, features = ["std"] }
+wasm-streams = { version = "0.5", default-features = false, optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))'.dependencies.web-sys]
+version = "0.3.28"
+default-features = false
+features = [
+    "std",
+    "AbortController",
+    "AbortSignal",
+    "Headers",
+    "Request",
+    "RequestInit",
+    "RequestMode",
+    "Response",
+    "Window",
+    "FormData",
+    "Blob",
+    "BlobPropertyBag",
+    "ServiceWorkerGlobalScope",
+    "RequestCredentials",
+    "File",
+    "ReadableStream",
+    "ReferrerPolicy",
+    "RequestCache"
+]
+
+[target.'cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))'.dev-dependencies]
+wasm-bindgen = { version = "0.2.89", default-features = false, features = ["serde-serialize", "std"] }
+wasm-bindgen-test = { version = "0.3.73", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tower = { version = "0.5.2", default-features = false, features = ["limit"] }
+num_cpus = { version = "1.0", default-features = false }
+libc = { version = "0", default-features = false, features = ["std"] }
+
+[[example]]
+name = "blocking"
+path = "examples/blocking.rs"
+required-features = ["blocking"]
+
+[[example]]
+name = "json_dynamic"
+path = "examples/json_dynamic.rs"
+required-features = ["json"]
+
+[[example]]
+name = "json_typed"
+path = "examples/json_typed.rs"
+required-features = ["json"]
+
+[[example]]
+name = "tor_socks"
+path = "examples/tor_socks.rs"
+required-features = ["socks"]
+
+[[example]]
+name = "form"
+path = "examples/form.rs"
+required-features = ["form"]
+
+[[example]]
+name = "simple"
+path = "examples/simple.rs"
+
+[[example]]
+name = "h3_simple"
+path = "examples/h3_simple.rs"
+required-features = ["http3", "rustls"]
+
+[[example]]
+name = "connect_via_lower_priority_tokio_runtime"
+path = "examples/connect_via_lower_priority_tokio_runtime.rs"
+
+[[test]]
+name = "blocking"
+path = "tests/blocking.rs"
+required-features = ["blocking"]
+
+[[test]]
+name = "cookie"
+path = "tests/cookie.rs"
+required-features = ["cookies"]
+
+[[test]]
+name = "gzip"
+path = "tests/gzip.rs"
+required-features = ["gzip", "stream"]
+
+[[test]]
+name = "brotli"
+path = "tests/brotli.rs"
+required-features = ["brotli", "stream"]
+
+[[test]]
+name = "zstd"
+path = "tests/zstd.rs"
+required-features = ["zstd", "stream"]
+
+[[test]]
+name = "deflate"
+path = "tests/deflate.rs"
+required-features = ["deflate", "stream"]
+
+[[test]]
+name = "multipart"
+path = "tests/multipart.rs"
+required-features = ["multipart"]
+
+[lints.rust]
+# Keep the upstream crate’s edition and lint policy independent of uv’s.
+unexpected_cfgs = "warn"

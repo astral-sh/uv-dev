@@ -50,7 +50,7 @@ impl RegistryClient {
                     // Specify identity encoding to get consistent .whl downloading
                     // behavior from servers. ref: https://github.com/pypa/pip/pull/1688
                     "accept-encoding",
-                    reqwest::header::HeaderValue::from_static("identity"),
+                    uv_reqwest::header::HeaderValue::from_static("identity"),
                 )
                 .send()
                 .await

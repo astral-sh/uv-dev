@@ -1146,7 +1146,7 @@ async fn proxy_no_proxy_in_uv_toml() {
     let target_uri = target_server.uri();
     let proxy_uri = proxy_server.uri();
 
-    // `reqwest::NoProxy` matches the host alone, so leave the mock server's port out of
+    // `uv_reqwest::NoProxy` matches the host alone, so leave the mock server's port out of
     // the `no-proxy` entry.
     let target_url = SafeUrl::parse(&target_uri).unwrap();
     let target_host = target_url.host_str().unwrap();

@@ -4,10 +4,10 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use itertools::Itertools;
-use reqwest::{Certificate, Identity};
 use rustls_native_certs::{CertificateResult, load_certs_from_paths};
 use rustls_pki_types::CertificateDer;
 use tracing::{debug, warn};
+use uv_reqwest::{Certificate, Identity};
 use webpki::{Error as WebPkiError, anchor_from_trusted_cert};
 use x509_parser::prelude::{FromDer, X509Certificate};
 
@@ -474,7 +474,7 @@ pub(crate) enum CertificateError {
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
-    Reqwest(reqwest::Error),
+    Reqwest(uv_reqwest::Error),
 }
 
 #[derive(thiserror::Error, Debug)]

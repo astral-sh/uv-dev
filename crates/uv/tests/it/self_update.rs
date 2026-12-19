@@ -2,12 +2,12 @@ use std::{path::PathBuf, process::Command};
 
 use anyhow::Result;
 use assert_fs::prelude::*;
-use axoupdater::{
+use regex::escape;
+use serde_json::json;
+use uv_axoupdater::{
     ReleaseSourceType,
     test::helpers::{RuntestArgs, perform_runtest},
 };
-use regex::escape;
-use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

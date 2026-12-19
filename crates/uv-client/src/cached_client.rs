@@ -5,11 +5,11 @@ use std::time::{Duration, Instant};
 
 use crc32fast::Hasher;
 use futures::FutureExt;
-use reqwest::{Request, Response};
 use rkyv::util::AlignedVec;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tracing::{Instrument, Span, debug, info_span, instrument, trace, warn};
+use uv_reqwest::{Request, Response};
 use zerocopy::byteorder::little_endian::{U32, U64};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
@@ -197,7 +197,7 @@ impl From<Freshness> for CacheControl {
     }
 }
 
-/// Custom caching layer over [`reqwest::Client`].
+/// Custom caching layer over [`uv_reqwest::Client`].
 ///
 /// The implementation takes inspiration from the `http-cache` crate, but adds support for running
 /// an async callback on the response before caching. We use this to e.g. store a
@@ -628,7 +628,7 @@ impl CachedClient {
         // Check for HTTP error status and extract problem details if available
         let retry_count = response
             .extensions()
-            .get::<reqwest_retry::RetryCount>()
+            .get::<uv_reqwest_retry::RetryCount>()
             .map(|retries| retries.value());
 
         if let Err(status_error) = response.error_for_status_ref() {
@@ -699,7 +699,7 @@ impl CachedClient {
 
         let retry_count = response
             .extensions()
-            .get::<reqwest_retry::RetryCount>()
+            .get::<uv_reqwest_retry::RetryCount>()
             .map(|retries| retries.value());
 
         if let Err(status_error) = response.error_for_status_ref() {
@@ -1127,8 +1127,8 @@ mod tests {
 
     /// Build policies with different serialized sizes without depending on wall-clock changes.
     fn policy(vary: &str) -> Result<CachePolicy> {
-        let request = reqwest::Request::new(http::Method::GET, "https://example.com/".parse()?);
-        let response = reqwest::Response::from(
+        let request = uv_reqwest::Request::new(http::Method::GET, "https://example.com/".parse()?);
+        let response = uv_reqwest::Response::from(
             http::Response::builder()
                 .header("cache-control", "public, max-age=3600")
                 .header("vary", vary)
