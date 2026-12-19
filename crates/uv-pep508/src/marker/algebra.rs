@@ -73,6 +73,15 @@ use crate::{
 
 pub(super) mod isop;
 mod platform;
+#[cfg(target_pointer_width = "64")]
+mod python;
+
+#[cfg(target_pointer_width = "64")]
+use python::{INDEX_SHIFT, node_flags};
+#[cfg(not(target_pointer_width = "64"))]
+const INDEX_SHIFT: usize = 3;
+#[cfg(not(target_pointer_width = "64"))]
+use platform::node_flags;
 
 /// The global node interner.
 pub(crate) static INTERNER: LazyLock<Interner> = LazyLock::new(Interner::default);
@@ -201,7 +210,7 @@ impl InternerGuard<'_> {
                     var,
                     children: children.into_boxed(),
                 };
-                let flags = platform::node_flags(&node);
+                let flags = node_flags(&node);
                 let id = NodeId::new(self.shared.nodes.push(node), flags);
                 entry.insert((hash, id));
                 id
@@ -1169,9 +1178,19 @@ impl Node {
 /// An ID representing a reference to a decision node in the [`Interner`].
 ///
 /// Bit zero marks a complemented edge. The next two bits cache properties of the
-/// node for [`platform`].
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// node for [`platform`]. On 64-bit targets, twenty more bits store Python
+/// version intervals on which the node is always true or always false.
+/// This leaves 41 bits to address interned nodes.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct NodeId(usize);
+
+impl std::hash::Hash for NodeId {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // The derived Python masks do not affect hash table iteration order.
+        (((self.0 >> INDEX_SHIFT) << 3) | (self.0 & 7)).hash(state);
+    }
+}
 
 impl NodeId {
     // The terminal node representing `true`, or a trivially `true` node.
@@ -1182,11 +1201,12 @@ impl NodeId {
 
     /// Create an uncomplemented ID for a newly interned node.
     fn new(index: usize, flags: usize) -> Self {
-        Self(((index + 1) << 3) | flags)
+        assert!(index < (usize::MAX >> INDEX_SHIFT));
+        Self(((index + 1) << INDEX_SHIFT) | flags)
     }
 
     fn index(self) -> usize {
-        (self.0 >> 3) - 1
+        (self.0 >> INDEX_SHIFT) - 1
     }
 
     /// Returns `true` if this ID represents a complemented edge.
