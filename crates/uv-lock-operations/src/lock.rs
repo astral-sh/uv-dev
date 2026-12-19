@@ -910,7 +910,7 @@ async fn do_lock(
                 // metadata that cannot be obtained under `--no-build`.
                 return Err(err.into());
             }
-            Err(LockValidationError::Lock(err)) if err.is_dynamic_version_scope() => {
+            Err(LockValidationError::Lock(err)) if err.is_validation_policy_error() => {
                 return Err(err.into());
             }
             Err(LockValidationError::Lock(err)) if err.is_not_pep625() => {
