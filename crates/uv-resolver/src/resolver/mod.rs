@@ -89,6 +89,7 @@ use crate::resolver::requests::{MetadataRequest, MetadataRequests};
 pub(crate) use crate::resolver::requests::{RegisteredMetadata, RegisteredVariantsJson};
 use crate::resolver::requirements::{RequirementContext, RequirementExpander};
 use crate::resolver::system::SystemDependency;
+use crate::resolver::visit_history::VisitHistory;
 pub(crate) use crate::resolver::urls::Urls;
 use crate::universal_marker::UniversalMarker;
 use crate::yanks::AllowedYanks;
@@ -115,6 +116,7 @@ mod requirements;
 mod resolution;
 mod system;
 mod urls;
+mod visit_history;
 
 /// The number of conflicts a package may accumulate before we re-prioritize and backtrack.
 const CONFLICT_THRESHOLD: usize = 5;
@@ -515,7 +517,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         else {
                             // All packages have been assigned, the fork has been successfully resolved
                             if tracing::enabled!(Level::DEBUG) {
-                                state.prefetcher.log_tried_versions();
+                                state
+                                    .visits
+                                    .log_tried_versions(|id| &state.pubgrub.package_store[id]);
                             }
                             debug!(
                                 "{} resolution took {:.3}s",
@@ -614,8 +618,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 // (idempotent due to caching).
                 self.request_package(next_package, source, requests)?;
 
-                let version = if let Some(version) = initial_version {
-                    version
+                let (version, visits) = if let Some(version) = initial_version {
+                    (version, state.visits.get(next_id))
                 } else {
                     let range = state
                         .pubgrub
@@ -704,10 +708,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         }
                     };
 
-                    // Only consider registry packages for prefetch.
-                    if let PackageSource::Registry(index) = source {
-                        state.prefetcher.prefetch_batches(
-                            next_package,
+                    let visits = state.visits.get(next_id);
+                    if let Some(visits) = visits
+                        && let PackageSource::Registry(index) = source
+                        && let Some(batch) =
+                            state.prefetcher.due_batch(next_package, visits.count())
+                    {
+                        state.prefetcher.prefetch_batch(
+                            batch,
                             index,
                             &version,
                             range,
@@ -721,18 +729,12 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         )?;
                     }
 
-                    version
+                    (version, visits)
                 };
-
-                state.prefetcher.version_tried(next_package, &version);
 
                 self.on_progress(next_package, &version);
 
-                if state
-                    .added_dependencies
-                    .get(&next_id)
-                    .is_some_and(|versions| versions.contains(&version))
-                {
+                if visits.is_some_and(|visits| visits.dependencies_added(&version)) {
                     // `dep_incompats` are already in `incompatibilities` so we know there are not satisfied
                     // terms and can add the decision directly.
                     state
@@ -753,6 +755,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     &state.pubgrub,
                 )?;
 
+                state
+                    .visits
+                    .record(next_id, next_package, &version, &forked_deps);
                 match forked_deps {
                     ForkedDependencies::Unavailable(reason) => {
                         // Then here, if we get a reason that we consider unrecoverable, we should
@@ -769,12 +774,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         );
                     }
                     ForkedDependencies::Unforked(dependencies) => {
-                        state
-                            .added_dependencies
-                            .entry(next_id)
-                            .or_default()
-                            .insert(version.clone());
-
                         // Enrich the state with any URLs, etc.
                         state
                             .visit_package_version_dependencies(
@@ -815,12 +814,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         mut forks,
                         diverging_packages,
                     } => {
-                        state
-                            .added_dependencies
-                            .entry(next_id)
-                            .or_default()
-                            .insert(version.clone());
-
                         debug!(
                             "Pre-fork {} took {:.3}s",
                             state.env,
@@ -3018,9 +3011,8 @@ pub(crate) struct ForkState<'index> {
     /// dependencies). These priorities help determine which package to
     /// consider next during resolution.
     priorities: PubGrubPriorities,
-    /// This keeps track of the set of versions for each package that we've
-    /// already visited during resolution. This avoids doing redundant work.
-    added_dependencies: FxHashMap<Id<PubGrubPackage>, FxHashSet<Version>>,
+    /// Versions counted for batch prefetch, including whether their dependencies were added.
+    visits: VisitHistory,
     /// The last range scheduled for prefetch for each undecided package.
     pre_visited: FxHashMap<Id<PubGrubPackage>, Range<Version>>,
     /// The last version selected for each package and range in a specific environment.
@@ -3079,7 +3071,7 @@ impl<'index> ForkState<'index> {
             fork_urls: ForkUrls::default(),
             fork_indexes: ForkIndexes::default(),
             priorities: PubGrubPriorities::default(),
-            added_dependencies: FxHashMap::default(),
+            visits: VisitHistory::default(),
             pre_visited: FxHashMap::default(),
             selected_versions: FxHashMap::default(),
             known_versions: KnownVersions::default(),

@@ -1,22 +1,20 @@
 use std::cmp::min;
 use std::sync::Arc;
 
-use itertools::Itertools;
 use pubgrub::Term;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use tracing::{debug, trace};
-use uv_resolver_types::PackageNodeKind;
 
 use crate::candidate_selector::CandidateSelector;
 use crate::prioritized_distribution::CompatibleDist;
-use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
+use crate::pubgrub::{PubGrubPackage, Range};
 use crate::resolver::requests::{MetadataRequest, MetadataRequests};
+use crate::resolver::visit_history::base_name;
 use crate::version_map::VersionMap;
 use crate::{PythonRequirement, ResolveError, ResolverEnvironment, VersionsResponse};
 use uv_distribution_types::{IndexCapabilities, IndexMetadata};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
-use uv_pep508::MarkerTree;
 
 enum BatchPrefetchStrategy {
     /// Go through the next versions assuming the existing selection and its constraints
@@ -42,10 +40,7 @@ enum BatchPrefetchStrategy {
 /// Note that these all heuristics that could totally prefetch lots of irrelevant versions.
 #[derive(Clone)]
 pub(crate) struct BatchPrefetcher {
-    // Types to determine whether we need to prefetch.
-    tried_versions: FxHashMap<PackageName, FxHashSet<Version>>,
     last_prefetch: FxHashMap<PackageName, usize>,
-    // Types to execute the prefetch.
     prefetch_runner: BatchPrefetcherRunner,
 }
 
@@ -59,10 +54,14 @@ pub(crate) struct BatchPrefetcherRunner {
     requests: MetadataRequests,
 }
 
+pub(super) struct DueBatch<'a> {
+    name: &'a PackageName,
+    num_tried: usize,
+}
+
 impl BatchPrefetcher {
     pub(crate) fn new(capabilities: IndexCapabilities, requests: MetadataRequests) -> Self {
         Self {
-            tried_versions: FxHashMap::default(),
             last_prefetch: FxHashMap::default(),
             prefetch_runner: BatchPrefetcherRunner {
                 capabilities,
@@ -72,9 +71,9 @@ impl BatchPrefetcher {
     }
 
     /// Prefetch a large number of versions if we already unsuccessfully tried many versions.
-    pub(crate) fn prefetch_batches(
+    pub(super) fn prefetch_batch(
         &mut self,
-        next: &PubGrubPackage,
+        batch: DueBatch<'_>,
         index: Option<&IndexMetadata>,
         version: &Version,
         current_range: &Range<Version>,
@@ -83,19 +82,7 @@ impl BatchPrefetcher {
         selector: &CandidateSelector,
         env: &ResolverEnvironment,
     ) -> Result<(), ResolveError> {
-        let PubGrubPackageInner::Package {
-            name,
-            kind: PackageNodeKind::Base,
-            marker: MarkerTree::TRUE,
-        } = &**next
-        else {
-            return Ok(());
-        };
-
-        let (num_tried, do_prefetch) = self.should_prefetch(next);
-        if !do_prefetch {
-            return Ok(());
-        }
+        let DueBatch { name, num_tried } = batch;
         let total_prefetch = min(num_tried, 50);
 
         // This is immediate, we already fetched the version map.
@@ -126,63 +113,22 @@ impl BatchPrefetcher {
         Ok(())
     }
 
-    /// Each time we tried a version for a package, we register that here.
-    pub(crate) fn version_tried(&mut self, package: &PubGrubPackage, version: &Version) {
-        // Only track base packages, no virtual packages from extras.
-        let PubGrubPackageInner::Package {
-            name,
-            kind: PackageNodeKind::Base,
-            marker: MarkerTree::TRUE,
-        } = &**package
-        else {
-            return;
-        };
-        self.tried_versions
-            .entry(name.clone())
-            .or_default()
-            .insert(version.clone());
-    }
-
-    /// After 5, 10, 20, 40 tried versions, prefetch that many versions to start early but not
-    /// too aggressive. Later we schedule the prefetch of 50 versions every 20 versions, this gives
-    /// us a good buffer until we see prefetch again and is high enough to saturate the task pool.
-    fn should_prefetch(&self, next: &PubGrubPackage) -> (usize, bool) {
-        let PubGrubPackageInner::Package {
-            name,
-            kind: PackageNodeKind::Base,
-            marker: MarkerTree::TRUE,
-        } = &**next
-        else {
-            return (0, false);
-        };
-
-        let num_tried = self.tried_versions.get(name).map_or(0, FxHashSet::len);
+    /// Schedule after trying 5, 10, 20, then every 20 distinct releases.
+    pub(super) fn due_batch<'a>(
+        &self,
+        next: &'a PubGrubPackage,
+        num_tried: usize,
+    ) -> Option<DueBatch<'a>> {
+        if num_tried < 5 {
+            return None;
+        }
+        let name = base_name(next)?;
         let previous_prefetch = self.last_prefetch.get(name).copied().unwrap_or_default();
-        let do_prefetch = (num_tried >= 5 && previous_prefetch < 5)
+        let do_prefetch = previous_prefetch < 5
             || (num_tried >= 10 && previous_prefetch < 10)
             || (num_tried >= 20 && previous_prefetch < 20)
             || (num_tried >= 20 && num_tried - previous_prefetch >= 20);
-        (num_tried, do_prefetch)
-    }
-
-    /// Log stats about how many versions we tried.
-    pub(crate) fn log_tried_versions(&self) {
-        let total_versions: usize = self.tried_versions.values().map(FxHashSet::len).sum();
-        let mut tried_versions: Vec<_> = self
-            .tried_versions
-            .iter()
-            .map(|(name, versions)| (name, versions.len()))
-            .collect();
-        tried_versions.sort_by(|(p1, c1), (p2, c2)| {
-            c1.cmp(c2)
-                .reverse()
-                .then(p1.to_string().cmp(&p2.to_string()))
-        });
-        let counts = tried_versions
-            .iter()
-            .map(|(package, count)| format!("{package} {count}"))
-            .join(", ");
-        debug!("Tried {total_versions} versions: {counts}");
+        do_prefetch.then_some(DueBatch { name, num_tried })
     }
 }
 
