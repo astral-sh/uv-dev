@@ -8408,7 +8408,7 @@ fn invalid_metadata_backtrack() -> Result<()> {
     Ok(())
 }
 
-/// Five releases with invalid metadata still count towards the first prefetch batch.
+/// Releases rejected after reading metadata still count towards the first prefetch batch.
 #[tokio::test]
 async fn prefetch_after_unavailable_metadata() -> Result<()> {
     use std::fmt::Write;
@@ -8425,13 +8425,14 @@ async fn prefetch_after_unavailable_metadata() -> Result<()> {
             page,
             "<a href=\"/{file}\" data-core-metadata=\"true\">{file}</a>"
         )?;
-        let invalid = if version >= 3 {
-            "Requires-Dist: >=\n"
-        } else {
-            ""
+        // Python compatibility for release 6 is only available after reading its sidecar.
+        let field = match version {
+            1 | 2 => "",
+            6 => "Requires-Python: >=3.13\n",
+            _ => "Requires-Dist: >=\n",
         };
         let metadata =
-            format!("Metadata-Version: 2.3\nName: ladder\nVersion: {version}\n{invalid}\n");
+            format!("Metadata-Version: 2.3\nName: ladder\nVersion: {version}\n{field}\n");
         Mock::given(method("GET"))
             .and(path(format!("/{file}.metadata")))
             .respond_with(ResponseTemplate::new(200).set_body_raw(metadata, "text/plain"))
