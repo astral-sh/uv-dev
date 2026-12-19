@@ -34971,6 +34971,38 @@ fn inactive_variant_index_pin() -> Result<()> {
     Ok(())
 }
 
+/// Many paths through the shared conditions lead to the same final
+/// comparison. All paths are disjoint because they disagree on `vector`.
+#[test]
+fn lock_validates_sources_with_shared_marker_conditions() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let shared = (0..20)
+        .map(|i| {
+            format!("('cpu-{i:02}-a' in platform_machine or 'cpu-{i:02}-b' in platform_machine)")
+        })
+        .collect::<Vec<_>>()
+        .join(" and ");
+    context.temp_dir.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12,<3.13"
+
+        [tool.uv.sources]
+        example = [
+            {{ path = "first", marker = "{shared} and 'vector' in platform_machine and 'wide' in platform_machine" }},
+            {{ path = "second", marker = "{shared} and 'vector' not in platform_machine" }},
+        ]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_multiple_sources_index_disjoint_markers() -> Result<()> {
