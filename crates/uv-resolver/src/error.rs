@@ -29,7 +29,7 @@ use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::pubgrub::{
     PubGrubHint, PubGrubPackage, PubGrubPackageInner, PubGrubReportFormatter, Range,
-    report_derivation_tree,
+    RootExclusions, report_derivation_tree,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::ConflictingDistributionError;
@@ -533,7 +533,8 @@ impl NoSolutionError {
         .expect("derivation tree should contain at least one external term")
     }
 
-    /// Simplifies the version ranges on any incompatibilities to remove the `[max]` sentinel.
+    /// Remove local version sentinels from reported incompatibilities. Dependency requests
+    /// keep their exact bounds until report formatting so direct requirements can be quoted.
     ///
     /// The `[max]` sentinel is used to represent the maximum local version of a package, to
     /// implement PEP 440 semantics for local version equality. For example, `1.0.0+foo` needs to
@@ -555,7 +556,6 @@ impl NoSolutionError {
                 }
                 External::FromDependencyOf(package1, versions1, package2, versions2) => {
                     let versions1 = versions1.without_local_version_sentinels();
-                    let versions2 = versions2.without_local_version_sentinels();
                     Some(DerivationTree::External(External::FromDependencyOf(
                         package1, versions1, package2, versions2,
                     )))
@@ -732,12 +732,13 @@ impl NoSolutionError {
                     trees.push(&derived.cause1);
                 }
                 DerivationTree::External(External::FromDependencyOf(.., package, version)) => {
-                    if let PubGrubPackageInner::Python(_) = &**package {
-                        if let Some((lower, ..)) = version.bounding_range() {
-                            let lower = LowerBound::new(lower.cloned());
-                            if lower > minimum {
-                                minimum = lower;
-                            }
+                    if let PubGrubPackageInner::Python(_) = &**package
+                        && let Some((lower, ..)) =
+                            version.without_local_version_sentinels().bounding_range()
+                    {
+                        let lower = LowerBound::new(lower.cloned());
+                        if lower > minimum {
+                            minimum = lower;
                         }
                     }
                 }
@@ -772,19 +773,16 @@ impl NoSolutionError {
 
     /// Compute the reduced derivation tree, formatted report string, and hints.
     fn compute_report_and_hints(&self) -> (String, IndexSet<PubGrubHint>) {
-        let formatter = PubGrubReportFormatter {
+        let mut formatter = PubGrubReportFormatter {
             included_versions: &self.included_versions,
             available_versions: &self.available_versions,
             python_requirement: &self.python_requirement,
             workspace_members: &self.workspace_members,
+            root_exclusions: RootExclusions::default(),
             tags: self.tags.as_ref(),
         };
 
-        // Transform the error tree for reporting
-        let mut tree = simplify_derivation_tree_markers(
-            self.error.clone().into_inner(),
-            &self.python_requirement,
-        );
+        let mut tree = prepare_report_tree(self.error.clone().into_inner(), &mut formatter);
         let should_display_tree = std::env::var_os(EnvVars::UV_INTERNAL__SHOW_DERIVATION_TREE)
             .is_some()
             || tracing::enabled!(tracing::Level::TRACE);
@@ -1577,16 +1575,14 @@ fn collapse_redundant_depends_on_no_versions(tree: ErrorTree) -> ErrorTree {
     )
 }
 
-/// Simplifies the markers on pubgrub packages in the given derivation tree
-/// according to the given Python requirement.
+/// Project dependency bounds and markers for display, recording direct requests before
+/// their local version bounds are lost.
 ///
 /// For example, when there's a dependency like `foo ; python_version >= '3.11'` and
 /// `requires-python = '>=3.11'`, this removes the redundant `python_version >= '3.11'` marker from
 /// the error message.
-fn simplify_derivation_tree_markers(
-    tree: ErrorTree,
-    python_requirement: &PythonRequirement,
-) -> ErrorTree {
+fn prepare_report_tree(tree: ErrorTree, formatter: &mut PubGrubReportFormatter<'_>) -> ErrorTree {
+    let python_requirement = formatter.python_requirement;
     map_derivation_tree(
         tree,
         |mut external| {
@@ -1594,9 +1590,19 @@ fn simplify_derivation_tree_markers(
                 External::NotRoot(package, _) | External::NoVersions(package, _) => {
                     package.simplify_markers(python_requirement);
                 }
-                External::FromDependencyOf(package1, _, package2, _) => {
-                    package1.simplify_markers(python_requirement);
-                    package2.simplify_markers(python_requirement);
+                External::FromDependencyOf(package, _, dependency, request) => {
+                    // Workspace members declare their requirements on edges below the root.
+                    if formatter.workspace_members.is_empty()
+                        && matches!(&**package, PubGrubPackageInner::Root(_))
+                        && let Some(name) = dependency.name_no_root()
+                    {
+                        formatter
+                            .root_exclusions
+                            .record(name, request.encoded_versions());
+                    }
+                    *request = request.without_local_version_sentinels();
+                    package.simplify_markers(python_requirement);
+                    dependency.simplify_markers(python_requirement);
                 }
                 External::Custom(package, _, _) => package.simplify_markers(python_requirement),
             }
