@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::iter;
+use std::path::Path;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -19,8 +20,9 @@ use uv_resolver_types::{ConflictMarker, UniversalMarker};
 use uv_workspace::WorkspaceMember;
 
 use super::{
-    Dependency, DependencyContext, DependencySelectionConflict, Lock, LockSatisfactionError,
-    Package, PackageIndex, Source, implicit_constraints_marker, marker_is_unreachable,
+    Dependency, DependencyContext, DependencySelectionConflict, Lock, LockError,
+    LockSatisfactionError, Package, PackageIndex, Source, implicit_constraints_marker,
+    marker_is_unreachable,
 };
 
 /// The union of path markers from workspace members and manifest roots to each locked package's
@@ -96,6 +98,104 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
     pub(super) fn check(&self) -> Option<LockSatisfactionError> {
         self.find_mismatch()
             .or_else(|| self.find_conflicting_selections())
+    }
+
+    /// Recompute reachability for the projected lock because restoring extra selections
+    /// can activate different dependency sections.
+    pub(super) fn for_lock<'other>(self, lock: &'other Lock) -> VersionChecker<'other, 'settings> {
+        VersionChecker::new(
+            lock,
+            self.workspace_members,
+            self.dependency_metadata,
+            self.constraints,
+            self.modifiers,
+        )
+    }
+
+    /// Project a regular lock into the format used by metadata-free validation.
+    ///
+    /// Regular locks drop incoming selections of registry extras with no resolved dependencies.
+    /// Use the saved declarations only to recover selections on matching locked edges. The
+    /// validator reads current requirements independently, so it can detect changed selections.
+    pub(super) fn project_without_package_metadata(&self, root: &Path) -> Result<Lock, LockError> {
+        let mut projected = self.lock.clone().without_package_metadata();
+        for (index, package) in self.lock.packages.iter().enumerate() {
+            if !package.has_metadata() {
+                continue;
+            }
+            let prepare = |context, requirements: &[Requirement]| {
+                let mut requirements = Lock::preprocess_requirements(
+                    &package.id.name,
+                    package.version(),
+                    requirements,
+                    context,
+                    &self.modifiers,
+                );
+                requirements.retain(|requirement| !requirement.extras.is_empty());
+                requirements
+            };
+            let index = PackageIndex(index);
+            let requirements = prepare(
+                DependencyContext::Production,
+                &package.metadata.requires_dist,
+            );
+            for context in package.requires_dist_contexts() {
+                self.restore_registry_extras(&mut projected, root, index, context, &requirements)?;
+            }
+            for (group, requirements) in &package.metadata.dependency_groups {
+                let context = DependencyContext::Group(group);
+                let requirements = prepare(context, requirements);
+                self.restore_registry_extras(&mut projected, root, index, context, &requirements)?;
+            }
+        }
+        Ok(projected)
+    }
+
+    fn restore_registry_extras(
+        &self,
+        projected: &mut Lock,
+        root: &Path,
+        index: PackageIndex,
+        context: DependencyContext<'lock>,
+        requirements: &[Requirement],
+    ) -> Result<(), LockError> {
+        if requirements.is_empty() {
+            return Ok(());
+        }
+        let dependencies = context.dependencies(self.lock.package(index));
+        for (position, edge) in dependencies.iter().enumerate() {
+            let selections = context.omitted_registry_extras(
+                self.lock.package(edge.index),
+                requirements,
+                root,
+            )?;
+            if selections.is_empty() {
+                continue;
+            }
+
+            // Locked markers omit conditions guaranteed by the parent. Restore a
+            // selection only when the request and edge cover the same environments.
+            let Some(parent) = self.reachability().get(&(index, context)) else {
+                continue;
+            };
+            let parent = parent
+                .without_extras()
+                .and(self.lock.requires_python.to_marker_tree());
+            let actual = parent.and(edge.complexified_marker.pep508());
+            for (extra, marker) in selections {
+                if actual.is_false() || actual != parent.and(marker) {
+                    continue;
+                }
+                context.dependencies_mut(&mut projected.packages[index.0])[position]
+                    .extra
+                    .insert(extra.clone());
+                projected.packages[edge.index.0]
+                    .optional_dependencies
+                    .entry(extra.clone())
+                    .or_default();
+            }
+        }
+        Ok(())
     }
 
     fn find_mismatch(&self) -> Option<LockSatisfactionError> {
