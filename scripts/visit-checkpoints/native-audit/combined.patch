@@ -1,0 +1,249 @@
+diff --git a/crates/uv-resolver/src/resolver/mod.rs b/crates/uv-resolver/src/resolver/mod.rs
+--- a/crates/uv-resolver/src/resolver/mod.rs
++++ b/crates/uv-resolver/src/resolver/mod.rs
+@@ -364,6 +364,10 @@
+ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackages> {
+     #[instrument(skip_all)]
+     fn solve(self: Arc<Self>, requests: &MetadataRequests) -> Result<ResolverOutput, ResolveError> {
++        audit_event(format_args!("begin\tcombined"));
++        let mut audit = AuditEnd("error");
++        let mut audit_versions = FxHashMap::<Version, usize>::default();
++        let mut audit_ranges = FxHashMap::<Range<Version>, usize>::default();
+         debug!(
+             "Solving with installed Python version: {}",
+             self.python_requirement.exact()
+@@ -446,7 +450,10 @@
+ 
+         let mut history = VisitHistory::default();
+         let mut selected_versions = FxHashMap::<_, (Range<Version>, Version)>::default();
++        audit_event(format_args!("roots\t{}", forked_states.len()));
+         'FORK: while let Some(fork) = forked_states.pop() {
++            let remaining = forked_states.len();
++            audit_event(format_args!("enter\t{remaining}"));
+             // Choices apply only within one environment. Keep the allocation
+             // unless recent forks used less than a quarter of its capacity.
+             if selected_versions.capacity() > 4 * selected_versions.len() {
+@@ -459,6 +466,7 @@
+                 forked_states.last().map(|next| next.state.visit_checkpoint),
+             );
+             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
++            audit_event(format_args!("env\t{:?}", state.env.end_user_fork_display().map(|s| s.to_string())));
+             if let Some(split) = state.env.end_user_fork_display() {
+                 let requires_python = state.python_requirement.target();
+                 debug!("Solving {split} (requires-python: {requires_python:?})");
+@@ -592,6 +600,7 @@
+                             }
+                             resolution.trace_resolution();
+                             resolutions.push(resolution)?;
++                            audit_event(format_args!("exit\t{}", forked_states.len() - remaining));
+                             continue 'FORK;
+                         };
+                         trace!(
+@@ -632,7 +641,12 @@
+                 // (idempotent due to caching).
+                 self.request_package(next_package, source, requests)?;
+ 
++                let name = next_package.name_no_root().map_or("-", |n| n.as_ref());
++                let base = matches!(&**next_package, PubGrubPackageInner::Package { kind: PackageNodeKind::Base, marker: MarkerTree::TRUE, .. });
++                let origin = match source { PackageSource::Url(_) => "url", PackageSource::Registry(None) => "implicit", PackageSource::Registry(Some(_)) => "index" };
++                audit_event(format_args!("query\t{next_id:?}\t{name}\t{base}\t{origin}"));
+                 let visit = if let Some(version) = initial_version {
++                    audit_event(format_args!("initial"));
+                     history.entry(next_id, version)
+                 } else {
+                     let range = state
+@@ -648,6 +662,8 @@
+                     // Within a fixed resolver environment, an implicit registry candidate is
+                     // stable for a given range and pre-release policy. Avoid repeating candidate
+                     // selection when PubGrub revisits an identical decision after backtracking.
++                    let rid = audit_ranges.len();
++                    let rid = *audit_ranges.entry(range.clone()).or_insert(rid);
+                     let cache_selected_version = match source {
+                         PackageSource::Registry(None) => true,
+                         PackageSource::Url(_) | PackageSource::Registry(Some(_)) => false,
+@@ -656,9 +672,12 @@
+                         && let Some((selected_range, version)) = selected_versions.get(&next_id)
+                         && selected_range == range
+                     {
++                        audit_event(format_args!("hit\t{rid}"));
+                         Some(ResolverVersion::Unforked(version.clone()))
+                     } else {
++                        audit_event(format_args!("search\t{rid}"));
+                         let decision = self.choose_version(
++                            &mut audit_versions,
+                             next_package,
+                             next_id,
+                             source,
+@@ -683,6 +702,7 @@
+ 
+                     // Pick the next compatible version.
+                     let Some(version) = decision else {
++                            audit_event(format_args!("empty"));
+                         debug!("No compatible version found for: {next_package}");
+ 
+                         if let PubGrubPackageInner::Package { name, .. } = &**next_package {
+@@ -704,15 +724,18 @@
+                     let version = match version {
+                         ResolverVersion::Unforked(version) => version,
+                         ResolverVersion::Forked(forks) => {
++                            audit_event(format_args!("version-fork"));
+                             incompatibility_arena = state.pubgrub.take_incompatibility_arena();
+                             forked_states.extend(Self::version_forks_to_fork_states(
+                                 state,
+                                 history.checkpoint(),
+                                 forks,
+                             ));
++                            audit_event(format_args!("exit\t{}", forked_states.len() - remaining));
+                             continue 'FORK;
+                         }
+                         ResolverVersion::Unavailable(version, reason) => {
++                            audit_version(&mut audit_versions, "rejected", &version);
+                             state.add_unavailable_version(
+                                 version,
+                                 reason,
+@@ -746,9 +769,11 @@
+                     visit
+                 };
+ 
++                audit_version(&mut audit_versions, "attempt", visit.version());
+                 self.on_progress(next_package, visit.version());
+ 
+                 if visit.dependencies_added() {
++                    audit_event(format_args!("outcome\treplay"));
+                     // `dep_incompats` are already in `incompatibilities` so we know there are not satisfied
+                     // terms and can add the decision directly.
+                     state
+@@ -770,6 +795,13 @@
+                 )?;
+ 
+                 let version = visit.record(next_package, &forked_deps);
++                let outcome = match &forked_deps {
++                    ForkedDependencies::Unforked(_) => "added",
++                    ForkedDependencies::Forked { .. } => "split",
++                    ForkedDependencies::Unavailable(_) => "unavailable",
++                    ForkedDependencies::RequiresPython(_) => "python",
++                };
++                audit_event(format_args!("outcome\t{outcome}"));
+                 match forked_deps {
+                     ForkedDependencies::Unavailable(reason) => {
+                         // Then here, if we get a reason that we consider unrecoverable, we should
+@@ -866,6 +898,7 @@
+                             forks,
+                             &diverging_packages,
+                         ));
++                        audit_event(format_args!("exit\t{}", forked_states.len() - remaining));
+                         continue 'FORK;
+                     }
+                     ForkedDependencies::RequiresPython(requires_python) => {
+@@ -907,6 +940,7 @@
+                                     history.checkpoint(),
+                                     forks,
+                                 ));
++                                audit_event(format_args!("exit\t{}", forked_states.len() - remaining));
+                                 continue 'FORK;
+                             }
+                         }
+@@ -935,7 +969,7 @@
+                 resolutions.num_forks()
+             );
+         }
+-        resolutions.finish(
++        let result = resolutions.finish(
+             self.requirements.clone(),
+             self.constraints.clone(),
+             self.modifiers.clone(),
+@@ -943,7 +977,9 @@
+             &self.conflicts,
+             self.selector.resolution_strategy(),
+             self.options.clone(),
+-        )
++        );
++        if result.is_ok() { audit.0 = "ok"; }
++        result
+     }
+ 
+     /// Queue dependency forks against one immutable checkpoint.
+@@ -999,6 +1035,11 @@
+         incompatibility_arena: IncompatibilityArena<UvDependencyProvider>,
+         requests: &MetadataRequests,
+     ) -> Result<ForkState<'index>, ResolveError> {
++        if Rc::strong_count(&pending.state) > 1 {
++            audit_event(format_args!("clone\t0\t0\t0"));
++        } else {
++            audit_event(format_args!("move"));
++        }
+         let mut state = Rc::unwrap_or_clone(pending.state);
+         state
+             .pubgrub
+@@ -1195,6 +1236,7 @@
+     #[cfg_attr(feature = "tracing-durations-export", instrument(skip_all, fields(%package)))]
+     fn choose_version<'index>(
+         &self,
++        audit_versions: &mut FxHashMap<Version, usize>,
+         package: &PubGrubPackage,
+         id: Id<PubGrubPackage>,
+         source: PackageSource<'_>,
+@@ -1243,6 +1285,7 @@
+                     requests,
+                 ),
+                 PackageSource::Registry(index) => self.choose_version_registry(
++                    audit_versions,
+                     package,
+                     id,
+                     name,
+@@ -1420,6 +1463,7 @@
+     /// if there is no version in this range.
+     fn choose_version_registry<'index>(
+         &self,
++        audit_versions: &mut FxHashMap<Version, usize>,
+         package: &PubGrubPackage,
+         id: Id<PubGrubPackage>,
+         name: &PackageName,
+@@ -1482,6 +1526,7 @@
+             return Ok(None);
+         };
+ 
++        audit_version(audit_versions, "registry-pick", candidate.version());
+         // Select a variant only for a specific environment and an installable candidate.
+         // TODO(konsti): Check variant compatibility before reusing an installed candidate.
+         let variant = if env.marker_environment().is_some()
+@@ -3246,6 +3291,7 @@
+         // Conflict tracking: If the version was rejected due to its dependencies, record culprit
+         // and affected.
+         if let Some(incompatibility) = conflict {
++            audit_event(format_args!("direct"));
+             self.record_conflict(for_package, Some(for_version), &incompatibility);
+         }
+     }
+@@ -4401,3 +4447,20 @@
+         assert_eq!(widen_to_gap(&version, Some(&[])), Range::singleton(version));
+     }
+ }
++
++fn audit_event(event: std::fmt::Arguments<'_>) {
++    eprintln!("\nUV_HISTORY\t{}\t{:?}\t{event}", std::process::id(), std::thread::current().id());
++}
++
++struct AuditEnd(&'static str);
++impl Drop for AuditEnd {
++    fn drop(&mut self) {
++        audit_event(format_args!("end\t{}", self.0));
++    }
++}
++
++fn audit_version(table: &mut FxHashMap<Version, usize>, tag: &str, version: &Version) {
++    let next = table.len();
++    let id = *table.entry(version.clone()).or_insert(next);
++    audit_event(format_args!("{tag}\t{id}\t{version}"));
++}
+diff --git a/crates/uv-resolver/src/resolver/batch_prefetch.rs b/crates/uv-resolver/src/resolver/batch_prefetch.rs
+--- a/crates/uv-resolver/src/resolver/batch_prefetch.rs
++++ b/crates/uv-resolver/src/resolver/batch_prefetch.rs
+@@ -83,6 +83,7 @@
+         env: &ResolverEnvironment,
+     ) -> Result<(), ResolveError> {
+         let DueBatch { name, num_tried } = batch;
++        super::audit_event(format_args!("batch\t{name}\t{num_tried}"));
+         let total_prefetch = min(num_tried, 50);
+ 
+         // This is immediate, we already fetched the version map.

@@ -1,0 +1,35 @@
+diff --git a/src/internal/core.rs b/src/internal/core.rs
+--- a/src/internal/core.rs
++++ b/src/internal/core.rs
+@@ -363,6 +363,7 @@
+                 }
+             }
+             if let Some(incompat_id) = conflict_id {
++                audit_event(format_args!("propagation"));
+                 let (package_almost, root_cause) = self
+                     .conflict_resolution(incompat_id, &mut satisfier_causes)
+                     .map_err(|terminal_incompat_id| {
+@@ -473,6 +474,7 @@
+         incompat_changed: bool,
+         decision_level: DecisionLevel,
+     ) {
++        audit_event(format_args!("auto\t{}\t{}", self.partial_solution.current_decision_level().get(), decision_level.get()));
+         self.partial_solution.backtrack(decision_level);
+         if incompat_changed {
+             self.merge_incompatibility(incompat);
+@@ -489,6 +491,7 @@
+     pub fn backtrack_package(&mut self, package: Id<DP::P>) -> Option<u32> {
+         let base_decision_level = self.partial_solution.current_decision_level();
+         let new_decision_level = self.partial_solution.backtrack_package(package).ok()?;
++        audit_event(format_args!("manual\t{}\t{}", base_decision_level.get(), new_decision_level.get()));
+         Some(base_decision_level.get() - new_decision_level.get())
+     }
+ 
+@@ -876,3 +879,7 @@
+         assert!(outer.unit_propagation(outer.root_package).is_ok());
+     }
+ }
++
++fn audit_event(event: std::fmt::Arguments<'_>) {
++    eprintln!("\nUV_HISTORY\t{}\t{:?}\t{event}", std::process::id(), std::thread::current().id());
++}

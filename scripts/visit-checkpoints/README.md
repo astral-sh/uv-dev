@@ -2,6 +2,8 @@
 
 **No verified elapsed-time win.** The [uv-only experiment](https://github.com/astral-sh/uv-dev/compare/3f339bd8176a51e7cc1d810b81a0dac46e79b722...7bde63506ff21ad4eb187bb3e63fed65d110d119) reduces work needed to *remember* a search. Its model tests reproduce stock’s candidate choices, replay decisions and prefetch schedule. The native build, correctness suite and cold/warm timings are unexecuted. Grader v1 status is ungraded. No PR.
 
+The [native diagnostic](native-audit/) records real split points and measures the histories stock actually clones. It compares decision traces and checks every copy count against a reconstruction. Its reader has synthetic tests. The instrumented Rust build remains unexecuted.
+
 ## What can a child fork actually reuse?
 
 Stock clones three histories. It immediately clears one. The other two hold many of the same version keys.
