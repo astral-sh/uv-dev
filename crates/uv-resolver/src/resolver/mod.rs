@@ -2350,23 +2350,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         .done(dist.distribution_id(), Arc::new(metadata));
                 }
                 Some(Response::Dist { dist, metadata }) => {
-                    let dist_kind = match dist {
-                        Dist::Built(_) => "built",
-                        Dist::Source(_) => "source",
-                    };
-                    trace!("Received {dist_kind} distribution metadata for: {dist}");
-                    if let MetadataResponse::Unavailable(reason) = &metadata {
-                        let message = UnavailableVersion::from(reason).singular_message();
-                        if let Some(err) = reason.source() {
-                            // Show the detailed error for metadata parse errors.
-                            warn!("`{dist}` {message}: {err}");
-                        } else {
-                            warn!("`{dist}` {message}");
-                        }
-                    }
-                    self.index
-                        .distributions()
-                        .done(dist.distribution_id(), Arc::new(metadata));
+                    self.publish_dist_metadata(&dist, Arc::new(metadata));
                 }
                 Some(Response::VariantsJson {
                     variants_json,
@@ -2382,6 +2366,85 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         }
 
         Ok::<(), ResolveError>(())
+    }
+
+    fn publish_dist_metadata(&self, dist: &Dist, metadata: Arc<MetadataResponse>) {
+        let dist_kind = match dist {
+            Dist::Built(_) => "built",
+            Dist::Source(_) => "source",
+        };
+        trace!("Received {dist_kind} distribution metadata for: {dist}");
+        if let MetadataResponse::Unavailable(reason) = &*metadata {
+            let message = UnavailableVersion::from(reason).singular_message();
+            if let Some(err) = reason.source() {
+                // Show the detailed error for metadata parse errors.
+                warn!("`{dist}` {message}: {err}");
+            } else {
+                warn!("`{dist}` {message}");
+            }
+        }
+        self.index
+            .distributions()
+            .done(dist.distribution_id(), metadata);
+    }
+
+    /// Fetch at most three alternatives to a release with a mismatched dependency.
+    async fn predict_alternatives(
+        &self,
+        provider: &impl ResolverProvider,
+        lookahead: &Lookahead,
+        dist: &Dist,
+        range: &Ranges<Version>,
+        versions: &VersionsResponse,
+        python_requirement: &PythonRequirement,
+    ) {
+        const LIMIT: usize = 3;
+
+        let VersionsResponse::Found(maps) = versions else {
+            return;
+        };
+        let [map] = maps.as_slice() else {
+            return;
+        };
+        let name = dist.name();
+        let highest = self
+            .selector
+            .use_highest_version(name, &ResolverEnvironment::universal(vec![]));
+        let Some(mut previous) = dist.version().cloned() else {
+            return;
+        };
+        for step in 1..=LIMIT {
+            if !provider.may_predict_metadata() {
+                break;
+            }
+            let after = if highest {
+                Ranges::strictly_lower_than(previous)
+            } else {
+                Ranges::strictly_higher_than(previous)
+            };
+            let Some((version, prediction)) = batch_prefetch::next_prediction(
+                map,
+                [after.intersection(range)],
+                python_requirement,
+                highest,
+            ) else {
+                break;
+            };
+            if self
+                .index
+                .distributions()
+                .get_registered(prediction.distribution_id())
+                .is_some()
+                || !self.hasher.allows_package(name, &version)
+                || !lookahead
+                    .predict(provider, prediction, step < LIMIT)
+                    .boxed_local()
+                    .await
+            {
+                break;
+            }
+            previous = version;
+        }
     }
 
     #[instrument(skip_all, fields(%request))]
@@ -2560,6 +2623,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
             // Pre-fetch the package and distribution metadata.
             Request::Prefetch(package_name, range, python_requirement) => {
+                let timer = lookahead.listing_timer();
                 // Wait for the package metadata to become available.
                 let versions_response = self
                     .index
@@ -2568,6 +2632,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     .ok_or_else(|| ResolveError::UnregisteredTask(package_name.to_string()))?
                     .wait()
                     .await;
+                if let Some(start) = timer {
+                    lookahead.waited(start);
+                }
 
                 let version_map = match *versions_response {
                     VersionsResponse::Found(ref version_map) => version_map,
@@ -2688,6 +2755,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     return Ok(None);
                 }
 
+                lookahead.observe(&package_name, candidate.version(), &range);
+
                 // Emit a request to fetch the metadata for this version.
                 let dist = dist.for_resolution();
                 if self.index.distributions().register(dist.distribution_id()) {
@@ -2702,7 +2771,33 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                     let response = match dist {
                         ResolvedDist::Installable { dist, .. } => {
+                            let start = Instant::now();
                             let metadata = lookahead.get(provider, &dist).boxed_local().await?;
+                            if lookahead.waited(start)
+                                && matches!(&*dist, Dist::Built(BuiltDist::Registry(_)))
+                            {
+                                // Unblock the solver before spending time on speculation.
+                                // The request stream keeps servicing other requests while
+                                // this future waits for a private prediction.
+                                let metadata = Arc::new(metadata);
+                                self.publish_dist_metadata(&dist, metadata.clone());
+                                if let MetadataResponse::Found(archive) = &*metadata
+                                    && provider.may_predict_metadata()
+                                    && lookahead.mismatch(&archive.metadata.requires_dist)
+                                {
+                                    self.predict_alternatives(
+                                        provider,
+                                        lookahead,
+                                        &dist,
+                                        &range,
+                                        &versions_response,
+                                        &python_requirement,
+                                    )
+                                    .boxed_local()
+                                    .await;
+                                }
+                                return Ok(None);
+                            }
 
                             Response::Dist {
                                 dist: (*dist).clone(),

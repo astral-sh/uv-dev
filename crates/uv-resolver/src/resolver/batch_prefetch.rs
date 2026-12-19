@@ -248,45 +248,13 @@ impl BatchPrefetcherRunner {
             Some(Term::Negative(root)) => after.difference(root),
             None => after,
         });
-        for range in compatible.chain(fallback) {
-            if range.bounding_range().is_none() {
-                continue;
-            }
-            let mut candidates = map.iter(&range);
-            // Bound speculative search even on fragmented ranges.
-            for _ in 0..8 {
-                let next = if highest {
-                    candidates.next_back()
-                } else {
-                    candidates.next()
-                };
-                let Some((version, handle)) = next else {
-                    break;
-                };
-                if version.any_prerelease() || !range.contains(version) {
-                    continue;
-                }
-                let prioritized = handle.for_prediction(version)?;
-                let dist = prioritized.get()?;
-                let CompatibleDist::CompatibleWheel { wheel, .. } = &dist else {
-                    return None;
-                };
-                if wheel.filename.variant().is_some()
-                    || wheel.file.dist_info_metadata.as_ref()?.is_empty()
-                    || wheel.file.hashes.is_empty()
-                    || !satisfies_python(&dist, python_requirement)
-                    || !matches!(
-                        wheel.file.location.to_url().ok()?.scheme(),
-                        "http" | "https"
-                    )
-                {
-                    return None;
-                }
-                let prediction = Dist::Built(BuiltDist::Registry(prioritized.built_dist()?));
-                return self.requests.predict(prediction).then(|| version.clone());
-            }
-        }
-        None
+        let (version, prediction) = next_prediction(
+            map,
+            compatible.chain(fallback),
+            python_requirement,
+            highest,
+        )?;
+        self.requests.predict(prediction).then_some(version)
     }
 
     /// Given that the conditions for prefetching are met, find the versions to prefetch and
@@ -416,6 +384,53 @@ impl BatchPrefetcherRunner {
 
         Ok(trigger)
     }
+}
+
+pub(super) fn next_prediction(
+    map: &VersionMap,
+    ranges: impl IntoIterator<Item = Range<Version>>,
+    python_requirement: &PythonRequirement,
+    highest: bool,
+) -> Option<(Version, Dist)> {
+    for range in ranges {
+        if range.bounding_range().is_none() {
+            continue;
+        }
+        let mut candidates = map.iter(&range);
+        // Bound speculative search even on fragmented ranges.
+        for _ in 0..8 {
+            let next = if highest {
+                candidates.next_back()
+            } else {
+                candidates.next()
+            };
+            let Some((version, handle)) = next else {
+                break;
+            };
+            if version.any_prerelease() || !range.contains(version) {
+                continue;
+            }
+            let prioritized = handle.for_prediction(version)?;
+            let dist = prioritized.get()?;
+            let CompatibleDist::CompatibleWheel { wheel, .. } = &dist else {
+                return None;
+            };
+            if wheel.filename.variant().is_some()
+                || wheel.file.dist_info_metadata.as_ref()?.is_empty()
+                || wheel.file.hashes.is_empty()
+                || !satisfies_python(&dist, python_requirement)
+                || !matches!(
+                    wheel.file.location.to_url().ok()?.scheme(),
+                    "http" | "https"
+                )
+            {
+                return None;
+            }
+            let prediction = Dist::Built(BuiltDist::Registry(prioritized.built_dist()?));
+            return Some((version.clone(), prediction));
+        }
+    }
+    None
 }
 
 fn satisfies_python(dist: &CompatibleDist, python_requirement: &PythonRequirement) -> bool {
