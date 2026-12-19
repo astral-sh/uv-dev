@@ -1,0 +1,187 @@
+diff --git a/src/internal/core.rs b/src/internal/core.rs
+--- a/src/internal/core.rs
++++ b/src/internal/core.rs
+@@ -315,6 +315,9 @@
+         package: Id<DP::P>,
+     ) -> Result<impl IntoIterator<Item = (Id<DP::P>, ConflictId<DP>)> + use<DP>, NoSolutionError<DP>>
+     {
++        // Keep scans of short lists from evicting a repeatedly visited long list.
++        const MIN_PREFIX_LEN: usize = 16;
++
+         let mut satisfier_causes = SmallVec::default();
+         self.unit_propagation_buffer.clear();
+         self.unit_propagation_buffer.push(package);
+@@ -323,7 +326,14 @@
+             // to evaluate first the newest incompatibilities.
+             let mut conflict_id = None;
+             // We only care about incompatibilities if it contains the current package.
+-            for &incompat_id in self.incompatibilities[&current_package].iter().rev() {
++            let mut ids = self.incompatibilities[&current_package].as_slice();
++            let mut cache_if_complete = ids.len() >= MIN_PREFIX_LEN;
++            if cache_if_complete {
++                ids = self
++                    .partial_solution
++                    .after_contradicted_prefix(current_package, ids);
++            }
++            for &incompat_id in ids.iter().rev() {
+                 if self.partial_solution.is_contradicted(incompat_id) {
+                     continue;
+                 }
+@@ -359,7 +369,7 @@
+                     Relation::Contradicted(_) => {
+                         self.partial_solution.mark_contradicted(incompat_id);
+                     }
+-                    _ => {}
++                    Relation::Inconclusive => cache_if_complete = false,
+                 }
+             }
+             if let Some(incompat_id) = conflict_id {
+@@ -379,6 +389,9 @@
+                 // After conflict resolution and the partial solution update,
+                 // the root cause incompatibility is now contradicted.
+                 self.partial_solution.mark_contradicted(root_cause);
++            } else if cache_if_complete {
++                self.partial_solution
++                    .remember_contradicted_prefix(current_package);
+             }
+         }
+         // If there are no more changed packages, unit propagation is done.
+@@ -679,6 +692,74 @@
+     type NumVS = Ranges<u32>;
+     type Provider = OfflineDependencyProvider<&'static str, NumVS>;
+ 
++    #[test]
++    fn propagates_new_and_reactivated_clauses_after_skipping_a_prefix() {
++        use crate::term::Term;
++
++        let mut state: State<Provider> = State::init("root", 1);
++        let root = state.root_package;
++        let a = state.package_store.alloc("a");
++        let b = state.package_store.alloc("b");
++        let c = state.package_store.alloc("c");
++        assert!(state.unit_propagation(root).is_ok());
++        let conflict = state.add_package_version_dependencies(
++            root,
++            1,
++            NumVS::singleton(1),
++            [("a", NumVS::full())],
++        );
++        assert!(conflict.is_none());
++        assert!(state.unit_propagation(root).is_ok());
++        let root_level = state.partial_solution.current_decision_level();
++
++        // With a==1, all these clauses are contradicted.
++        state.partial_solution.add_decision(a, 1);
++        for v in 2..=20 {
++            state.add_incompatibility_from_dependencies(
++                a,
++                NumVS::singleton(v),
++                [("b", NumVS::singleton(v))],
++            );
++        }
++        assert!(state.unit_propagation(a).is_ok());
++        let ids = &state.incompatibilities[&a];
++        let suffix = state.partial_solution.after_contradicted_prefix(a, ids);
++        assert!(suffix.is_empty());
++
++        // The b clause merges with a==2's dependency. Its new ID is allocated
++        // after the c clause's ID, but indexed before it.
++        state.add_incompatibility_from_dependencies(
++            a,
++            NumVS::singleton(1),
++            [("b", NumVS::singleton(2)), ("c", NumVS::singleton(1))],
++        );
++        let ids = &state.incompatibilities[&a];
++        let suffix = state.partial_solution.after_contradicted_prefix(a, ids);
++        assert!((2..=4).contains(&suffix.len()));
++        assert!(suffix[suffix.len() - 2].into_raw() > suffix[suffix.len() - 1].into_raw());
++        assert!(state.unit_propagation(a).is_ok());
++        let solution = &state.partial_solution;
++        assert_eq!(
++            solution.term_intersection_for_package(b),
++            Some(&Term::Positive(NumVS::singleton(2))),
++        );
++        assert_eq!(
++            solution.term_intersection_for_package(c),
++            Some(&Term::Positive(NumVS::singleton(1))),
++        );
++
++        assert!(state.unit_propagation(a).is_ok());
++        state.partial_solution.backtrack(root_level);
++        state.partial_solution.add_decision(a, 3);
++        assert!(state.unit_propagation(a).is_ok());
++        let solution = &state.partial_solution;
++        assert_eq!(
++            solution.term_intersection_for_package(b),
++            Some(&Term::Positive(NumVS::singleton(3))),
++        );
++        assert!(solution.term_intersection_for_package(c).is_none());
++    }
++
+     /// A `resolve` loop that keeps the version sets minimal by widening the version whose
+     /// dependencies are added over the known versions.
+     ///
+diff --git a/src/internal/partial_solution.rs b/src/internal/partial_solution.rs
+--- a/src/internal/partial_solution.rs
++++ b/src/internal/partial_solution.rs
+@@ -130,6 +130,9 @@
+     /// Cached contradictions belong to this partial solution, indexed by incompatibility ID.
+     /// Missing entries have not been marked contradicted.
+     contradiction_cache: Vec<ContradictionCache>,
++    /// One package whose indexed clauses below the given arena offset are all
++    /// contradicted. Cleared on every backtrack.
++    contradicted_prefix: Option<(Id<DP::P>, u32)>,
+ }
+ 
+ /// A package assignment is either a decision or a list of (accumulated) derivations without a
+@@ -238,9 +241,42 @@
+             outdated_priorities: FnvIndexSet::default(),
+             last_valid_decision_levels: vec![DecisionLevel::ZERO],
+             contradiction_cache: Vec::new(),
++            contradicted_prefix: None,
+         }
+     }
+ 
++    /// Called after propagation marked every clause in a package's list.
++    pub(crate) fn remember_contradicted_prefix(&mut self, package: Id<DP::P>) {
++        // The cache covers every marked ID and fits in the u32 arena address space.
++        self.contradicted_prefix = Some((package, self.contradiction_cache.len() as u32));
++    }
++
++    /// Skip part or all of a previously contradicted prefix during propagation.
++    pub(crate) fn after_contradicted_prefix<'a>(
++        &self,
++        package: Id<DP::P>,
++        ids: &'a [IncompDpId<DP>],
++    ) -> &'a [IncompDpId<DP>] {
++        if let Some((cached, limit)) = self.contradicted_prefix
++            && package == cached
++        {
++            // Allocation and indexing of an entire batch finish before propagation.
++            // Thus later appends all have IDs >= limit, even if out of ID order
++            // within their own batch. Stable deletions preserve this boundary.
++            //
++            // Stop at the first probe in the old prefix. With n surviving new
++            // clauses this leaves at most 2n to scan, including when n is zero.
++            let mut distance = 1;
++            while let Some(i) = ids.len().checked_sub(distance) {
++                if ids[i].into_raw() < limit as usize {
++                    return &ids[i + 1..];
++                }
++                distance *= 2;
++            }
++        }
++        ids
++    }
++
+     /// Return whether a cached contradiction remains valid after this fork's backtracks.
+     pub(crate) fn is_contradicted(&self, incompatibility: IncompDpId<DP>) -> bool {
+         self.contradiction_cache
+@@ -475,6 +511,7 @@
+ 
+     /// Backtrack the partial solution to a given decision level.
+     pub(crate) fn backtrack(&mut self, decision_level: DecisionLevel) {
++        self.contradicted_prefix = None;
+         self.current_decision_level = decision_level;
+         self.package_assignments.retain(|p, pa| {
+             if pa.smallest_decision_level > decision_level {
