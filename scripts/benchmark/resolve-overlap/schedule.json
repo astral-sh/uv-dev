@@ -1,0 +1,277 @@
+{
+  "samples": {
+    "open": {
+      "stock": {
+        "ms": 460.25,
+        "main": 460.25,
+        "requests": 80,
+        "hints": 0,
+        "promotions": 0,
+        "unclaimed": 0,
+        "extraCpu": 0
+      },
+      "candidate": {
+        "ms": 359,
+        "main": 359,
+        "requests": 80,
+        "hints": 7,
+        "promotions": 7,
+        "unclaimed": 0,
+        "extraCpu": 0
+      }
+    },
+    "twoLevel": {
+      "stock": {
+        "ms": 1070.5,
+        "main": 1070.5,
+        "requests": 159,
+        "hints": 0,
+        "promotions": 0,
+        "unclaimed": 0,
+        "extraCpu": 0
+      },
+      "candidate": {
+        "ms": 716,
+        "main": 716,
+        "requests": 159,
+        "hints": 17,
+        "promotions": 17,
+        "unclaimed": 0,
+        "extraCpu": 0
+      }
+    },
+    "allKnown": {
+      "stock": {
+        "ms": 824.75,
+        "main": 824.75,
+        "requests": 320,
+        "hints": 0,
+        "promotions": 0,
+        "unclaimed": 0,
+        "extraCpu": 0
+      },
+      "candidate": {
+        "ms": 769.5,
+        "main": 769.5,
+        "requests": 320,
+        "hints": 28,
+        "promotions": 28,
+        "unclaimed": 0,
+        "extraCpu": 0
+      }
+    },
+    "fanOut": {
+      "stock": {
+        "ms": 1337.5,
+        "main": 1337.5,
+        "requests": 317,
+        "hints": 0,
+        "promotions": 0,
+        "unclaimed": 0,
+        "extraCpu": 0
+      },
+      "candidate": {
+        "ms": 979.25,
+        "main": 979.25,
+        "requests": 317,
+        "hints": 37,
+        "promotions": 37,
+        "unclaimed": 0,
+        "extraCpu": 0
+      }
+    },
+    "deep": {
+      "stock": {
+        "ms": 2291,
+        "main": 2291,
+        "requests": 317,
+        "hints": 0,
+        "promotions": 0,
+        "unclaimed": 0,
+        "extraCpu": 0
+      },
+      "candidate": {
+        "ms": 1179.25,
+        "main": 1179.25,
+        "requests": 317,
+        "hints": 37,
+        "promotions": 37,
+        "unclaimed": 0,
+        "extraCpu": 0
+      }
+    },
+    "short": {
+      "stock": {
+        "ms": 201,
+        "main": 201,
+        "requests": 4,
+        "hints": 0,
+        "promotions": 0,
+        "unclaimed": 0,
+        "extraCpu": 0
+      },
+      "candidate": {
+        "ms": 201,
+        "main": 201,
+        "requests": 6,
+        "hints": 2,
+        "promotions": 0,
+        "unclaimed": 2,
+        "extraCpu": 0
+      }
+    },
+    "serialized": {
+      "stock": {
+        "ms": 7954.75,
+        "main": 7954.75,
+        "requests": 159,
+        "hints": 0,
+        "promotions": 0,
+        "unclaimed": 0,
+        "extraCpu": 0
+      },
+      "candidate": {
+        "ms": 7954.75,
+        "main": 7954.75,
+        "requests": 159,
+        "hints": 0,
+        "promotions": 0,
+        "unclaimed": 0,
+        "extraCpu": 0
+      }
+    },
+    "irregular": {
+      "stock": {
+        "ms": 12299,
+        "main": 12299,
+        "requests": 958,
+        "hints": 0,
+        "promotions": 0,
+        "unclaimed": 0,
+        "extraCpu": 0
+      },
+      "candidate": {
+        "ms": 12441.41,
+        "main": 12441.41,
+        "requests": 962,
+        "hints": 10,
+        "promotions": 6,
+        "unclaimed": 4,
+        "extraCpu": 0.38000000000000006
+      }
+    },
+    "missesBeforeChain": {
+      "stock": {
+        "ms": 2276.5,
+        "main": 1070.5,
+        "requests": 183,
+        "hints": 0,
+        "promotions": 0,
+        "unclaimed": 0,
+        "extraCpu": 0
+      },
+      "candidate": {
+        "ms": 1972.5,
+        "main": 766.5,
+        "requests": 189,
+        "hints": 21,
+        "promotions": 15,
+        "unclaimed": 6,
+        "extraCpu": 0
+      }
+    }
+  },
+  "grid": [
+    {
+      "latency": 0.05,
+      "count": 1440,
+      "best": {
+        "options": {
+          "latency": 0.05,
+          "slots": 4,
+          "shape": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "rounds": 89,
+          "stride": 1,
+          "noise": 0,
+          "hintCost": 0.02
+        },
+        "ms": -1.7399999999999096
+      },
+      "worst": {
+        "options": {
+          "latency": 0.05,
+          "slots": 1,
+          "shape": [
+            8
+          ],
+          "rounds": 89,
+          "stride": 3,
+          "noise": 0,
+          "hintCost": 0.02
+        },
+        "ms": 1.039999999999992
+      }
+    },
+    {
+      "latency": 50,
+      "count": 1440,
+      "best": {
+        "options": {
+          "latency": 50,
+          "slots": 50,
+          "shape": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "rounds": 89,
+          "stride": 1,
+          "noise": 0,
+          "hintCost": 0.02
+        },
+        "ms": -1131.2800000000002
+      },
+      "worst": {
+        "options": {
+          "latency": 50,
+          "slots": 4,
+          "shape": [
+            1,
+            4
+          ],
+          "rounds": 89,
+          "stride": 3,
+          "noise": 12,
+          "hintCost": 0.02
+        },
+        "ms": 142.6800000000003
+      }
+    }
+  ],
+  "ablation": {
+    "noReserve": {
+      "ms": 2276.5,
+      "main": 1070.5,
+      "requests": 191,
+      "hints": 8,
+      "promotions": 0,
+      "unclaimed": 8,
+      "extraCpu": 0
+    },
+    "current": {
+      "ms": 1972.5,
+      "main": 766.5,
+      "requests": 189,
+      "hints": 21,
+      "promotions": 15,
+      "unclaimed": 6,
+      "extraCpu": 0
+    }
+  }
+}

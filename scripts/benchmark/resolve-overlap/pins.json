@@ -1,0 +1,404 @@
+{
+  "stopAtIncompatible": {
+    "adjacencies": 2122,
+    "tested": 1423,
+    "hits": 1398,
+    "distinctTransitions": 398,
+    "distinctMisses": 7,
+    "rows": [
+      {
+        "parent": "dagster-webserver",
+        "child": "dagster",
+        "adjacentParentPairs": 96,
+        "tested": 96,
+        "hit": 95,
+        "misses": [
+          {
+            "newer": "1.8.4",
+            "older": "1.8.2",
+            "from": "1.8.4",
+            "to": "1.8.2",
+            "neighbor": "1.8.3"
+          }
+        ]
+      },
+      {
+        "parent": "dagster-webserver",
+        "child": "dagster-graphql",
+        "adjacentParentPairs": 96,
+        "tested": 96,
+        "hit": 95,
+        "misses": [
+          {
+            "newer": "1.8.4",
+            "older": "1.8.2",
+            "from": "1.8.4",
+            "to": "1.8.2",
+            "neighbor": "1.8.3"
+          }
+        ]
+      },
+      {
+        "parent": "dagster-graphql",
+        "child": "dagster",
+        "adjacentParentPairs": 330,
+        "tested": 224,
+        "hit": 220,
+        "misses": [
+          {
+            "newer": "1.8.4",
+            "older": "1.8.2",
+            "from": "1.8.4",
+            "to": "1.8.2",
+            "neighbor": "1.8.3"
+          },
+          {
+            "newer": "1.1.1",
+            "older": "1.0.17",
+            "from": "1.1.1",
+            "to": "1.0.17",
+            "neighbor": "1.1.0"
+          },
+          {
+            "newer": "1.0.6",
+            "older": "1.0.4",
+            "from": "1.0.6",
+            "to": "1.0.4",
+            "neighbor": "1.0.5"
+          },
+          {
+            "newer": "0.14.19",
+            "older": "0.14.17",
+            "from": "0.14.19",
+            "to": "0.14.17",
+            "neighbor": "0.14.18"
+          }
+        ]
+      },
+      {
+        "parent": "dagster",
+        "child": "dagster-pipes",
+        "adjacentParentPairs": 359,
+        "tested": 77,
+        "hit": 76,
+        "misses": [
+          {
+            "newer": "1.8.4",
+            "older": "1.8.2",
+            "from": "1.8.4",
+            "to": "1.8.2",
+            "neighbor": "1.8.3"
+          }
+        ]
+      },
+      {
+        "parent": "dagster-cloud-cli",
+        "child": "dagster",
+        "adjacentParentPairs": 168,
+        "tested": 42,
+        "hit": 41,
+        "misses": [
+          {
+            "newer": "1.8.4",
+            "older": "1.8.2",
+            "from": "1.8.4",
+            "to": "1.8.2",
+            "neighbor": "1.8.3"
+          }
+        ]
+      },
+      {
+        "parent": "dagster-cloud",
+        "child": "dagster",
+        "adjacentParentPairs": 224,
+        "tested": 224,
+        "hit": 220,
+        "misses": [
+          {
+            "newer": "1.8.4",
+            "older": "1.8.2",
+            "from": "1.8.4",
+            "to": "1.8.2",
+            "neighbor": "1.8.3"
+          },
+          {
+            "newer": "1.1.1",
+            "older": "1.0.17",
+            "from": "1.1.1",
+            "to": "1.0.17",
+            "neighbor": "1.1.0"
+          },
+          {
+            "newer": "1.0.6",
+            "older": "1.0.4",
+            "from": "1.0.6",
+            "to": "1.0.4",
+            "neighbor": "1.0.5"
+          },
+          {
+            "newer": "0.14.19",
+            "older": "0.14.17",
+            "from": "0.14.19",
+            "to": "0.14.17",
+            "neighbor": "0.14.18"
+          }
+        ]
+      },
+      {
+        "parent": "dagster-aws",
+        "child": "dagster",
+        "adjacentParentPairs": 329,
+        "tested": 224,
+        "hit": 220,
+        "misses": [
+          {
+            "newer": "0.24.4",
+            "older": "0.24.2",
+            "from": "1.8.4",
+            "to": "1.8.2",
+            "neighbor": "1.8.3"
+          },
+          {
+            "newer": "0.17.1",
+            "older": "0.16.17",
+            "from": "1.1.1",
+            "to": "1.0.17",
+            "neighbor": "1.1.0"
+          },
+          {
+            "newer": "0.16.6",
+            "older": "0.16.4",
+            "from": "1.0.6",
+            "to": "1.0.4",
+            "neighbor": "1.0.5"
+          },
+          {
+            "newer": "0.14.19",
+            "older": "0.14.17",
+            "from": "0.14.19",
+            "to": "0.14.17",
+            "neighbor": "0.14.18"
+          }
+        ]
+      },
+      {
+        "parent": "dagster-dbt",
+        "child": "dagster",
+        "adjacentParentPairs": 298,
+        "tested": 224,
+        "hit": 220,
+        "misses": [
+          {
+            "newer": "0.24.4",
+            "older": "0.24.2",
+            "from": "1.8.4",
+            "to": "1.8.2",
+            "neighbor": "1.8.3"
+          },
+          {
+            "newer": "0.17.1",
+            "older": "0.16.17",
+            "from": "1.1.1",
+            "to": "1.0.17",
+            "neighbor": "1.1.0"
+          },
+          {
+            "newer": "0.16.6",
+            "older": "0.16.4",
+            "from": "1.0.6",
+            "to": "1.0.4",
+            "neighbor": "1.0.5"
+          },
+          {
+            "newer": "0.14.19",
+            "older": "0.14.17",
+            "from": "0.14.19",
+            "to": "0.14.17",
+            "neighbor": "0.14.18"
+          }
+        ]
+      },
+      {
+        "parent": "dagster-hightouch",
+        "child": "dagster",
+        "adjacentParentPairs": 6,
+        "tested": 0,
+        "hit": 0,
+        "misses": []
+      },
+      {
+        "parent": "dagster-sling",
+        "child": "dagster",
+        "adjacentParentPairs": 8,
+        "tested": 8,
+        "hit": 8,
+        "misses": []
+      },
+      {
+        "parent": "dagster-dlt",
+        "child": "dagster",
+        "adjacentParentPairs": 8,
+        "tested": 8,
+        "hit": 8,
+        "misses": []
+      },
+      {
+        "parent": "dagster-fivetran",
+        "child": "dagster",
+        "adjacentParentPairs": 200,
+        "tested": 200,
+        "hit": 195,
+        "misses": [
+          {
+            "newer": "0.25.2",
+            "older": "0.25.0",
+            "from": "1.9.2",
+            "to": "1.9.0",
+            "neighbor": "1.9.1"
+          },
+          {
+            "newer": "0.24.4",
+            "older": "0.24.2",
+            "from": "1.8.4",
+            "to": "1.8.2",
+            "neighbor": "1.8.3"
+          },
+          {
+            "newer": "0.17.1",
+            "older": "0.16.17",
+            "from": "1.1.1",
+            "to": "1.0.17",
+            "neighbor": "1.1.0"
+          },
+          {
+            "newer": "0.16.6",
+            "older": "0.16.4",
+            "from": "1.0.6",
+            "to": "1.0.4",
+            "neighbor": "1.0.5"
+          },
+          {
+            "newer": "0.14.19",
+            "older": "0.14.17",
+            "from": "0.14.19",
+            "to": "0.14.17",
+            "neighbor": "0.14.18"
+          }
+        ]
+      }
+    ]
+  },
+  "stepPastYanks": {
+    "adjacencies": 2122,
+    "tested": 1423,
+    "hits": 1422,
+    "distinctTransitions": 398,
+    "distinctMisses": 1,
+    "rows": [
+      {
+        "parent": "dagster-webserver",
+        "child": "dagster",
+        "adjacentParentPairs": 96,
+        "tested": 96,
+        "hit": 96,
+        "misses": []
+      },
+      {
+        "parent": "dagster-webserver",
+        "child": "dagster-graphql",
+        "adjacentParentPairs": 96,
+        "tested": 96,
+        "hit": 96,
+        "misses": []
+      },
+      {
+        "parent": "dagster-graphql",
+        "child": "dagster",
+        "adjacentParentPairs": 330,
+        "tested": 224,
+        "hit": 224,
+        "misses": []
+      },
+      {
+        "parent": "dagster",
+        "child": "dagster-pipes",
+        "adjacentParentPairs": 359,
+        "tested": 77,
+        "hit": 77,
+        "misses": []
+      },
+      {
+        "parent": "dagster-cloud-cli",
+        "child": "dagster",
+        "adjacentParentPairs": 168,
+        "tested": 42,
+        "hit": 42,
+        "misses": []
+      },
+      {
+        "parent": "dagster-cloud",
+        "child": "dagster",
+        "adjacentParentPairs": 224,
+        "tested": 224,
+        "hit": 224,
+        "misses": []
+      },
+      {
+        "parent": "dagster-aws",
+        "child": "dagster",
+        "adjacentParentPairs": 329,
+        "tested": 224,
+        "hit": 224,
+        "misses": []
+      },
+      {
+        "parent": "dagster-dbt",
+        "child": "dagster",
+        "adjacentParentPairs": 298,
+        "tested": 224,
+        "hit": 224,
+        "misses": []
+      },
+      {
+        "parent": "dagster-hightouch",
+        "child": "dagster",
+        "adjacentParentPairs": 6,
+        "tested": 0,
+        "hit": 0,
+        "misses": []
+      },
+      {
+        "parent": "dagster-sling",
+        "child": "dagster",
+        "adjacentParentPairs": 8,
+        "tested": 8,
+        "hit": 8,
+        "misses": []
+      },
+      {
+        "parent": "dagster-dlt",
+        "child": "dagster",
+        "adjacentParentPairs": 8,
+        "tested": 8,
+        "hit": 8,
+        "misses": []
+      },
+      {
+        "parent": "dagster-fivetran",
+        "child": "dagster",
+        "adjacentParentPairs": 200,
+        "tested": 200,
+        "hit": 199,
+        "misses": [
+          {
+            "newer": "0.25.2",
+            "older": "0.25.0",
+            "from": "1.9.2",
+            "to": "1.9.0",
+            "neighbor": "1.9.1"
+          }
+        ]
+      }
+    ]
+  }
+}

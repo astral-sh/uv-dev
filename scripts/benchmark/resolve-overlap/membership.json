@@ -1,0 +1,44 @@
+{
+  "seeds": 2048,
+  "probes": 2095861,
+  "restores": 117152,
+  "mutationsDetected": 3,
+  "samples": {
+    "singleton": {
+      "probes": 2000,
+      "forks": 1,
+      "copiedPairs": 0,
+      "removedPairs": 0,
+      "freshSets": 1306,
+      "hashes": {
+        "stock": 1668,
+        "flat": 2000,
+        "tiered": 0
+      }
+    },
+    "manyVersions": {
+      "probes": 2000,
+      "forks": 1,
+      "copiedPairs": 0,
+      "removedPairs": 0,
+      "freshSets": 1,
+      "hashes": {
+        "stock": 2792,
+        "flat": 2000,
+        "tiered": 1997
+      }
+    },
+    "forks": {
+      "probes": 45500,
+      "forks": 130,
+      "copiedPairs": 53087,
+      "removedPairs": 18318,
+      "freshSets": 19337,
+      "hashes": {
+        "stock": 40691,
+        "flat": 45500,
+        "tiered": 108
+      }
+    }
+  }
+}
