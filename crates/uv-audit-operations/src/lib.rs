@@ -54,7 +54,8 @@ pub async fn audit_lock(
     ignore: &[VulnerabilityID],
     ignore_until_fixed: &[VulnerabilityID],
 ) -> Result<AuditOutcome> {
-    let auditable = lock.auditable(extras, groups, |_| true);
+    // OSV matches PyPI names and versions, so exclude packages sourced from a direct local path.
+    let auditable = lock.auditable(extras, groups, |package| !package.is_local());
     let mut projects = auditable.projects(root)?;
 
     // Flat indexes lack PEP 792 metadata, so skip them for project status checks. Still

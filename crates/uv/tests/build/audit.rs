@@ -363,8 +363,7 @@ async fn audit_vulnerability_found() {
     ");
 }
 
-/// Querying OSV by name and version alone gives a false positive for a local directory dependency
-/// that shares its name with an unrelated PyPI package (astral-sh/uv#24129).
+/// The OSV fixture returns a PyPI advisory if queried for the local dependency's name and version.
 #[tokio::test]
 async fn audit_local_directory_matches_pypi() -> Result<()> {
     let context = uv_test::test_context!("3.15");
@@ -431,24 +430,11 @@ async fn audit_local_directory_matches_pypi() -> Result<()> {
         .arg("audit")
         .arg("--service-url")
         .arg(server.uri()), @"
-    exit_code: 1 (failure)
-    ----- stdout -----
-
-    Vulnerabilities:
-
-    numpy 0.1.0 has 1 known vulnerability:
-
-    - PYSEC-2017-1: A test advisory for PyPI NumPy
-
-      No fix versions available
-
-      Advisory information: https://osv.dev/vulnerability/PYSEC-2017-1
-
-
+    exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.15.[X] interpreter at: [PYTHON-3.15]
     Resolved 2 packages in [TIME]
-    Found 1 known vulnerability and no adverse project statuses in 1 package
+    Found no known vulnerabilities and no adverse project statuses in 0 packages
     ");
 
     Ok(())
