@@ -1,0 +1,317 @@
+{
+  "8958d0e5b4e4b0b54ad1999b8eae93ac26e6da0c": {
+    "ref": "v0.6.0",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "06f14dbbeb5e45971f1a69c61113688e1661ac8f": {
+    "ref": "v0.6.0",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "b886226f3cc1813dee99b37b38bcd3a3861e6ae6": {
+    "ref": "v0.6.5",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "89d0920de5e5a329606e8ee5a6134fcc6dafab1b": {
+    "ref": "v0.6.5",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "417d4cdd71e4e06797e0e3435392a71aaf6510e1": {
+    "ref": "v0.6.15",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "fc899975680ab55f2f69b89f92bcec94a13b33cb": {
+    "ref": "v0.6.15",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "31b75de3dbb781d83ce28caae6f9d3d66bb50a81": {
+    "ref": "v0.6.19",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "04dfa7a1661addf9713fa8e737978ed0651f0179": {
+    "ref": "v0.6.19",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "d42e6bb9ab9dfe34cf52ec19fa95354b43a0b686": {
+    "ref": "v1.0.0",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "c07ae2e947e332978eee0400f220447a9aa7d346": {
+    "ref": "v1.0.1",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "9fd1d3e04e68fdb49a48b5fccec1743cd864b635": {
+    "ref": "v1.0.1",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "98d00485b57cd7800b0eed29d41d2fa0e686ec17": {
+    "ref": "v1.0.3",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "5ac1608a934403e4935f0de9201eb14719bb4a40": {
+    "ref": "v1.0.3",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "8ffb4ccf56fdd444c6f5ff9bcf555ffd660c5ddb": {
+    "ref": "v1.0.4",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "6773edcab53f57df8524261058f259867859a5ad": {
+    "ref": "v1.0.5",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "1bd744a3653de94d22ca430dc2dff25652042c26": {
+    "ref": "v1.0.5",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "e666523896738ef66b8c718cf79a7a3690bd9267": {
+    "ref": "v1.0.6",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "c68d6bcd5565fe4d76be51b9395039a9874ad286": {
+    "ref": "v1.0.6",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "1c95ac7d02fe9402c8da499e73523eff75392193": {
+    "ref": "v1.0.7",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "441feb36222c05e8684c64013c5bf4f259ea3284": {
+    "ref": "v1.0.7",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "fd7abecf7040469f45d2b79cac63add9eff97b6d": {
+    "ref": "v1.0.8",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "752e83b8c21853450d9a900bfbf23e38a5fca455": {
+    "ref": "v1.0.8",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "9b6bc7cca38983320a1e8bf421c3c91d3c30b641": {
+    "ref": "v1.0.9",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "a72a8ec515ae3f8c9d9bc7add37c5d59b63573ad": {
+    "ref": "v1.0.9",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "20701d854441a69250bdef992702e5f397c45d61": {
+    "ref": "v1.0.10",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "a53d2bd8d6fb65fca33755e768ce540987ff8cfc": {
+    "ref": "v1.0.10",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "19d554a5d4dd4910a0702f01a2ad572e831ac914": {
+    "ref": "v1.0.11",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "e8dd1b61a5d4ab808b7d5e373be0d0f1ec550909": {
+    "ref": "v1.0.11",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "a7dbcd08f21310a999a926f9ac0a9924f35d6432": {
+    "ref": "v1.0.12",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "90db2fcdcf046429091837c9d350000cbfad40c0": {
+    "ref": "v1.0.12",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "ece56c4d2a5e4923695a2aeba8e41cb1a96a7834": {
+    "ref": "v1.0.13",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "0ab430b5fd1fe9446ac80bad601ce2cde2de8af0": {
+    "ref": "v1.0.13",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "6e2768669ee80595e8411b2bcca5d1d5fa4feb34": {
+    "ref": "v1.0.14",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "07c8a5986bbfcad7023521a6f022c6c5094aea0b": {
+    "ref": "v1.0.14",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "2e7ad01bb4589efa824c2b8fe627edd3a0f666f0": {
+    "ref": "v1.0.16",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "b44cfb09f879cbbb1076b53412d4a57abf9a1519": {
+    "ref": "v1.0.16",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "00ead0ee03898e8f6358b254dac71b8e48114939": {
+    "ref": "v1.0.17",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "0706ef76c5e09a27c513ddb54d3398cd9b22d2d3": {
+    "ref": "v1.0.17",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "175c6ae3531c411266c309818fa88d91a4824bad": {
+    "ref": "v1.0.18",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "pyproject.toml"
+  },
+  "144c50167097617935b85f612939075d4376b150": {
+    "ref": "v1.0.18",
+    "repository_full_name": "langflow-ai/langflow",
+    "path": "poetry.lock"
+  },
+  "ff033418962a17f60c326e7d62c8b810304c646b": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/c/h/chromadb.json"
+  },
+  "28e2b2cc7ba4153d1a7dadb49ee9db80ed90ea91": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/s/u/supabase.json"
+  },
+  "f522ef73107d313b9256d4010194e27de2c58cab": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/l/a/langchain-experimental.json"
+  },
+  "eec6c9a3a504fa8f19d3e6cf12189e06061354d1": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/l/a/langfuse.json"
+  },
+  "3e2d59a2cb5b0976561744f324f741e331d56c45": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/w/r/wrapt.json"
+  },
+  "1383dcd15820e0328b4e3d2acfc8cc955709042c": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/l/a/langchain-community.json"
+  },
+  "7bd8ddd5c062faae09f8a4d43dfbcb0e162def14": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/l/a/langchain-core.json"
+  },
+  "17783a856a92b1ded2e46feb107693bed736af8e": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/h/t/httpx.json"
+  },
+  "5196a3558b2e33e664455c8e6943f7758eed20a2": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-api.json"
+  },
+  "df3ef58b445f8bb5b5ee1d2d70afbd960d9df2ed": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-exporter-otlp-proto-grpc.json"
+  },
+  "e4d09bf598bbb3d081446d07182a936e52b33edb": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-exporter-otlp-proto-common.json"
+  },
+  "2ca9ada47e1418acbee72a15d627e4a5df555855": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-proto.json"
+  },
+  "469da2edb7bd14abbb254517a82e39e12c51dc4e": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-instrumentation-fastapi.json"
+  },
+  "00332a03a0b2bc5196d90c268c9f43922a88e78a": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-instrumentation.json"
+  },
+  "98e0971bf45c78d991b368793919ae8e5852832a": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-instrumentation-asgi.json"
+  },
+  "77cc8cb7e900255680649a6b323bcf7286302a75": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-semantic-conventions.json"
+  },
+  "ef9577fa2e8861a84f7f1dfd575ca387fd37542b": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-util-http.json"
+  },
+  "d7dc21b73cb584601d9f06fd3017521d3ba8e6a4": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-sdk.json"
+  },
+  "b9beb6eb1646576560c87d9f5fde29d9a83e8624": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/u/n/unstructured-client.json"
+  },
+  "3d540d59f5ce9e17efe2fb5630f1058c71c97ca7": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/g/r/grpcio-tools.json"
+  },
+  "f5ba26fa5a23a96bead50fd1afa04dde399c286e": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-exporter-otlp.json"
+  },
+  "063d3ce071d617802f50abf3093e78583db2b1bd": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/o/p/opentelemetry-exporter-otlp-proto-http.json"
+  },
+  "3ec25adfbd11f75cefdce269ae74e4b31943ea62": {
+    "repository_full_name": "pombredanne/pypi-data",
+    "ref": "ea35b99da8e3a840b577584573378e599936dd05",
+    "path": "release_data/r/e/realtime.json"
+  }
+}
