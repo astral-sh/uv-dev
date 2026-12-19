@@ -7216,6 +7216,11 @@ impl Package {
         self.id.source.is_pypi_registry()
     }
 
+    /// Returns `true` if the package is sourced from a direct local path.
+    pub fn is_local(&self) -> bool {
+        self.id.source.is_local()
+    }
+
     fn from_annotated_dist(
         annotated_dist: &AnnotatedDist,
         fork_markers: Vec<UniversalMarker>,

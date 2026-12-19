@@ -526,6 +526,32 @@ async fn tool_audit_vulnerability() {
     Auditing `simple-launcher`
     Found 1 known vulnerability and no adverse project statuses in 1 package
     ");
+
+    // Installing the same wheel by path records a direct local source in the tool lockfile.
+    context
+        .tool_install()
+        .arg(
+            context
+                .workspace_root
+                .join("test/links/simple_launcher-0.1.0-py3-none-any.whl"),
+        )
+        .arg("--offline")
+        .arg("--force")
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_audit()
+        .arg("simple-launcher")
+        .arg("--service-url")
+        .arg(server.uri())
+        .env(EnvVars::UV_PREVIEW_FEATURES, "audit,tool-install-locks")
+        , @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Auditing `simple-launcher`
+    Found no known vulnerabilities and no adverse project statuses in 0 packages
+    ");
 }
 
 #[tokio::test]
