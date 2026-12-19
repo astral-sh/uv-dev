@@ -35231,6 +35231,14 @@ fn lock_multiple_sources_index_mixed() -> Result<()> {
     Resolved 4 packages in [TIME]
     ");
 
+    // Upgrade the shared dependency, retaining a different Jinja2 pin on each index.
+    uv_snapshot!(context.filters(), context.lock().args(["--upgrade-package", "markupsafe"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    assert_eq!(lock, context.read("uv.lock"));
+
     Ok(())
 }
 
@@ -52547,5 +52555,49 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
     ");
     assert_eq!(context.read("uv.lock"), lock);
 
+    Ok(())
+}
+
+/// Validate disjoint source markers when the product of their diagram sizes
+/// exceeds the pair cache. Each set of address bits selects its own residual
+/// test. Only the final variable ('z') occurs in both markers.
+#[test]
+fn disjoint_sources_with_independent_selectors() -> Result<()> {
+    fn selector(address: char, leaf: char, level: u32, index: u32) -> String {
+        if level == 7 {
+            return format!("platform_release in '{leaf}{index:03}'");
+        }
+        let high = selector(address, leaf, level + 1, 2 * index);
+        let low = selector(address, leaf, level + 1, 2 * index + 1);
+        format!(
+            "((platform_release in '{address}{level}' and {high}) or \
+              (platform_release not in '{address}{level}' and {low}))"
+        )
+    }
+    let context = uv_test::test_context!("3.12");
+    let project = context.temp_dir.child("pyproject.toml");
+    let left = selector('a', 'c', 0, 0);
+    let right = selector('b', 'd', 0, 0);
+    let sources = formatdoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [tool.uv.sources]
+        unused = [
+            {{ path = "one", marker = "{left} and platform_release in 'z'" }},
+            {{ path = "two", marker = "{right} and platform_release not in 'z'" }},
+        ]
+    "#};
+    project.write_str(&sources)?;
+    context.lock().arg("--offline").assert().success();
+
+    project.write_str(&sources.replace("not in 'z'", "in 'z'"))?;
+    let failure = context.lock().arg("--offline").assert().failure();
+    assert!(
+        String::from_utf8_lossy(&failure.get_output().stderr)
+            .contains("Source markers must be disjoint")
+    );
     Ok(())
 }

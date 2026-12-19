@@ -459,6 +459,12 @@ impl InternerGuard<'_> {
 
         let (x, y) = (self.shared.node(xi), self.shared.node(yi));
 
+        if matches!(x.children, Edges::Boolean { .. })
+            && matches!(y.children, Edges::Boolean { .. })
+        {
+            return self.and_booleans(xi, yi);
+        }
+
         // Perform Shannon Expansion of the higher order variable.
         let (func, children) = match x.var.cmp(&y.var) {
             // X is higher order than Y, apply Y to every child of X.
@@ -488,6 +494,85 @@ impl InternerGuard<'_> {
         self.state.cache.insert(key, node);
 
         node
+    }
+
+    /// Build a conjunction in the Boolean suffix without a call frame per variable.
+    ///
+    /// Preserve the recursive interning order. Folding two equal variables with
+    /// `apply` visits the high child first. Mapping one operand visits low first.
+    #[inline(never)]
+    fn and_booleans(&mut self, mut left: NodeId, mut right: NodeId) -> NodeId {
+        struct Parent {
+            // The first operand supplies the output variable.
+            left: NodeId,
+            key: (NodeId, NodeId),
+            high_first: bool,
+            second: (NodeId, NodeId),
+            first_result: Option<NodeId>,
+        }
+
+        let mut parents: Vec<Parent> = Vec::new();
+        loop {
+            let key = (left.min(right), left.max(right));
+            let mut result = if let Some(result) = left.and_trivial(right) {
+                result
+            } else if let Some(&result) = self.state.cache.get(&key) {
+                result
+            } else {
+                let order = self.shared.node(left).var.cmp(&self.shared.node(right).var);
+                if order == Ordering::Greater {
+                    std::mem::swap(&mut left, &mut right);
+                }
+                let children = |id| {
+                    let Edges::Boolean { high, low } = self.shared.node(id).children else {
+                        unreachable!("Boolean variables follow all range variables")
+                    };
+                    (high.negate(id), low.negate(id))
+                };
+                let (lh, ll) = children(left);
+                let high_first = order == Ordering::Equal;
+                let (rh, rl) = if high_first {
+                    children(right)
+                } else {
+                    (right, right)
+                };
+                let mut branches = [(lh, rh), (ll, rl)];
+                if !high_first {
+                    branches.reverse();
+                }
+                let [first, second] = branches;
+                parents.push(Parent {
+                    left,
+                    key,
+                    high_first,
+                    second,
+                    first_result: None,
+                });
+                (left, right) = first;
+                continue;
+            };
+
+            // A parent needs only its first result while we walk the second child.
+            loop {
+                let Some(parent) = parents.last_mut() else {
+                    return result;
+                };
+                let Some(first) = parent.first_result else {
+                    parent.first_result = Some(result);
+                    (left, right) = parent.second;
+                    break;
+                };
+                let (high, low) = if parent.high_first {
+                    (first, result)
+                } else {
+                    (result, first)
+                };
+                let variable = self.shared.node(parent.left).var.clone();
+                result = self.create_node(variable, Edges::Boolean { high, low });
+                self.state.cache.insert(parent.key, result);
+                parents.pop();
+            }
+        }
     }
 
     /// Returns `true` if there is no environment in which both marker trees can apply,
@@ -522,6 +607,11 @@ impl InternerGuard<'_> {
 
         // Perform Shannon Expansion of the higher order variable.
         match x.var.cmp(&y.var) {
+            _ if matches!(x.children, Edges::Boolean { .. })
+                && matches!(y.children, Edges::Boolean { .. }) =>
+            {
+                self.disjoint_booleans(xi, yi)
+            }
             // X is higher order than Y, Y must be disjoint with every child of X.
             Ordering::Less => x
                 .children
@@ -534,6 +624,75 @@ impl InternerGuard<'_> {
                 .all(|y| self.disjointness(y.negate(yi), xi)),
             // X and Y represent the same variable, their merged edges must be unsatisfiable.
             Ordering::Equal => x.children.is_disjoint(xi, &y.children, yi, self),
+        }
+    }
+
+    /// Test reachability of a common satisfying assignment in the Boolean suffix.
+    fn disjoint_booleans(&self, mut xi: NodeId, mut yi: NodeId) -> bool {
+        const GENERATION_SIZE: usize = 4096;
+        let mut pending = Vec::new();
+        let mut previous = FxHashSet::default();
+        let mut seen = FxHashSet::default();
+        let mut backtracks = 0usize;
+        loop {
+            let trivial = xi.is_disjoint_trivial(yi);
+            if trivial == Some(false) {
+                return false;
+            }
+            // Reaching a cofactor pair twice needs no more work. Any
+            // unvisited children are still on the work list. Short
+            // traversals don't have to allocate the set.
+            // Individual diagrams can be small even when there are
+            // quadratically many pairs. Keep the previous batch while
+            // filling the current one, promoting hits into the new batch.
+            // Forgetting a pair only makes us repeat its walk.
+            let repeated = if trivial.is_none() && backtracks >= 16 {
+                if seen.len() == GENERATION_SIZE {
+                    std::mem::swap(&mut seen, &mut previous);
+                    seen.clear();
+                }
+                let pair = (xi.max(yi), xi.min(yi));
+                !seen.insert(pair) || previous.contains(&pair)
+            } else {
+                false
+            };
+            if trivial == Some(true) || repeated {
+                let Some(pair) = pending.pop() else {
+                    return true;
+                };
+                (xi, yi) = pair;
+                backtracks = backtracks.saturating_add(1);
+                continue;
+            }
+            let (x, y) = (self.shared.node(xi), self.shared.node(yi));
+            let (x, left, y, right) = if x.var <= y.var {
+                (x, xi, y, yi)
+            } else {
+                (y, yi, x, xi)
+            };
+            let Edges::Boolean { high, low } = x.children else {
+                unreachable!("range variables precede Boolean variables");
+            };
+            let (yh, yl) = if x.var == y.var {
+                let Edges::Boolean { high, low } = y.children else {
+                    unreachable!("a variable has one edge type");
+                };
+                (high.negate(right), low.negate(right))
+            } else {
+                (right, right)
+            };
+
+            let branch = (low.negate(left), yl);
+            // A trivial overlap proves the intersection nonempty. Both
+            // operands here are Boolean diagrams over their full domains.
+            match branch.0.is_disjoint_trivial(branch.1) {
+                Some(false) => return false,
+                Some(true) => {}
+                None => {
+                    pending.push(branch);
+                }
+            }
+            (xi, yi) = (high.negate(left), yh);
         }
     }
 
@@ -1581,17 +1740,6 @@ impl Edges {
             (Self::String { edges }, Self::String { edges: right_edges }) => {
                 Self::is_disjoint_ranges(edges, parent, right_edges, right_parent, interner)
             }
-            // For boolean variables, we simply check the low and high edges.
-            (
-                Self::Boolean { high, low },
-                Self::Boolean {
-                    high: right_high,
-                    low: right_low,
-                },
-            ) => {
-                interner.disjointness(high.negate(parent), right_high.negate(right_parent))
-                    && interner.disjointness(low.negate(parent), right_low.negate(right_parent))
-            }
             _ => unreachable!("cannot merge two `Edges` of different types"),
         }
     }
@@ -1941,6 +2089,62 @@ mod tests {
     use crate::{
         ExtraOperator, MarkerExpression, MarkerTree, MarkerValueExtra, MarkerValueVersion,
     };
+
+    #[test]
+    fn intersection_of_interleaved_platform_markers() {
+        let platform: MarkerTree = "sys_platform == 'linux'".parse().expect("valid marker");
+        let last: MarkerTree = "platform_release in 'zend'".parse().expect("valid marker");
+        let mut left = last;
+        let mut disjoint = last.negate();
+        let mut overlap = last;
+        let mut expected = last;
+        for n in (0..4096).rev() {
+            let term: MarkerTree = format!("platform_release not in 'a{n:04}'")
+                .parse()
+                .expect("valid marker");
+            if n % 3 != 0 {
+                left = term.and(left);
+            }
+            if n % 3 != 1 {
+                disjoint = term.and(disjoint);
+                overlap = term.and(overlap);
+            }
+            expected = term.and(expected);
+        }
+        let left = platform.and(left);
+        let disjoint = platform.and(disjoint);
+        let overlap = platform.and(overlap);
+        assert!(left.is_disjoint(disjoint));
+        assert!(!left.is_disjoint(overlap));
+        assert!(left.and(overlap) == platform.and(expected));
+    }
+
+    #[test]
+    fn disjointness_with_pending_branches() {
+        fn extra(name: &str) -> MarkerTree {
+            format!("extra == '{name}'")
+                .parse()
+                .expect("valid test marker")
+        }
+
+        let z = extra("z");
+        let left = z.and(extra("y1"));
+        let right = z.negate().and(extra("y2"));
+        let (mut a, mut b) = (z, z.negate());
+
+        // Every branch on the shared prefix leaves a pending query. The
+        // low cofactors are disjoint but not direct complements.
+        for i in (0..256).rev() {
+            let x = extra(&format!("x{i:03}"));
+            a = x.and(a).or(x.negate().and(left));
+            b = x.and(b).or(x.negate().and(right));
+        }
+
+        assert!(a.is_disjoint(b));
+        assert!(b.is_disjoint(a));
+        assert!(!a.is_disjoint(b.negate()));
+        assert!(!b.is_disjoint(a.negate()));
+    }
 
     fn expr(s: &str) -> NodeId {
         MarkerTree::parse_single(s)
