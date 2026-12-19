@@ -26,9 +26,13 @@ The requested capability is automatic routing through Windows PAC. In uv 0.13.15
 - astral-sh/uv#15221 (merged) — Restored system-proxy discovery on Windows and macOS for the regression in astral-sh/uv#15203. This is the relevant history for static proxy settings, not a fix for PAC script evaluation.
 - astral-sh/uv#16918 (merged) — Added `http-proxy`, `https-proxy`, and `no-proxy` to uv configuration. This provides a persistent workaround but is not automatic discovery or PAC support.
 
+## Internal OSV workaround
+
+If the organization runs a reachable internal service that implements the OSV API, uv 0.13.15 supports `uv audit --service-url <internal-osv-base-url>`. This redirects vulnerability lookups so the audit need not contact the public OSV endpoint. It does not change registry project-status requests or their proxy and trust requirements. This option is verified in the release source; the reporter has not confirmed that an internal OSV service is available.
+
 ## Supporting evidence
 
-- `crates/uv/src/lib.rs` passes the shared `BaseClientBuilder` to both commands. `crates/uv-audit-operations/src/lib.rs` builds both the advisory and registry clients from it. `crates/uv-audit/src/service/osv.rs` defines `api.osv.dev` as the default service and calls `/v1/querybatch`.
+- `crates/uv/src/lib.rs` passes the shared `BaseClientBuilder` to both commands. `crates/uv-audit-operations/src/lib.rs` builds both the advisory and registry clients from it and runs the OSV and registry project-status lookups concurrently. `crates/uv-audit/src/service/osv.rs` calls `/v1/querybatch` on the configured service, which defaults to `api.osv.dev`.
 - The uv 0.13.15 release lockfile pins reqwest 0.13.5 and hyper-util 0.1.21. uv enables reqwest's `system-proxy` feature. The Windows implementation in hyper-util's `src/client/proxy/matcher.rs` reads `ProxyEnable`, `ProxyServer`, and `ProxyOverride`; it does not evaluate PAC or perform WPAD discovery.
 - `crates/uv-client/src/base_client.rs` configures proxy routing separately from certificate trust. `docs/concepts/authentication/certificates.md` documents bundled roots by default and opting into system trust with `UV_SYSTEM_CERTS` or `system-certs = true`.
 
