@@ -1,0 +1,25 @@
+diff --git a/pairs/run-pairs.cjs b/pairs/run-pairs.cjs
+index fdb7613ac3041832aaa56a026aa45ce771dc2429..a3e006794a8e8d354354ca06aba092ab05e4370b 100644
+--- a/pairs/run-pairs.cjs
++++ b/pairs/run-pairs.cjs
+@@ -163,6 +163,7 @@
+   const env = {
+     PATH:spec.path, LANG:'C.UTF-8', TZ:'UTC',
+     HOME:home, TMPDIR:tmp, XDG_CONFIG_DIRS:join(home,'no-system-config'),
++    UV_INTERNAL__PREFETCH_LOCKED_PYPI:'1',
+     UV_PYTHON_DOWNLOADS:'never', UV_DEFAULT_INDEX:'https://pypi.org/simple',
+     UV_CACHE_DIR:cache, UV_NO_PROGRESS:'1', SSL_CERT_FILE:join(spec.tls,'ca.pem'),
+     GIT_CONFIG_NOSYSTEM:'1', GIT_CONFIG_GLOBAL:spec.gitConfig ?? '/dev/null',
+diff --git a/pairs/SHA256SUMS b/pairs/SHA256SUMS
+index 2152154476fe2ffa14971b23b18b8fa268cc50be..cf30f5522f78e54311d657268bce23cdc1afeb93 100644
+--- a/pairs/SHA256SUMS
++++ b/pairs/SHA256SUMS
+@@ -3,7 +3,7 @@
+ 4cb1c43b16b4ae1c6c790c262dd557ea669f70c5284b2b00f15d263de1ee96bb  dify-example.json
+ 7049a3d877da3cf7ac7fb3521205ee933a390d45d76077e0770e8ff121e9eae2  layers.cjs
+ b4d532dbe1586987153d92d1ca0f752ac90bc0af28cf36991ac65f1d2b47429a  pairs.cjs
+-69ea7005d43f2db283e93ef691012aedcd077c6b0683a3f0574071e9eee026ec  run-pairs.cjs
++55576e8605d736c0a9aba1a192801df68f0fe42473178030fb69d4ac5107a0a7  run-pairs.cjs
+ 5da39f28c1f9943bcce7428a49cceea2b100b0a1d962aacdc7b69d520ee1dbee  smoke-pairs.cjs
+ d058532ac69340a8f8e048dbcac639080ca45aa1520282dbd84c8c01f9ba1e64  test-pairs.cjs
+ 3ef90874d386d34fc19c3d1ceef7f2a31e946e0bac9242c47d1adfce1e2af187  test-resets.cjs

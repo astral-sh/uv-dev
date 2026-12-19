@@ -1,0 +1,118 @@
+{
+  "training": [
+    {
+      "repo": "dagster-io/dagster-open-platform",
+      "commit": "dc5e7b4bb3873c4120a6f92f7960531291bef3f7",
+      "path": "uv.lock",
+      "blob": "a892b8240e75f03c182db776c86122713061c72d"
+    },
+    {
+      "repo": "langgenius/dify",
+      "commit": "8e8a3c54145f9d3d66388e53ba4c2d2602ddd10d",
+      "path": "api/uv.lock",
+      "blob": "9debbf825c2291e9bc75d5eb1d70743e46c2e3ee"
+    },
+    {
+      "repo": "astral-sh/uv-dev",
+      "commit": "3f339bd8176a51e7cc1d810b81a0dac46e79b722",
+      "path": "uv.lock",
+      "blob": "6d437f8bbb7919fd9daa4a8cf5098b78d4310887"
+    },
+    {
+      "repo": "konstin/warehouse",
+      "commit": "baae127d90417104c8dee3fdd3855e2ba17aa428",
+      "path": "uv.lock",
+      "blob": "6a1d61cd2f059ec3f92898dfa7bece53497e9275"
+    },
+    {
+      "repo": "konstin/transformers",
+      "commit": "da3c00433d93e43bf1e7360b1057e8c160e7978e",
+      "path": "uv.lock",
+      "blob": "570fefcc101030ec2ff72ed77965233c03274838"
+    },
+    {
+      "repo": "PrefectHQ/prefect",
+      "commit": "1c2ba7a465a17e2f7b1e5693afdedbc420257748",
+      "path": "uv.lock",
+      "blob": "7199535c305a638f5e0f3edf53b81bbc842ffaf1"
+    },
+    {
+      "repo": "apache/airflow",
+      "commit": "7911e760dc2b5c557b94cfb6e1ea14f30fad9a69",
+      "path": "uv.lock",
+      "blob": "157eb691173660b4b8a4cd0a6d34e9be6c29b336"
+    }
+  ],
+  "pairs": [
+    [
+      {
+        "repo": "crewAIInc/crewAI",
+        "commit": "54a9174c12acd316c5aa56aa3d1c666bd565ca43",
+        "path": "uv.lock",
+        "blob": "018efb0bf61941b5e91868b756987cdf8602f0a4"
+      },
+      {
+        "repo": "crewAIInc/crewAI",
+        "commit": "b0343eb75fcc958028eb9342fced0275fd42a629",
+        "path": "uv.lock",
+        "blob": "ead744797ff48cd7baad2bec978ce953c119f8c1"
+      }
+    ],
+    [
+      {
+        "repo": "dagster-io/dagster-open-platform",
+        "commit": "7ff91e13a478e224db85f2a73462f0171c549acb",
+        "path": "uv.lock",
+        "blob": "6a6a1b26d57a103da8249fda6ca7c9103bcde0bf"
+      },
+      {
+        "repo": "dagster-io/dagster-open-platform",
+        "commit": "3b2c73c3a154bae9a26dea5a217a6174b3ecf406",
+        "path": "uv.lock",
+        "blob": "27d493029f8cfb1b235346dfc943ec8e8f2f495d"
+      }
+    ],
+    [
+      {
+        "repo": "langgenius/dify",
+        "commit": "8e8a3c54145f9d3d66388e53ba4c2d2602ddd10d",
+        "path": "api/uv.lock",
+        "blob": "9debbf825c2291e9bc75d5eb1d70743e46c2e3ee"
+      },
+      {
+        "repo": "langgenius/dify",
+        "commit": "a7cc6913af4620f4ace8213c45297793d4189764",
+        "path": "api/uv.lock",
+        "blob": "0ce5ce844a4106fc793bbde9d608e6a2f1bd8da5"
+      }
+    ],
+    [
+      {
+        "repo": "docling-project/docling",
+        "commit": "eacd09f1a24677412c671548142b983b479a883c",
+        "path": "uv.lock",
+        "blob": "1ec734d8cb2959017b2ad2c16b5b6650941e5bf3"
+      },
+      {
+        "repo": "docling-project/docling",
+        "commit": "890dd42d017497c955a56a1d2cfc3f0af5bc2aa9",
+        "path": "uv.lock",
+        "blob": "09157e8e5ae3f4ac4ad92aca85da7a1dc816702d"
+      }
+    ],
+    [
+      {
+        "repo": "open-webui/open-webui",
+        "commit": "1994d65306bbcc7406584e1bfef82f5d353fc91c",
+        "path": "uv.lock",
+        "blob": "7bde0eeb01793dfbc11cfe5ec0f0190496369e02"
+      },
+      {
+        "repo": "open-webui/open-webui",
+        "commit": "beb3c114d3c3eaf9f23b05da3ac08feec2303794",
+        "path": "uv.lock",
+        "blob": "cff82b61679315a915f1dd6a2a9e975bae2a722b"
+      }
+    ]
+  ]
+}
