@@ -16,6 +16,7 @@ pub use registry_client::{
 pub(crate) use retry::UvRetryMiddleware;
 pub use retry::{RetriableError, RetryState, retryable_on_request_failure};
 pub use rkyvutil::OwnedArchive;
+pub use sidecar_downloads::RecentSidecarDownloads;
 pub use tls::{CertificateFileError, Certificates};
 
 mod base_client;
@@ -32,4 +33,5 @@ mod registry_client;
 mod remote_metadata;
 mod retry;
 mod rkyvutil;
+mod sidecar_downloads;
 mod tls;

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
 use std::io::BufReader;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -50,6 +50,7 @@ use crate::flat_index::FlatIndexEntry;
 use crate::html::SimpleDetailHTML;
 use crate::remote_metadata::wheel_metadata_from_remote_zip;
 use crate::rkyvutil::OwnedArchive;
+use crate::sidecar_downloads::RecentSidecarDownloads;
 use crate::{
     BaseClient, BoundedDownload, CachedClient, DownloadTooLarge, Error, ErrorKind, FlatIndexClient,
     RedirectClientWithMiddleware, RetryState,
@@ -261,6 +262,7 @@ impl<'a> RegistryClientBuilder<'a> {
             client,
             read_timeout,
             flat_indexes: Arc::default(),
+            sidecar_downloads: OnceLock::new(),
             parse_concurrency: Arc::new(Semaphore::new(
                 thread::available_parallelism().map_or(1, |parallelism| parallelism.get().min(4)),
             )),
@@ -289,6 +291,8 @@ pub struct RegistryClient {
     read_timeout: Duration,
     /// The flat index entries for each `--find-links`-style index URL, with one slot per index.
     flat_indexes: Arc<Mutex<FlatIndexCache>>,
+    /// Initialized when a resolver subscribes to sidecar observations.
+    sidecar_downloads: OnceLock<Arc<RecentSidecarDownloads>>,
     /// Bound CPU work for large remote index responses independently of network requests.
     parse_concurrency: Arc<Semaphore>,
     /// Limit decoded input bytes held by offloaded parsers, independently of parsed output size.
@@ -327,6 +331,11 @@ pub enum MetadataFormat {
 }
 
 impl RegistryClient {
+    /// Start observing successful sidecar downloads on this client.
+    pub fn observe_sidecar_downloads(&self) -> Arc<RecentSidecarDownloads> {
+        self.sidecar_downloads.get_or_init(Arc::default).clone()
+    }
+
     /// Return the configured package index locations.
     pub fn index_locations(&self) -> &IndexLocations {
         &self.indexes
@@ -1238,6 +1247,12 @@ impl RegistryClient {
                             url.to_string(),
                             Box::new(err),
                         ))
+                    })
+                    .inspect(|_| {
+                        // A fresh cache hit or a 304 doesn't run this callback.
+                        if let Some(downloads) = self.sidecar_downloads.get() {
+                            downloads.record(&filename.name, &wheel.index);
+                        }
                     })
             };
             let req = self
