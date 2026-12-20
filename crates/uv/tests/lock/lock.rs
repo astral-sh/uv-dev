@@ -52549,3 +52549,58 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
 
     Ok(())
 }
+
+/// After backtracking from dispatcher v2, its dependencies remain in the solver's
+/// history. The first selected parent of 'a' is now 'b', which depends on 'a'.
+/// Continue past that cycle to explain the error through 'alternate'.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_explain_dependency_after_cycle() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    for (name, version, deps) in [
+        ("dispatcher", "2", &["early==1", "z>=2"][..]),
+        ("dispatcher", "1", &["alternate==1"]),
+        ("early", "1", &["a==1"]),
+        ("alternate", "1", &["a==1"]),
+        ("a", "1", &["b==1"]),
+        ("b", "1", &["a==1", "z>=1"]),
+        ("z", "2", &["deadend==1"]),
+        (
+            "z",
+            "1",
+            &["absent @ https://example.invalid/absent-1-py3-none-any.whl"],
+        ),
+    ] {
+        let deps = deps
+            .iter()
+            .map(|dep| dep.parse())
+            .collect::<Result<Vec<_>, _>>()?;
+        let (filename, wheel) = WheelBuilder::new(&name.parse()?, &version.parse()?)
+            .requires(&deps)
+            .build();
+        wheels.child(filename).write_binary(&wheel)?;
+    }
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["dispatcher"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--offline", "--no-index", "--find-links", "wheels"])
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to resolve dependencies for package `z==1`
+      cause: Package `absent` was included as a URL dependency. URL dependencies must be expressed as direct requirements or constraints. Consider adding `absent @ https://example.invalid/absent-1-py3-none-any.whl` to your dependencies or constraints file.
+
+    hint: `z` (v1) was included because `demo` (v1) depends on `dispatcher` (v1) which depends on `alternate==1` (v1) which depends on `a==1` (v1) which depends on `b==1` (v1) which depends on `z>=1`
+    ");
+    Ok(())
+}

@@ -1,5 +1,5 @@
 use pubgrub::{Id, State};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use uv_distribution_types::{DerivationChain, DerivationStep};
 use uv_pep440::Version;
@@ -21,71 +21,62 @@ impl DerivationChainBuilder {
         version: &Version,
         state: &State<UvDependencyProvider>,
     ) -> Option<DerivationChain> {
-        /// Find a path from the current package to the root package.
-        fn find_path(
-            id: Id<PubGrubPackage>,
-            version: &Version,
-            state: &State<UvDependencyProvider>,
-            solution: &FxHashMap<Id<PubGrubPackage>, Version>,
-            path: &mut Vec<DerivationStep>,
-        ) -> bool {
-            // Find a dependency from a package to the current package.
-            for dependency in state.dependencies(id) {
-                if id != dependency.dependency {
-                    continue;
-                }
-                let Some(dependency_versions) = dependency.dependency_versions else {
-                    continue;
-                };
-                if !dependency_versions.contains(version) {
-                    continue;
-                }
-                let Some(version) = solution.get(&dependency.dependent) else {
-                    continue;
-                };
-                let parent = &state.package_store[dependency.dependent];
-                let child = &state.package_store[dependency.dependency];
-
-                if parent.name_no_root() == child.name_no_root() {
-                    // Skip proxied dependencies.
-                    if find_path(dependency.dependent, version, state, solution, path) {
-                        return true;
-                    }
-                } else if let Some(name) = parent.name_no_root() {
-                    // Add to the current path.
-                    path.push(DerivationStep::new(
-                        name.clone(),
-                        parent.extra().cloned(),
-                        parent.group().cloned(),
-                        Some(version.clone()),
-                        dependency_versions.encoded_versions().clone(),
-                    ));
-
-                    // Recursively search the next package.
-                    if find_path(dependency.dependent, version, state, solution, path) {
-                        return true;
-                    }
-
-                    // Backtrack if the path didn't lead to the root.
-                    path.pop();
-                } else {
-                    // If we've reached the root, return.
-                    return true;
-                }
-            }
-            false
-        }
-
         let solution: FxHashMap<_, _> = state.partial_solution.extract_solution().collect();
-        let path = {
-            let mut path = vec![];
-            if !find_path(id, version, state, &solution, &mut path) {
-                return None;
-            }
-            path.reverse();
-            path
-        };
+        let mut visited = FxHashSet::default();
+        let mut path = Vec::new();
 
-        Some(path.into_iter().collect())
+        // Follow incoming dependencies in their original order. Stop at the
+        // first path to the root. A CLI input can make this path arbitrarily deep.
+        let mut stack = vec![(id, version, state.dependencies(id), 0)];
+        while let Some((id, version, edges, checkpoint)) = stack.last_mut() {
+            let Some(edge) = edges.next() else {
+                path.truncate(*checkpoint);
+                stack.pop();
+                continue;
+            };
+            if *id != edge.dependency {
+                continue;
+            }
+            let Some(range) = edge.dependency_versions else {
+                continue;
+            };
+            if !range.contains(*version) {
+                continue;
+            }
+            let Some(parent_version) = solution.get(&edge.dependent) else {
+                continue;
+            };
+
+            // An ancestor's version always comes from the same solution.
+            // Visiting it once explores all of its possible parents, even
+            // when two paths meet or a dependency leads back to itself.
+            let parent_id = edge.dependent;
+            if !visited.insert(parent_id) {
+                continue;
+            }
+            let parent = &state.package_store[parent_id];
+            let child = &state.package_store[edge.dependency];
+            let checkpoint = path.len();
+
+            if parent.name_no_root() != child.name_no_root() {
+                let Some(name) = parent.name_no_root() else {
+                    return Some(path.into_iter().rev().collect());
+                };
+                path.push(DerivationStep::new(
+                    name.clone(),
+                    parent.extra().cloned(),
+                    parent.group().cloned(),
+                    Some(parent_version.clone()),
+                    range.encoded_versions().clone(),
+                ));
+            }
+            stack.push((
+                parent_id,
+                parent_version,
+                state.dependencies(parent_id),
+                checkpoint,
+            ));
+        }
+        None
     }
 }
