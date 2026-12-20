@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On Linux x86-64, the installed uv 0.13.12 and the published uv 0.14.0 both reproduced the behavior. In a temporary directory, create uv.toml with one [[index]] entry, set url = \"https://pypi.org/simple/\", and place python-install-mirror = \"https://example.org/python\" below it. Running `uv --offline python install 3.11 --show-settings` exited 0, printed `python_install_mirror: None`, and emitted no warning. Moving the mirror line above [[index]] produced `Some(\"https://example.org/python\")`. TOML assigns the key below the header to the index entry, so the unset root setting is expected. The missing warning is the issue. A separate uv 0.14.0 loopback test followed an HTTP 302 and reported the destination's 404. The reported Windows and npmmirror behavior remains unverified. Updated $TMPDIR/README.md."
+}
