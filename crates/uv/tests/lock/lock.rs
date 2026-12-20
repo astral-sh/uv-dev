@@ -48133,6 +48133,63 @@ const PLATFORM_PIN_INDEX: &str = indoc! {r#"
     [packages.a.versions."2"]
 "#};
 
+/// Relax the platform requirements on a relock. The Windows pin remains
+/// available on Linux, where an older applicable pin still takes precedence.
+/// On macOS the old pin is no longer allowed.
+#[cfg(feature = "test-universal")]
+#[test]
+fn relock_keeps_the_older_applicable_pin() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1"]
+        [packages.a.versions."2"]
+        [packages.a.versions."3"]
+    "#})?;
+    let manifest = context.temp_dir.child("pyproject.toml");
+    manifest.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.13"
+        dependencies = [
+            "a==1; sys_platform == 'linux'",
+            "a==2; sys_platform == 'darwin'",
+            "a==3; sys_platform == 'win32'",
+        ]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    manifest.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.13"
+        dependencies = [
+            "a; sys_platform == 'linux'",
+            "a!=2; sys_platform == 'darwin'",
+            "a; sys_platform == 'win32'",
+        ]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Updated a v1, v2, v3 -> v1, v3
+    ");
+    uv_snapshot!(context.filters(), context.export().args(["--frozen", "--no-header", "--no-annotate", "--no-hashes", "--no-emit-project"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    a==1 ; sys_platform == 'linux'
+    a==3 ; sys_platform == 'darwin' or sys_platform == 'win32'
+    ");
+
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_platform_version_spelling_interval() -> Result<()> {

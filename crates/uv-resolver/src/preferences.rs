@@ -211,7 +211,61 @@ impl Entry {
 /// Preferences should be prioritized first by whether their marker matches and then by the order
 /// they are stored, so that a lockfile has higher precedence than sibling forks.
 #[derive(Debug, Clone, Default)]
-pub struct Preferences(FxHashMap<PackageName, Vec<Entry>>);
+pub struct Preferences(FxHashMap<PackageName, Entries>);
+
+#[derive(Debug, Clone, Default)]
+struct Entries {
+    entries: Vec<Entry>,
+    highest: usize,
+    multiple_versions: bool,
+    ambiguous: bool,
+}
+
+impl Entries {
+    fn push(&mut self, entry: Entry) {
+        if let Some(old) = self.entries.get(self.highest) {
+            let old_version = old.pin().version();
+            let new_version = entry.pin().version();
+            match new_version.cmp(old_version) {
+                std::cmp::Ordering::Greater => {
+                    self.highest = self.entries.len();
+                    self.multiple_versions = true;
+                    self.ambiguous = false;
+                }
+                std::cmp::Ordering::Less => self.multiple_versions = true,
+                std::cmp::Ordering::Equal => {
+                    self.ambiguous |= new_version.release().len() != old_version.release().len();
+                    // Prefer an unconditional witness. Otherwise, the most
+                    // recent sibling is likely to share the current platform.
+                    if !old.marker().pep508().is_true() {
+                        self.highest = self.entries.len();
+                    }
+                }
+            }
+        }
+        self.entries.push(entry);
+    }
+
+    /// If one of the highest pins applies, the sorted list must visit
+    /// this version first. On a tie we need all pins for that version
+    /// to agree on its spelling (e.g., 1.0 vs 1.0.0).
+    fn highest_pin(&self, env: MarkerTree) -> Option<&Entry> {
+        if self.entries.len() < 2 || self.ambiguous {
+            return None;
+        }
+        let entry = &self.entries[self.highest];
+        if self.multiple_versions {
+            let marker = entry.marker().pep508();
+            if marker.is_false()
+                || env.is_false()
+                || !(env.is_true() || marker.is_true() || env == marker)
+            {
+                return None;
+            }
+        }
+        Some(entry)
+    }
+}
 
 impl Preferences {
     /// Create a map of pinned packages from an iterator of [`Preference`] entries.
@@ -222,7 +276,7 @@ impl Preferences {
         preferences: impl IntoIterator<Item = Preference>,
         env: &ResolverEnvironment,
     ) -> Self {
-        let mut map = FxHashMap::<PackageName, Vec<_>>::default();
+        let mut map = FxHashMap::<PackageName, Entries>::default();
         for preference in preferences {
             // Filter non-matching preferences when resolving for an environment.
             if let Some(markers) = env.marker_environment() {
@@ -304,6 +358,7 @@ impl Preferences {
             (
                 name,
                 preferences
+                    .entries
                     .iter()
                     .map(|entry| (&entry.marker, &entry.index, entry.pin.version())),
             )
@@ -314,8 +369,27 @@ impl Preferences {
     pub(crate) fn get(&self, package_name: &PackageName) -> &[Entry] {
         self.0
             .get(package_name)
-            .map(Vec::as_slice)
+            .map(|list| list.entries.as_slice())
             .unwrap_or_default()
+    }
+
+    /// Return one entry if its version would be tried first and is
+    /// eligible. Otherwise return the original pins in insertion order.
+    pub(crate) fn shortlist(
+        &self,
+        name: &PackageName,
+        env: Option<MarkerTree>,
+        eligible: impl FnOnce(&Entry) -> bool,
+    ) -> &[Entry] {
+        let Some(list) = self.0.get(name) else {
+            return &[];
+        };
+        if let Some(pin) = env.and_then(|marker| list.highest_pin(marker))
+            && eligible(pin)
+        {
+            return std::slice::from_ref(pin);
+        }
+        &list.entries
     }
 
     /// Return the hashes for a package, if the version matches that of the pin.
@@ -327,7 +401,7 @@ impl Preferences {
         self.0
             .get(package_name)
             .into_iter()
-            .flatten()
+            .flat_map(|list| &list.entries)
             .find(|entry| entry.pin.version() == version)
             .map(|entry| entry.pin.hashes())
     }
