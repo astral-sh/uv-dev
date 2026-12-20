@@ -2965,6 +2965,9 @@ fn python_install_mirror_in_uv_toml_index() -> anyhow::Result<()> {
         default: false,
         compile_bytecode: false,
     }
+
+    ----- stderr -----
+    warning: Ignoring unknown setting `index[0].python-install-mirror` in `uv.toml`
     "#);
 
     Ok(())
@@ -3023,6 +3026,9 @@ fn python_install_mirror_in_pyproject_index() -> anyhow::Result<()> {
         default: false,
         compile_bytecode: false,
     }
+
+    ----- stderr -----
+    warning: Ignoring unknown setting `tool.uv.index[0].python-install-mirror` in `pyproject.toml`
     "#);
 
     Ok(())
