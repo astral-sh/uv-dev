@@ -28,6 +28,10 @@ pub(crate) struct Indexes {
 }
 
 impl Indexes {
+    pub(super) fn selectors(&self) -> impl Iterator<Item = &uv_pypi_types::ConflictItem> {
+        self.pins.selectors()
+    }
+
     /// Determine the set of explicit, pinned indexes in the [`Manifest`].
     pub(crate) fn from_manifest(
         manifest: &Manifest,

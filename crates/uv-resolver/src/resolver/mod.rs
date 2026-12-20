@@ -442,7 +442,23 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut reuse = environment::reuse::Reuse::new(
+            self.workspace_members.first(),
+            self.workspace_members.len(),
+            &self.conflicts,
+            matches!(
+                self.options.resolution_mode,
+                ResolutionMode::Lowest | ResolutionMode::Highest
+            ),
+            self.urls
+                .selectors()
+                .chain(self.indexes.selectors())
+                .chain(self.selector.prerelease_strategy().selectors()),
+        );
         'FORK: while let Some(fork) = forked_states.pop() {
+            if let Some(reuse) = &mut reuse {
+                reuse.start(&fork, forked_states.len());
+            }
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
@@ -472,6 +488,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             Ok(conflicts) => {
                                 for (affected, incompatibility) in conflicts {
+                                    if let Some(reuse) = &mut reuse {
+                                        reuse.cancel();
+                                    }
                                     // Conflict tracking: If there was a conflict, track affected and
                                     // culprit for all root cause incompatibilities
                                     state.record_conflict(affected, None, &incompatibility);
@@ -523,14 +542,12 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
-                            let (resolution, mut arena) = state.into_resolution();
-                            if let Some(next) = forked_states.last() {
-                                arena.rewind_to(&next.state.pubgrub);
-                            } else {
-                                // Release the final arena before merging the completed graph.
-                                arena = IncompatibilityArena::default();
+                            if !state.conflict_tracker.affected.is_empty()
+                                && let Some(reuse) = &mut reuse
+                            {
+                                reuse.cancel();
                             }
-                            incompatibility_arena = arena;
+                            let (resolution, mut arena) = state.into_resolution();
 
                             // Walk over the selected versions, and mark them as preferences. We have to
                             // add forks back as to not override the preferences from the lockfile for
@@ -573,7 +590,19 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 );
                             }
                             resolution.trace_resolution();
-                            resolutions.push(resolution)?;
+                            let record = reuse.as_mut().and_then(|r| r.record(&resolution));
+                            resolutions.push(resolution, record)?;
+                            if let Some(r) = &mut reuse {
+                                r.complete(&mut forked_states, &mut resolutions);
+                            }
+                            if let Some(next) = forked_states.last() {
+                                arena.rewind_to(&next.state.pubgrub);
+                            } else {
+                                // Release the final arena before merging the completed graph.
+                                arena = IncompatibilityArena::default();
+                            }
+                            incompatibility_arena = arena;
+
                             continue 'FORK;
                         };
                         trace!(
@@ -769,6 +798,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         );
                     }
                     ForkedDependencies::Unforked(dependencies) => {
+                        if let Some(reuse) = &mut reuse {
+                            reuse.observe(&state.pubgrub.package_store[next_id], &dependencies);
+                        }
                         state
                             .added_dependencies
                             .entry(next_id)
