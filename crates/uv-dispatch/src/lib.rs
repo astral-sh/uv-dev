@@ -814,6 +814,16 @@ impl std::ops::Deref for UniversalState {
 }
 
 impl UniversalState {
+    /// Resolve one lock with its own metadata and selector caches. A nested
+    /// build gets a fresh index as usual when this state is forked.
+    #[must_use]
+    pub fn for_standalone_lock() -> Self {
+        Self(SharedState {
+            index: InMemoryIndex::for_standalone_lock(),
+            ..SharedState::default()
+        })
+    }
+
     /// Return mutable access to the index owner between lock operations.
     pub fn index_mut(&mut self) -> &mut InMemoryIndex {
         self.0.index_mut()

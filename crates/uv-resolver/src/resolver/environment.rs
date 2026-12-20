@@ -1,5 +1,7 @@
+use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use itertools::Itertools;
 use tracing::trace;
@@ -619,6 +621,55 @@ pub(crate) fn fork_by_marker(
     ))
 }
 
+/// Preferences inserted after solving one fork often all carry the same
+/// marker. Keep its match result available while sorting other packages'
+/// preferences for the same environment.
+pub(crate) struct PreferenceMatches<'a> {
+    pending: &'a AtomicUsize,
+    scope: Option<MarkerTree>,
+    matches: FxHashMap<MarkerTree, bool>,
+}
+
+impl<'a> PreferenceMatches<'a> {
+    pub(crate) fn new(pending: &'a AtomicUsize) -> Self {
+        Self {
+            pending,
+            scope: None,
+            matches: FxHashMap::default(),
+        }
+    }
+
+    /// Keep first evaluations in comparator order. Creating a new marker can
+    /// affect how an endpoint is spelled later, including during lockfile
+    /// rendering. For the same reason, don't shorten the sort while there's
+    /// concurrent work which might intern markers from incoming metadata.
+    pub(crate) fn matcher(&mut self, env: &ResolverEnvironment) -> impl FnMut(MarkerTree) -> bool {
+        let mut idle = false;
+        move |marker| {
+            // Only the solver thread enqueues requests. Once the last response
+            // is published, the queue stays empty until this sort returns.
+            if !idle {
+                if self.pending.load(Ordering::Acquire) > 0 {
+                    return env.included_by_marker(marker);
+                }
+                idle = true;
+                let scope = env.fork_markers();
+                if self.scope != scope {
+                    self.matches.clear();
+                    self.scope = scope;
+                }
+            }
+            if self.matches.len() == 4096 {
+                self.matches.clear();
+            }
+            *self
+                .matches
+                .entry(marker)
+                .or_insert_with(|| env.included_by_marker(marker))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::ops::Bound;
@@ -752,5 +803,44 @@ mod tests {
             resolver_env.narrow_python_requirement(&pyreq),
             Some(python_requirement("3.11")),
         );
+    }
+
+    #[test]
+    fn sort_uses_cached_matches_after_last_response() {
+        let pending = AtomicUsize::new(1);
+        let mut cache = PreferenceMatches::new(&pending);
+        let windows = "sys_platform == 'win32'".parse::<MarkerTree>().unwrap();
+        let env = ResolverEnvironment::universal(vec![]).narrow_environment(windows);
+        {
+            let mut matches = cache.matcher(&env);
+            assert!(!matches(windows.negate()));
+            pending.fetch_sub(1, Ordering::Release);
+            assert!(matches(windows));
+            assert!(matches(windows));
+        }
+        assert!(!cache.matches.contains_key(&windows.negate()));
+        assert_eq!(cache.matches.get(&windows), Some(&true));
+
+        // The next sort can start while a new request is in flight.
+        pending.fetch_add(1, Ordering::Release);
+        assert!(!cache.matcher(&env)(windows.negate()));
+        assert!(!cache.matches.contains_key(&windows.negate()));
+    }
+
+    #[test]
+    fn preference_matches_are_specific_to_the_active_fork() {
+        let pending = AtomicUsize::new(0);
+        let mut cache = PreferenceMatches::new(&pending);
+        let env = ResolverEnvironment::universal(vec![]);
+        let py313 = "python_full_version == '3.13.*'"
+            .parse::<MarkerTree>()
+            .unwrap();
+        for region in [py313, py313.negate(), py313] {
+            let fork = env.narrow_environment(region);
+            let mut matches = cache.matcher(&fork);
+            assert_eq!(matches(py313), region == py313);
+            assert_eq!(matches(py313.negate()), region != py313);
+            assert!(matches(MarkerTree::TRUE));
+        }
     }
 }

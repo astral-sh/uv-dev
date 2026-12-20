@@ -72,6 +72,7 @@ pub(crate) use crate::resolver::availability::{
 };
 use crate::resolver::batch_prefetch::BatchPrefetcher;
 use crate::resolver::derivation::DerivationChainBuilder;
+pub(crate) use crate::resolver::environment::PreferenceMatches;
 pub use crate::resolver::environment::ResolverEnvironment;
 use crate::resolver::environment::{fork_by_marker, fork_version_by_python_requirement};
 pub(crate) use crate::resolver::fork_map::{ForkMap, ForkSet};
@@ -442,6 +443,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut matches = self.index.pending().map(PreferenceMatches::new);
         'FORK: while let Some(fork) = forked_states.pop() {
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
@@ -642,6 +644,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         Some(ResolverVersion::Unforked(version.clone()))
                     } else {
                         let decision = self.choose_version(
+                            matches.as_mut(),
                             next_package,
                             next_id,
                             source,
@@ -1182,6 +1185,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     #[cfg_attr(feature = "tracing-durations-export", instrument(skip_all, fields(%package)))]
     fn choose_version<'index>(
         &self,
+        matches: Option<&mut PreferenceMatches<'_>>,
         package: &PubGrubPackage,
         id: Id<PubGrubPackage>,
         source: PackageSource<'_>,
@@ -1230,6 +1234,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     requests,
                 ),
                 PackageSource::Registry(index) => self.choose_version_registry(
+                    matches,
                     package,
                     id,
                     name,
@@ -1407,6 +1412,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     /// if there is no version in this range.
     fn choose_version_registry<'index>(
         &self,
+        matches: Option<&mut PreferenceMatches<'_>>,
         package: &PubGrubPackage,
         id: Id<PubGrubPackage>,
         name: &PackageName,
@@ -1451,6 +1457,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
         // Find a version.
         let candidate = self.selector.select(
+            matches,
             name,
             range,
             version_maps,
@@ -1785,6 +1792,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         ));
 
         let base_candidate = self.selector.select(
+            None,
             name,
             &range,
             version_maps,
@@ -2365,6 +2373,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 }
                 None => {}
             }
+            self.index.published();
         }
 
         Ok::<(), ResolveError>(())
@@ -2575,6 +2584,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 // Try to find a compatible version. If there aren't any compatible versions,
                 // short-circuit.
                 let candidate = self.selector.select(
+                    None,
                     &package_name,
                     &range,
                     version_map,

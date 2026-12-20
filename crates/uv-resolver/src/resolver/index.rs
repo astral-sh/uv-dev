@@ -1,5 +1,6 @@
 use std::hash::BuildHasherDefault;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rustc_hash::FxHasher;
 use uv_distribution_types::{IndexUrl, VariantsJsonContent};
@@ -16,6 +17,10 @@ pub struct InMemoryIndex(Arc<SharedInMemoryIndex>);
 
 #[derive(Default)]
 struct SharedInMemoryIndex {
+    /// Present only when all metadata reads during the solve are driven by
+    /// its own request queue. Keep a request outstanding from before enqueue
+    /// through publication of its response.
+    pending: Option<AtomicUsize>,
     /// A map from package name to the metadata for that package and the index where the metadata
     /// came from.
     implicit: FxOnceMap<PackageName, Arc<VersionsResponse>>,
@@ -35,6 +40,31 @@ pub(crate) type FxRegisteredEntry<'a, K, V> =
     RegisteredEntry<'a, K, V, BuildHasherDefault<FxHasher>>;
 
 impl InMemoryIndex {
+    /// An index for a standalone lock operation with no other producer.
+    #[must_use]
+    pub fn for_standalone_lock() -> Self {
+        Self(Arc::new(SharedInMemoryIndex {
+            pending: Some(AtomicUsize::new(0)),
+            ..SharedInMemoryIndex::default()
+        }))
+    }
+
+    pub(super) fn pending(&self) -> Option<&AtomicUsize> {
+        self.0.pending.as_ref()
+    }
+
+    pub(super) fn queued(&self) {
+        if let Some(pending) = self.pending() {
+            pending.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    pub(super) fn published(&self) {
+        if let Some(pending) = self.pending() {
+            pending.fetch_sub(1, Ordering::Release);
+        }
+    }
+
     /// Returns a reference to the package metadata map.
     pub(crate) fn implicit(&self) -> &FxOnceMap<PackageName, Arc<VersionsResponse>> {
         &self.0.implicit
