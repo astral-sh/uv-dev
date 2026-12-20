@@ -53,29 +53,42 @@ struct ParsedOptions {
     unknown: Vec<UnknownSetting>,
 }
 
-/// An unrecognized key and its enclosing settings table, if any.
+/// An unrecognized setting and the scope in which it appears.
 #[derive(Debug, Clone)]
 struct UnknownSetting {
-    group: Option<&'static str>,
+    group: Option<UnknownSettingGroup>,
     key: String,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum UnknownSettingGroup {
+    Table(&'static str),
+    Index(usize),
+}
+
 impl UnknownSetting {
-    /// Render the key as a TOML path under the given prefix.
+    /// Render the key's path under the given prefix.
     fn display(&self, prefix: &[&str]) -> impl fmt::Display {
         fmt::from_fn(move |formatter| {
             let mut writer = DiagnosticKeyWriter(formatter);
+            let group = self.group.map(|group| match group {
+                UnknownSettingGroup::Table(name) => (name, None),
+                UnknownSettingGroup::Index(index) => ("index", Some(index)),
+            });
             let components = prefix
                 .iter()
-                .copied()
-                .chain(self.group)
-                .chain(iter::once(self.key.as_str()));
-            for (index, component) in components.enumerate() {
-                if index > 0 {
+                .map(|&component| (component, None))
+                .chain(group)
+                .chain(iter::once((self.key.as_str(), None)));
+            for (position, (component, index)) in components.enumerate() {
+                if position > 0 {
                     writer.key_sep()?;
                 }
                 let key = TomlKeyBuilder::new(component);
                 writer.key(key.as_unquoted().unwrap_or_else(|| key.as_basic()))?;
+                if let Some(index) = index {
+                    write!(writer.0, "[{index}]")?;
+                }
             }
             Ok(())
         })
@@ -131,24 +144,33 @@ impl ParsedOptions {
             let IgnoredPath::Map { parent, key } = path else {
                 return;
             };
-            if let IgnoredPath::Root = parent {
-                unknown.push(UnknownSetting { group: None, key });
-            } else if let IgnoredPath::Some { parent } = parent
-                && let IgnoredPath::Map {
-                    parent: IgnoredPath::Root,
-                    key: group,
-                } = parent
-            {
-                let group = match group.as_str() {
+            let group = match parent {
+                IgnoredPath::Root => None,
+                IgnoredPath::Some {
+                    parent:
+                        IgnoredPath::Map {
+                            parent: IgnoredPath::Root,
+                            key: group,
+                        },
+                } => Some(UnknownSettingGroup::Table(match group.as_str() {
                     "pip" => "pip",
                     "audit" => "audit",
                     _ => return,
-                };
-                unknown.push(UnknownSetting {
-                    group: Some(group),
-                    key,
-                });
-            }
+                })),
+                IgnoredPath::Seq {
+                    parent:
+                        IgnoredPath::Some {
+                            parent:
+                                IgnoredPath::Map {
+                                    parent: IgnoredPath::Root,
+                                    key: group,
+                                },
+                        },
+                    index,
+                } if group == "index" => Some(UnknownSettingGroup::Index(*index)),
+                _ => return,
+            };
+            unknown.push(UnknownSetting { group, key });
         }
     }
 
