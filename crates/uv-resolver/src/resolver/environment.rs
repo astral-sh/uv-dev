@@ -123,6 +123,39 @@ enum Kind {
 }
 
 impl ResolverEnvironment {
+    /// Classify a fork once no conflict set can split it again.
+    pub(super) fn conflict_assignment(
+        &self,
+        bits: &rustc_hash::FxHashMap<ConflictItem, u64>,
+        sets: &[u64],
+    ) -> Option<(MarkerTree, u64)> {
+        let Kind::Universal {
+            markers,
+            include,
+            exclude,
+            ..
+        } = &self.kind
+        else {
+            return None;
+        };
+        for item in include.iter() {
+            if !bits.contains_key(item) || exclude.contains(item) {
+                return None;
+            }
+        }
+        // With only project extras in the conflict sets, included_by_group
+        // admits each extra unless excluded. The solver can leave an extra
+        // unspecified once everyone it conflicts with is excluded.
+        let mut mask = (1_u64 << bits.len()) - 1;
+        for item in exclude.iter() {
+            mask &= !*bits.get(item)?;
+        }
+        if sets.iter().any(|set| (mask & set).count_ones() > 1) {
+            return None;
+        }
+        Some((*markers, mask))
+    }
+
     /// Create a resolver environment that is fixed to one and only one marker
     /// environment.
     ///

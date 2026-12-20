@@ -12073,3 +12073,167 @@ fn conflicting_extras_with_environment_dependent_dependency() -> Result<()> {
 
     Ok(())
 }
+
+/// Both dark and preview conflict with light. Omitting light lets the solver
+/// leave dark unspecified in both the preview and non-preview forks.
+/// Dark mode needs the codec on every platform. Its paint extra is used only
+/// in previews on Windows. Dropping previews must also drop the paint extra,
+/// even when both the viewer and codec remain reachable.
+#[test]
+fn dropping_one_conflicting_extra_preserves_independent_paths() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.viewer.versions."1.0"]
+        extras.svg = ["codec[paint]; sys_platform == 'win32'"]
+        sdist = false
+
+        [packages.viewer.versions."2.0"]
+        extras.svg = ["codec[paint]; sys_platform == 'win32'"]
+        sdist = false
+
+        [packages.codec.versions."1.0"]
+        extras.paint = ["palette"]
+        sdist = false
+
+        [packages.palette.versions."1.0"]
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["viewer"]
+
+        [project.optional-dependencies]
+        dark = ["codec"]
+        # Only light splits by Python version, so the saved lock keeps
+        # the conflict conditions on the initial forks of the upgrade.
+        light = [
+            "codec==1.0; python_version < '3.13'",
+            "codec; python_version >= '3.13'",
+        ]
+        preview = ["viewer[svg]"]
+
+        [tool.uv]
+        constraint-dependencies = [
+            "viewer==2.0; sys_platform == 'win32'",
+            "viewer==1.0; sys_platform != 'win32'",
+        ]
+        conflicts = [
+            [{ extra = "light" }, { extra = "preview" }],
+            [{ extra = "light" }, { extra = "dark" }],
+        ]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .arg("--upgrade-package").arg("viewer"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    let export = ["--frozen", "--no-hashes", "--no-header", "--no-annotate"];
+    uv_snapshot!(context.filters(), context.export().args(export).arg("--extra=dark"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    codec==1.0
+    viewer==1.0 ; sys_platform != 'win32'
+    viewer==2.0 ; sys_platform == 'win32'
+    ");
+
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .arg("--extra=dark").arg("--extra=preview"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    codec==1.0
+    palette==1.0 ; sys_platform == 'win32'
+    viewer==1.0 ; sys_platform != 'win32'
+    viewer==2.0 ; sys_platform == 'win32'
+    ");
+    Ok(())
+}
+
+/// In the fork with neither extra, only the driver requires an anchor.
+/// Resolution keeps the version from an earlier fork. Metadata prefetch
+/// sees the relaxed range and caches version 2. A later offline command
+/// can observe whether that request was skipped.
+#[test]
+fn dropping_the_last_bound_preserves_metadata_prefetch() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.driver.versions."1"]
+        requires = ["anchor"]
+        sdist = false
+
+        [packages.anchor.versions."1"]
+        sdist = false
+
+        [packages.anchor.versions."2"]
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["driver"]
+
+        [project.optional-dependencies]
+        dark = ["anchor<=1"]
+        light = [
+            "anchor==1; sys_platform == 'linux'",
+            "anchor<=1; sys_platform != 'linux'",
+        ]
+
+        [tool.uv]
+        conflicts = [[{ extra = "dark" }, { extra = "light" }]]
+        "#,
+    )?;
+    let index = server.index_url();
+    let upgrade = |package: &str| {
+        let mut command = context.lock();
+        command.args(["--default-index", &index, "--upgrade-package", package]);
+        command
+    };
+    uv_snapshot!(context.filters(), upgrade("anchor==1").arg("--no-cache"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), upgrade("anchor"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("anchor==2")?;
+    uv_snapshot!(context.filters(), context.pip_compile().args([
+        "requirements.in", "--offline", "--default-index", &index, "--no-header", "--no-annotate",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    anchor==2
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
