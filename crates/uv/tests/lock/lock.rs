@@ -5407,6 +5407,62 @@ fn lock_project_with_build_constraint_sources() -> Result<()> {
     Ok(())
 }
 
+/// Every newer parent requires a pair of extras that conflicts with the project's cap.
+/// The oldest parent requires only the compatible extra and leaves its version unpinned.
+#[test]
+#[cfg(feature = "test-universal")]
+fn lock_extra_after_dropping_sibling() -> Result<()> {
+    let mut index = indoc! {r#"
+        [packages.parent.versions."1.0.0"]
+        requires = ["collection[core]"]
+
+        [packages.cap.versions."1.0.0"]
+        [packages.cap.versions."2.0.0"]
+        [packages.feature.versions."1.0.0"]
+    "#}
+    .to_owned();
+    for version in 2..=9 {
+        writeln!(
+            index,
+            indoc! {r#"
+            [packages.parent.versions."{version}.0.0"]
+            requires = ["collection[core,extended]=={version}.0.0"]
+
+            [packages.collection.versions."{version}.0.0"]
+            extras = {{ core = ["feature"], extended = ["cap>=2"] }}
+        "#},
+            version = version
+        )?;
+    }
+    let server = PackseServer::from_inline_toml(&index)?;
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, server.index_url());
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["parent", "cap==1"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    Prepared 4 packages in [TIME]
+    Installed 4 packages in [TIME]
+     + cap==1.0.0
+     + collection==9.0.0
+     + feature==1.0.0
+     + parent==1.0.0
+    ");
+
+    Ok(())
+}
+
 /// Lock a project with a dependency that has an extra.
 #[cfg(feature = "test-universal")]
 #[test]

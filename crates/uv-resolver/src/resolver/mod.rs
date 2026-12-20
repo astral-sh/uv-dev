@@ -3193,6 +3193,7 @@ impl<'index> ForkState<'index> {
         index: &InMemoryIndex,
         installed_packages: &InstalledPackages,
     ) {
+        let mut propagated = FxHashSet::default();
         for dependency in &dependencies {
             let PubGrubDependency {
                 package,
@@ -3207,6 +3208,12 @@ impl<'index> ForkState<'index> {
 
             let proxy_package = self.pubgrub.package_store.alloc(package.clone());
             let base_package_id = self.pubgrub.package_store.alloc(base_package.clone());
+            // When a parent requires several extras in the same version range,
+            // the first proxy already propagates that range to their common base.
+            // Every proxy still pins the base when its version is selected.
+            if dependencies.len() > 1 && !propagated.insert((base_package_id, version)) {
+                continue;
+            }
             // Constrain the proxy and base to the same version range so conflicts reject the
             // whole range without enumerating each proxy version.
             self.pubgrub.add_dependency(

@@ -155,11 +155,46 @@ impl PubGrubPriorities {
         }
     }
 
+    /// Check an extra that repeatedly caused conflicts before its siblings on the next version.
+    ///
+    /// The extra's proxy needs to move with it. Otherwise, we can decide every other
+    /// proxy before even discovering the package that declares the conflicting dependency.
+    fn promote_extra(&mut self, name: &PackageName, package: &PubGrubPackage) -> bool {
+        let Some(extra) = package.extra() else {
+            return false;
+        };
+        let marker = package.marker();
+        let mut siblings = Vec::new();
+        for (other, slot) in &mut self.virtual_package_tiebreaker {
+            if other.name_no_root() == Some(name)
+                && other.marker() == marker
+                && let Some(other_extra) = other.extra()
+            {
+                siblings.push((other_extra == extra, slot));
+            }
+        }
+        if siblings.iter().all(|(affected, _)| *affected) {
+            return false;
+        }
+
+        // Permute only the slots belonging to extras with the same name and marker.
+        // Keep every other package's slot and the relative order of the remaining extras.
+        siblings.sort_unstable_by_key(|(_, slot)| Reverse(**slot));
+        let slots = siblings.iter().map(|(_, slot)| **slot).collect::<Vec<_>>();
+        siblings.sort_by_key(|(affected, _)| !affected);
+
+        let mut changed = false;
+        for ((_, priority), slot) in siblings.into_iter().zip(slots) {
+            changed |= *priority != slot;
+            *priority = slot;
+        }
+        changed
+    }
+
     /// Mark a package as prioritized by setting it to [`PubGrubPriority::ConflictEarly`], if it
     /// doesn't have a higher priority already.
     ///
-    /// Returns whether the priority was changed, i.e., it's the first time we hit this condition
-    /// for the package.
+    /// Returns whether the name priority or the ordering of its extras changed.
     pub(crate) fn mark_conflict_early(&mut self, package: &PubGrubPackage) -> bool {
         let Some(name) = package.name_no_root() else {
             // Virtual packages without a real package attached (such as the root package or Python
@@ -167,6 +202,7 @@ impl PubGrubPriorities {
             return false;
         };
 
+        let promoted_extra = self.promote_extra(name, package);
         let len = self.package_priority.len();
         match self.package_priority.entry_ref(name) {
             EntryRef::Vacant(entry) => {
@@ -175,8 +211,7 @@ impl PubGrubPriorities {
             }
             EntryRef::Occupied(mut entry) => {
                 if matches!(entry.get(), PubGrubPriority::ConflictEarly(_)) {
-                    // Already in the right category
-                    return false;
+                    return promoted_extra;
                 }
                 let index = Self::get_index(&entry).unwrap_or(len);
                 entry.insert(PubGrubPriority::ConflictEarly(Reverse(index)));
