@@ -35,7 +35,37 @@ enum PinMetadata<'index> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FilePins<'index>(FxHashMap<(PackageName, Version), FilePin<'index>>);
 
+/// The artifact and its registered metadata for a release selected in another fork.
+pub(crate) struct RegisteredFile<'index> {
+    key: (PackageName, Version),
+    pin: FilePin<'index>,
+}
+
 impl<'index> FilePins<'index> {
+    pub(crate) fn registered(
+        &self,
+        name: &PackageName,
+        version: &Version,
+    ) -> Option<RegisteredFile<'index>> {
+        let key = (name.clone(), version.clone());
+        let pin = self.0.get(&key)?;
+        matches!(
+            pin,
+            FilePin::Registry {
+                metadata: PinMetadata::Registered(_),
+                ..
+            }
+        )
+        .then(|| RegisteredFile {
+            key,
+            pin: pin.clone(),
+        })
+    }
+
+    pub(crate) fn restore(&mut self, file: &RegisteredFile<'index>) {
+        self.0.insert(file.key.clone(), file.pin.clone());
+    }
+
     /// Pin a registry candidate, registering its metadata at most once in this fork.
     ///
     /// Within a fork, each `(name, version)` selects the same artifact. Proxy packages may pin it
