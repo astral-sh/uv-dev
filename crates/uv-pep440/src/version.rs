@@ -262,6 +262,23 @@ enum VersionInner {
 }
 
 impl Version {
+    /// Conservatively checks whether two versions have the same representation.
+    ///
+    /// For packed versions this includes the number of release segments. For
+    /// heap-allocated versions it checks that they share the same allocation.
+    /// Equivalent versions can return false.
+    #[must_use]
+    #[inline]
+    pub fn same_representation(&self, other: &Self) -> bool {
+        match (&self.inner, &other.inner) {
+            (VersionInner::Small { small: a }, VersionInner::Small { small: b }) => {
+                a.repr == b.repr && a.len == b.len
+            }
+            (VersionInner::Full { full: a }, VersionInner::Full { full: b }) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
     /// Create a new version from an iterator of segments in the release part
     /// of a version.
     ///

@@ -11,6 +11,7 @@ use uv_pypi_types::{HashDigest, HashDigests, HashError};
 use uv_requirements_txt::{RequirementEntry, RequirementsTxtRequirement};
 
 use crate::ResolverEnvironment;
+use crate::preference_order::OrderCache;
 use crate::universal_marker::UniversalMarker;
 
 #[derive(thiserror::Error, Debug)]
@@ -211,9 +212,26 @@ impl Entry {
 /// Preferences should be prioritized first by whether their marker matches and then by the order
 /// they are stored, so that a lockfile has higher precedence than sibling forks.
 #[derive(Debug, Clone, Default)]
-pub struct Preferences(FxHashMap<PackageName, Vec<Entry>>);
+pub struct Preferences(Box<PreferenceMap>);
+
+#[derive(Clone, Default)]
+struct PreferenceMap {
+    map: FxHashMap<PackageName, Vec<Entry>>,
+    // Entry indices remain valid because insert only appends.
+    orders: OrderCache,
+}
+
+impl std::fmt::Debug for PreferenceMap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.map.fmt(f)
+    }
+}
 
 impl Preferences {
+    pub(super) fn orders(&self) -> &OrderCache {
+        &self.0.orders
+    }
+
     /// Create a map of pinned packages from an iterator of [`Preference`] entries.
     ///
     /// The provided [`ResolverEnvironment`] will be used to filter the preferences
@@ -271,7 +289,10 @@ impl Preferences {
             }
         }
 
-        Self(map)
+        Self(Box::new(PreferenceMap {
+            map,
+            orders: OrderCache::default(),
+        }))
     }
 
     /// Insert a preference at the back.
@@ -283,7 +304,7 @@ impl Preferences {
         pin: impl Into<Pin>,
         source: PreferenceSource,
     ) {
-        self.0.entry(package_name).or_default().push(Entry {
+        self.0.map.entry(package_name).or_default().push(Entry {
             marker: markers,
             index: PreferenceIndex::from(index),
             pin: pin.into(),
@@ -300,7 +321,7 @@ impl Preferences {
             impl Iterator<Item = (&UniversalMarker, &PreferenceIndex, &Version)>,
         ),
     > {
-        self.0.iter().map(|(name, preferences)| {
+        self.0.map.iter().map(|(name, preferences)| {
             (
                 name,
                 preferences
@@ -313,6 +334,7 @@ impl Preferences {
     /// Return the pinned version for a package, if any.
     pub(crate) fn get(&self, package_name: &PackageName) -> &[Entry] {
         self.0
+            .map
             .get(package_name)
             .map(Vec::as_slice)
             .unwrap_or_default()
@@ -325,6 +347,7 @@ impl Preferences {
         version: &Version,
     ) -> Option<&[HashDigest]> {
         self.0
+            .map
             .get(package_name)
             .into_iter()
             .flatten()
