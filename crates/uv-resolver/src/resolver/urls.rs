@@ -38,6 +38,10 @@ pub(crate) struct Urls {
 }
 
 impl Urls {
+    pub(super) fn selectors(&self) -> impl Iterator<Item = &uv_pypi_types::ConflictItem> {
+        self.overrides.selectors()
+    }
+
     pub(crate) fn from_manifest(
         manifest: &Manifest,
         env: &ResolverEnvironment,

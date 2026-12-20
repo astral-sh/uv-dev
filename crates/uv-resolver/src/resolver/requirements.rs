@@ -1,11 +1,11 @@
 //! Expand requirements before lowering them into PubGrub dependencies.
 
 use std::borrow::Cow;
-use std::collections::VecDeque;
 use std::{iter, slice};
 
 use either::Either;
-use rustc_hash::FxHashSet;
+use indexmap::IndexSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use tracing::trace;
 
 use uv_configuration::{Constraints, DependencyModifierScope, DependencyModifiers};
@@ -89,6 +89,7 @@ impl<'a> RequirementExpander<'a> {
         &'data self,
         dependencies: &'data [Requirement],
         context: RequirementContext<'data>,
+        mut recursive_sources: Option<&mut FxHashSet<ExtraName>>,
     ) -> impl Iterator<Item = Cow<'data, Requirement>> {
         let requirements = self.requirements_for_context(dependencies, context);
         let (name, version) = match context {
@@ -115,16 +116,16 @@ impl<'a> RequirementExpander<'a> {
 
         // Transitively process all extras that are recursively included, starting with the current
         // extra.
-        let mut seen = FxHashSet::<(ExtraName, MarkerTree)>::default();
-        let mut queue: VecDeque<_> = requirements
+        let mut queue: IndexSet<_, FxBuildHasher> = requirements
             .iter()
             .filter(|req| name == &req.name)
             .flat_map(|req| req.extras.iter().cloned().map(|extra| (extra, req.marker)))
             .collect();
-        while let Some((extra, marker)) = queue.pop_front() {
-            if !seen.insert((extra.clone(), marker)) {
-                continue;
-            }
+        // Process each pair at its first position in the queue. This keeps
+        // the breadth-first order when multiple paths activate the same extra.
+        let mut cursor = 0;
+        while let Some((extra, marker)) = queue.get_index(cursor).cloned() {
+            cursor += 1;
             for requirement in self.requirements_for_context(
                 dependencies,
                 RequirementContext::Extra {
@@ -164,7 +165,7 @@ impl<'a> RequirementExpander<'a> {
                     continue;
                 }
                 if name == &requirement.name {
-                    // Add each transitively included extra.
+                    let queued = queue.len();
                     queue.extend(
                         requirement
                             .extras
@@ -172,6 +173,16 @@ impl<'a> RequirementExpander<'a> {
                             .cloned()
                             .map(|extra| (extra, requirement.marker)),
                     );
+
+                    // Removing this edge in a sibling matters if it activates
+                    // a new extra or leaves a requirement on the project.
+                    if let Some(sources) = recursive_sources.as_deref_mut()
+                        && (queue.len() != queued
+                            || requirement.extras.is_empty()
+                            || !requirement.source.is_empty())
+                    {
+                        sources.insert(extra.clone());
+                    }
                 }
 
                 // Retain the requirement, including any recursively reached self-constraint.
