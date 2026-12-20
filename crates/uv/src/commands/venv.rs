@@ -35,7 +35,7 @@ use uv_shell::{Shell, shlex_posix, shlex_windows};
 use uv_types::{
     AnyErrorBuild, BuildContext, BuildIsolation, BuildStack, HashStrategy, SourceTreeEditablePolicy,
 };
-use uv_virtualenv::{OnExisting, RemovalReason, Seed, UpgradePolicy};
+use uv_virtualenv::{Error as VirtualenvError, OnExisting, RemovalReason, Seed, UpgradePolicy};
 use uv_warnings::warn_user;
 use uv_workspace::{DiscoveryOptions, VirtualProject, WorkspaceCache, WorkspaceErrorKind};
 
@@ -53,7 +53,7 @@ use uv_python_discovery::report_interpreter;
 #[derive(Error, Debug)]
 enum VenvError {
     #[error("Failed to create virtual environment")]
-    Creation(#[source] uv_virtualenv::Error),
+    Creation(#[source] VirtualenvError),
 
     #[error("Failed to install seed packages into virtual environment")]
     Seed(#[source] AnyErrorBuild),
@@ -271,7 +271,7 @@ pub(crate) async fn venv(
     };
 
     // Create the virtual environment.
-    let venv = uv_virtualenv::create_venv(
+    let venv = match uv_virtualenv::create_venv(
         &path,
         interpreter,
         prompt,
@@ -280,8 +280,14 @@ pub(crate) async fn venv(
         relocatable,
         seed,
         upgrade_policy,
-    )
-    .map_err(VenvError::Creation)?;
+    ) {
+        Ok(venv) => venv,
+        Err(error @ VirtualenvError::ReplacementDeclined { .. }) => {
+            writeln!(printer.stderr_important(), "{error}")?;
+            return Ok(ExitStatus::Error);
+        }
+        Err(error) => return Err(VenvError::Creation(error).into()),
+    };
 
     // Install seed packages.
     if let Seed::Enabled = seed {
