@@ -1,0 +1,10 @@
+{
+  "outcome": "fixed",
+  "summary": "Declining to replace an existing virtual environment now reports that `uv venv` cancelled the operation and kept the environment. The command retains exit status 2 for script compatibility. The updated interactive regression test checks the message and verifies that Python still runs from the preserved environment.",
+  "validation": [
+    "Verified that the parent regression passed with the original diagnostic and that the updated snapshot failed before the production fix.",
+    "Passed five focused debug-profile `venv` integration tests covering interactive cancellation, non-interactive refusal, and replacement options.",
+    "Passed `python_find::python_find_venv`, formatting, and `git diff --check`."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3769"
+}
