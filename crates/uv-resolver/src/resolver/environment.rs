@@ -143,8 +143,8 @@ impl ResolverEnvironment {
                 return None;
             }
         }
-        // With only project extras in the conflict sets, included_by_group
-        // admits each extra unless excluded. The solver can leave an extra
+        // With only extras and groups in the conflict sets, included_by_group
+        // admits each item unless excluded. The solver can leave an item
         // unspecified once everyone it conflicts with is excluded.
         let mut mask = (1_u64 << bits.len()) - 1;
         for item in exclude.iter() {

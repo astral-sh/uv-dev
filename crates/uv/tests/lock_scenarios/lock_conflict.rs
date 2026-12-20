@@ -12540,3 +12540,76 @@ fn frozen_exports_respect_overlapping_direct_constraints() -> Result<()> {
 
     Ok(())
 }
+
+/// An extra and a dependency group can share a name and need different
+/// versions of the same package. Dropping an unrelated extra must preserve
+/// that choice, including on upgrades that reuse the locked partitions.
+#[test]
+fn group_and_extra_with_same_name_lock_independently() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.scale.versions."1.0"]
+        sdist = false
+        [packages.scale.versions."2.0"]
+        sdist = false
+        [packages.ticks.versions."1.0"]
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "chart"
+        version = "0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        legacy = [
+            "scale==2.0; sys_platform == 'win32'",
+            "scale>=1; sys_platform != 'win32'",
+        ]
+        grid = ["ticks"]
+        paper = ["ticks; sys_platform == 'win32'"]
+
+        [dependency-groups]
+        legacy = ["scale==1.0"]
+
+        [tool.uv]
+        conflicts = [
+            [{extra = "legacy"}, {group = "legacy"}],
+            [{extra = "grid"}, {extra = "paper"}],
+        ]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().arg("--upgrade-package=ticks")
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    let export = ["--frozen", "--no-hashes", "--no-header", "--no-annotate"];
+    uv_snapshot!(context.filters(), context.export().args(export).arg("--group=legacy"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    scale==1.0
+    ");
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .args(["--extra=legacy", "--extra=grid"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    scale==1.0 ; sys_platform != 'win32'
+    scale==2.0 ; sys_platform == 'win32'
+    ticks==1.0
+    ");
+    Ok(())
+}

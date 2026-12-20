@@ -60,6 +60,7 @@ pub(super) struct Projections {
     bits: FxHashMap<ConflictItem, u64>,
     sets: Vec<u64>,
     extras: FxHashMap<ExtraName, u64>,
+    group_mask: u64,
     regions: FxHashMap<MarkerTree, Region>,
     preferences: FxHashMap<PackageName, Choices>,
     budget: usize,
@@ -197,6 +198,7 @@ impl Projections {
         }
         let mut bits = FxHashMap::default();
         let mut extras = FxHashMap::default();
+        let mut group_mask = 0;
         for item in r
             .conflicts
             .iter()
@@ -206,10 +208,17 @@ impl Projections {
                 return None;
             }
             let next = 1 << bits.len();
-            extras.insert(
-                item.extra()?.clone(),
-                *bits.entry(item.clone()).or_insert(next),
-            );
+            let bit = *bits.entry(item.clone()).or_insert(next);
+            if let Some(extra) = item.extra() {
+                extras.insert(extra.clone(), bit);
+            } else if item.group().is_some() {
+                group_mask |= bit;
+            } else {
+                return None;
+            }
+        }
+        if extras.is_empty() {
+            return None;
         }
         let sets = r
             .conflicts
@@ -267,6 +276,7 @@ impl Projections {
             bits,
             sets,
             extras,
+            group_mask,
             regions,
             preferences,
             budget: MAX_GRAPH_ITEMS,
@@ -296,7 +306,11 @@ impl Projections {
             return None;
         }
         let region = self.regions.get(&at.0)?;
-        let needed = self.budget > 0 && region.pending.iter().any(|other| other & !at.1 == 0);
+        let needed = self.budget > 0
+            && region
+                .pending
+                .iter()
+                .any(|other| can_remove_extras(at.1, *other, self.group_mask));
         if !needed {
             return None;
         }
@@ -326,10 +340,8 @@ impl Projections {
                 return None;
             };
             let deps = if let PackageNodeKind::Group(group) = kind {
-                // Every root request is unconditional and none of the
-                // conflicts involve a group. Removing an extra preserves
-                // this group. Require its dependencies to be unconditional
-                // too, and exclude recursive requests for the project.
+                // Both forks include the same groups. Require unconditional
+                // dependencies and exclude recursive requests for the project.
                 let deps = archive.metadata.dependency_groups.get(group)?.as_ref();
                 if deps
                     .iter()
@@ -380,7 +392,7 @@ impl Projections {
                 }
             }
         }
-        if present != at.1 | COMMON {
+        if present != (at.1 & !self.group_mask) | COMMON {
             return None;
         }
         let root = *solution
@@ -646,7 +658,7 @@ impl Projections {
         region.pending.remove(&active);
         let mask = active | COMMON;
         for donor in region.donors.iter_mut().rev() {
-            if active & !donor.at.1 != 0 {
+            if !can_remove_extras(donor.at.1, active, self.group_mask) {
                 continue;
             }
             let removed = donor.at.1 & !active;
@@ -915,4 +927,10 @@ fn may_activate(marker: MarkerTree, active: Option<&ExtraName>) -> bool {
         }
         _ => !marker.is_false(),
     }
+}
+
+/// Only extras may be dropped. We attribute group dependencies to COMMON
+/// because the donor and recipient have identical group assignments.
+fn can_remove_extras(donor: u64, recipient: u64, groups: u64) -> bool {
+    recipient & !donor == 0 && (donor ^ recipient) & groups == 0
 }
