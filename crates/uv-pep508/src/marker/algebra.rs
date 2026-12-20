@@ -71,6 +71,8 @@ use crate::{
     ExtraOperator, MarkerExpression, MarkerOperator, MarkerValueString, MarkerValueVersion,
 };
 
+#[cfg(target_has_atomic = "64")]
+pub(super) mod frontier;
 pub(super) mod isop;
 mod platform;
 

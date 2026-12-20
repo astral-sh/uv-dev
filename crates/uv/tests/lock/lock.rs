@@ -34971,6 +34971,40 @@ fn inactive_variant_index_pin() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn lock_reports_source_overlap_across_python_version_gap() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "root"
+            version = "0.1"
+            requires-python = ">=3.11"
+            [tool.uv.sources]
+            gap = [
+                { path = "a", marker = "python_version < '3.12' or python_version >= '3.14'" },
+                { path = "b", marker = "python_version == '3.13' and implementation_name == 'cpython'" },
+            ]
+            overlap = [
+                { path = "a", marker = "python_version < '3.12' or python_version >= '3.14'" },
+                { path = "b", marker = "python_version >= '3.13' and implementation_name == 'cpython'" },
+            ]
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: Failed to parse `tool.uv.sources`
+      cause: Source markers must be disjoint, but the following markers overlap: `python_full_version < '3.12' or python_full_version >= '3.14'` and `python_full_version >= '3.13' and implementation_name == 'cpython'`.
+
+    hint: replace `python_full_version >= '3.13' and implementation_name == 'cpython'` with `python_full_version == '3.13.*' and implementation_name == 'cpython'`
+    ");
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_multiple_sources_index_disjoint_markers() -> Result<()> {

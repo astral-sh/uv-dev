@@ -898,6 +898,10 @@ impl MarkerTree {
         if let Some(disjoint) = self.0.is_disjoint_trivial(other.0) {
             return disjoint;
         }
+        #[cfg(target_has_atomic = "64")]
+        if let Some(disjoint) = super::algebra::frontier::get(self.0, other.0) {
+            return disjoint;
+        }
         INTERNER.lock().is_disjoint_nontrivial(self.0, other.0)
     }
 
