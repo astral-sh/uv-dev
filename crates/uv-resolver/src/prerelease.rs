@@ -33,13 +33,18 @@ enum PrereleasePolicy {
     Explicit(ForkSet),
 }
 
+impl PrereleasePolicy {
+    fn is_conditional(&self) -> bool {
+        match self {
+            Self::Disallow | Self::Allow | Self::IfNecessary => false,
+            Self::Explicit(_) => true,
+        }
+    }
+}
+
 impl PrereleaseStrategy {
     pub(crate) fn is_conditional(&self) -> bool {
-        matches!(self.default, PrereleasePolicy::Explicit(_))
-            || self
-                .package
-                .values()
-                .any(|p| matches!(p, PrereleasePolicy::Explicit(_)))
+        self.default.is_conditional() || self.package.values().any(PrereleasePolicy::is_conditional)
     }
 
     #[allow(deprecated)]

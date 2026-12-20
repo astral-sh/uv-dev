@@ -46,7 +46,7 @@ use uv_torch::TorchStrategy;
 use uv_types::{BuildContext, HashStrategy, InstalledPackagesProvider};
 use uv_warnings::warn_user_once;
 
-use crate::candidate_selector::{Candidate, CandidateDist, CandidateSelector, answers};
+use crate::candidate_selector::{Candidate, CandidateDist, CandidateSelector, PreferenceSearches};
 use crate::dependency_provider::UvDependencyProvider;
 use crate::error::{NoSolutionError, ResolveError, derivation_tree_packages};
 use crate::fork_indexes::ForkIndexes;
@@ -464,14 +464,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
-        let mut answer_cache = ((forked_states.len() >= 8 || !self.conflicts.is_empty())
-            && matches!(
-                self.options.resolution_mode,
-                ResolutionMode::Lowest | ResolutionMode::Highest
-            )
-            && self.recorder.is_none()
-            && !self.selector.prerelease_strategy().is_conditional())
-        .then(Box::<answers::Cache>::default);
+        let mut answer_cache = if forked_states.len() >= 8 || !self.conflicts.is_empty() {
+            self.selector.preference_cache()
+        } else {
+            None
+        };
         'FORK: while let Some(fork) = forked_states.pop() {
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             let mut searches = answer_cache
@@ -1228,7 +1225,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         pubgrub: &State<UvDependencyProvider>,
         visited: &mut FxHashSet<PackageName>,
         requests: &'index MetadataRequests,
-        searches: Option<&mut answers::Searches>,
+        searches: Option<&mut PreferenceSearches>,
     ) -> Result<Option<ResolverVersion>, ResolveError> {
         match &**package {
             PubGrubPackageInner::Root(_) => {
@@ -1456,7 +1453,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         pins: &mut FilePins<'index>,
         visited: &mut FxHashSet<PackageName>,
         requests: &'index MetadataRequests,
-        searches: Option<&mut answers::Searches>,
+        searches: Option<&mut PreferenceSearches>,
     ) -> Result<Option<ResolverVersion>, ResolveError> {
         // Wait for the metadata to be available.
         let versions_response = requests.request_package(name, index)?.wait();
@@ -1488,30 +1485,18 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         debug!("Searching for a compatible version of {package} ({range})");
 
         // Find a version.
-        let search = || {
-            self.selector.select(
-                name,
-                range,
-                version_maps,
-                preferences,
-                &self.installed_packages,
-                &self.exclusions,
-                index,
-                env,
-                self.tags.as_ref(),
-            )
-        };
-        let candidate = if let Some(searches) = searches
-            && index.is_none()
-            && let [map] = version_maps
-            && !map.local()
-            && self.installed_packages.get_packages(name).is_empty()
-        {
-            searches.select(name, range, map, preferences, search)
-        } else {
-            search()
-        };
-
+        let candidate = self.selector.select(
+            name,
+            range,
+            version_maps,
+            preferences,
+            &self.installed_packages,
+            &self.exclusions,
+            index,
+            env,
+            self.tags.as_ref(),
+            searches,
+        );
         VersionMap::check_proxy_mapping_errors(version_maps)?;
 
         let Some(candidate) = candidate else {
@@ -1844,6 +1829,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             index,
             env,
             self.tags.as_ref(),
+            None,
         );
         VersionMap::check_proxy_mapping_errors(version_maps)?;
 
@@ -2634,6 +2620,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     None,
                     &env,
                     self.tags.as_ref(),
+                    None,
                 );
                 VersionMap::check_proxy_mapping_errors(version_map)?;
 
