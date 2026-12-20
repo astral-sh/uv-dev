@@ -1,0 +1,11 @@
+{
+  "outcome": "fixed",
+  "summary": "uv silently ignored `python-install-mirror` when TOML scoped it to a package index entry. uv now warns with the key and its index position. Both regression tests verify the warning and confirm that the root mirror remains unset.",
+  "validation": [
+    "Both parent regressions failed on the missing warning before the fix and passed afterward.",
+    "Four related configuration integration tests and `python_list_with_mirrors` passed in the debug profile.",
+    "Offline checks verified the warning for the second index entry and confirmed that `uv python install` reads the root mirror after `uv add` writes an index.",
+    "`cargo +stable fmt --all -- --check` and `git diff --check` passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3766"
+}
