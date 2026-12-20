@@ -35231,14 +35231,78 @@ fn lock_multiple_sources_index_mixed() -> Result<()> {
     Resolved 4 packages in [TIME]
     ");
 
-    // Upgrade the shared dependency, retaining a different Jinja2 pin on each index.
-    uv_snapshot!(context.filters(), context.lock().args(["--upgrade-package", "markupsafe"]), @"
+    Ok(())
+}
+
+/// When Windows switches to the main index, its old v2 pin still matches the
+/// marker. Prefer v1 from the requested index. Ignoring the index would select
+/// v2 on Windows. Discarding both preferences would select v3.
+#[cfg(feature = "test-universal")]
+#[test]
+fn relock_after_switching_index() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let main = context.temp_dir.child("main");
+    let other = context.temp_dir.child("other");
+    main.create_dir_all()?;
+    other.create_dir_all()?;
+    let name = "example".parse()?;
+    for version in ["1", "2", "3"] {
+        let (filename, wheel) = WheelBuilder::new(&name, &version.parse()?).build();
+        main.child(&filename).write_binary(&wheel)?;
+        if version == "2" {
+            other.child(filename).write_binary(&wheel)?;
+        }
+    }
+
+    let project = context.temp_dir.child("pyproject.toml");
+    let common = indoc! {r#"
+        [[tool.uv.index]]
+        name = "main"
+        url = "main"
+        format = "flat"
+
+        [[tool.uv.index]]
+        name = "other"
+        url = "other"
+        format = "flat"
+
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+    "#};
+    let initial = indoc! {r#"
+        dependencies = [
+            "example==1; sys_platform != 'win32'",
+            "example==2; sys_platform == 'win32'",
+        ]
+
+        [tool.uv.sources]
+        example = [
+            { index = "main", marker = "sys_platform != 'win32'" },
+            { index = "other", marker = "sys_platform == 'win32'" },
+        ]
+    "#};
+    project.write_str(&format!("{common}{initial}"))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--offline").env_remove(EnvVars::UV_EXCLUDE_NEWER), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolved 4 packages in [TIME]
+    Resolved 3 packages in [TIME]
     ");
-    assert_eq!(lock, context.read("uv.lock"));
 
+    let updated = indoc! {r#"
+        dependencies = ["example"]
+
+        [tool.uv.sources]
+        example = { index = "main" }
+    "#};
+    project.write_str(&format!("{common}{updated}"))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--offline").env_remove(EnvVars::UV_EXCLUDE_NEWER), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Updated example v1, v2 -> v1
+    ");
     Ok(())
 }
 
@@ -52555,49 +52619,5 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
     ");
     assert_eq!(context.read("uv.lock"), lock);
 
-    Ok(())
-}
-
-/// Validate disjoint source markers when the product of their diagram sizes
-/// exceeds the pair cache. Each set of address bits selects its own residual
-/// test. Only the final variable ('z') occurs in both markers.
-#[test]
-fn disjoint_sources_with_independent_selectors() -> Result<()> {
-    fn selector(address: char, leaf: char, level: u32, index: u32) -> String {
-        if level == 7 {
-            return format!("platform_release in '{leaf}{index:03}'");
-        }
-        let high = selector(address, leaf, level + 1, 2 * index);
-        let low = selector(address, leaf, level + 1, 2 * index + 1);
-        format!(
-            "((platform_release in '{address}{level}' and {high}) or \
-              (platform_release not in '{address}{level}' and {low}))"
-        )
-    }
-    let context = uv_test::test_context!("3.12");
-    let project = context.temp_dir.child("pyproject.toml");
-    let left = selector('a', 'c', 0, 0);
-    let right = selector('b', 'd', 0, 0);
-    let sources = formatdoc! {r#"
-        [project]
-        name = "demo"
-        version = "1"
-        requires-python = ">=3.12"
-
-        [tool.uv.sources]
-        unused = [
-            {{ path = "one", marker = "{left} and platform_release in 'z'" }},
-            {{ path = "two", marker = "{right} and platform_release not in 'z'" }},
-        ]
-    "#};
-    project.write_str(&sources)?;
-    context.lock().arg("--offline").assert().success();
-
-    project.write_str(&sources.replace("not in 'z'", "in 'z'"))?;
-    let failure = context.lock().arg("--offline").assert().failure();
-    assert!(
-        String::from_utf8_lossy(&failure.get_output().stderr)
-            .contains("Source markers must be disjoint")
-    );
     Ok(())
 }

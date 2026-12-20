@@ -12,7 +12,7 @@ use uv_pep440::Version;
 use uv_platform_tags::Tags;
 use uv_types::InstalledPackagesProvider;
 
-use crate::preferences::{PreferenceSource, Preferences, ranked_preferences};
+use crate::preferences::{PreferenceSource, Preferences};
 use crate::prerelease::{PrereleaseSelection, PrereleaseStrategy};
 use crate::prioritized_distribution::{
     CompatibleDist, IncompatibleDist, IncompatibleSource, IncompatibleWheel, PrioritizedDist,
@@ -194,17 +194,9 @@ impl CandidateSelector {
         env: &ResolverEnvironment,
         tags: Option<&'a Tags>,
     ) -> Option<Candidate<'a>> {
-        let entries = preferences.get(package_name);
-        if entries.is_empty() {
-            return None;
-        }
-        let preferences = ranked_preferences(
-            entries,
-            range,
-            index,
-            env,
-            entries.len() == 1 || self.use_highest_version(package_name, env),
-        );
+        let preferences = preferences.ranked(package_name, range, index, env, || {
+            self.use_highest_version(package_name, env)
+        })?;
         for (version, source) in preferences {
             // Check for a locally installed distribution that matches the preferred version, unless
             // we have to reinstall, in which case we can't reuse an already-installed distribution.

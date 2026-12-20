@@ -108,7 +108,44 @@ struct InternerState {
     platform: platform::Cache,
 }
 
+struct BooleanSplit {
+    leading: NodeId,
+    same_variable: bool,
+    high: (NodeId, NodeId),
+    low: (NodeId, NodeId),
+}
+
 impl InternerShared {
+    /// Split two nonterminal Boolean diagrams on their earliest variable.
+    /// Put the operand supplying that variable first in both child pairs.
+    fn split_booleans(&self, left: NodeId, right: NodeId) -> BooleanSplit {
+        let cmp = self.node(left).var.cmp(&self.node(right).var);
+        let (leading, other) = if cmp == Ordering::Greater {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        let children = |id| {
+            let Edges::Boolean { high, low } = self.node(id).children else {
+                unreachable!("range variables precede Boolean variables")
+            };
+            (high.negate(id), low.negate(id))
+        };
+        let same_variable = cmp == Ordering::Equal;
+        let (high, low) = children(leading);
+        let (other_high, other_low) = if same_variable {
+            children(other)
+        } else {
+            (other, other)
+        };
+        BooleanSplit {
+            leading,
+            same_variable,
+            high: (high, other_high),
+            low: (low, other_low),
+        }
+    }
+
     /// Returns the node for the given [`NodeId`].
     pub(crate) fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id.index()]
@@ -519,30 +556,15 @@ impl InternerGuard<'_> {
             } else if let Some(&result) = self.state.cache.get(&key) {
                 result
             } else {
-                let order = self.shared.node(left).var.cmp(&self.shared.node(right).var);
-                if order == Ordering::Greater {
-                    std::mem::swap(&mut left, &mut right);
-                }
-                let children = |id| {
-                    let Edges::Boolean { high, low } = self.shared.node(id).children else {
-                        unreachable!("Boolean variables follow all range variables")
-                    };
-                    (high.negate(id), low.negate(id))
-                };
-                let (lh, ll) = children(left);
-                let high_first = order == Ordering::Equal;
-                let (rh, rl) = if high_first {
-                    children(right)
+                let split = self.shared.split_booleans(left, right);
+                let high_first = split.same_variable;
+                let (first, second) = if high_first {
+                    (split.high, split.low)
                 } else {
-                    (right, right)
+                    (split.low, split.high)
                 };
-                let mut branches = [(lh, rh), (ll, rl)];
-                if !high_first {
-                    branches.reverse();
-                }
-                let [first, second] = branches;
                 parents.push(Parent {
-                    left,
+                    left: split.leading,
                     key,
                     high_first,
                     second,
@@ -664,25 +686,8 @@ impl InternerGuard<'_> {
                 backtracks = backtracks.saturating_add(1);
                 continue;
             }
-            let (x, y) = (self.shared.node(xi), self.shared.node(yi));
-            let (x, left, y, right) = if x.var <= y.var {
-                (x, xi, y, yi)
-            } else {
-                (y, yi, x, xi)
-            };
-            let Edges::Boolean { high, low } = x.children else {
-                unreachable!("range variables precede Boolean variables");
-            };
-            let (yh, yl) = if x.var == y.var {
-                let Edges::Boolean { high, low } = y.children else {
-                    unreachable!("a variable has one edge type");
-                };
-                (high.negate(right), low.negate(right))
-            } else {
-                (right, right)
-            };
-
-            let branch = (low.negate(left), yl);
+            let split = self.shared.split_booleans(xi, yi);
+            let branch = split.low;
             // A trivial overlap proves the intersection nonempty. Both
             // operands here are Boolean diagrams over their full domains.
             match branch.0.is_disjoint_trivial(branch.1) {
@@ -692,7 +697,7 @@ impl InternerGuard<'_> {
                     pending.push(branch);
                 }
             }
-            (xi, yi) = (high.negate(left), yh);
+            (xi, yi) = split.high;
         }
     }
 
@@ -2116,7 +2121,7 @@ mod tests {
         let overlap = platform.and(overlap);
         assert!(left.is_disjoint(disjoint));
         assert!(!left.is_disjoint(overlap));
-        assert!(left.and(overlap) == platform.and(expected));
+        assert_eq!(left.and(overlap), platform.and(expected));
     }
 
     #[test]
@@ -2127,23 +2132,30 @@ mod tests {
                 .expect("valid test marker")
         }
 
-        let z = extra("z");
-        let left = z.and(extra("y1"));
-        let right = z.negate().and(extra("y2"));
-        let (mut a, mut b) = (z, z.negate());
-
-        // Every branch on the shared prefix leaves a pending query. The
-        // low cofactors are disjoint but not direct complements.
-        for i in (0..256).rev() {
-            let x = extra(&format!("x{i:03}"));
-            a = x.and(a).or(x.negate().and(left));
-            b = x.and(b).or(x.negate().and(right));
+        // Each of 128 address values selects a different leaf. The left
+        // and right address bits are independent and precede all the leaves,
+        // so proving disjointness visits 128² leaf pairs and rotates the cache.
+        fn selector(address: char, leaf: char, level: u8, index: usize) -> MarkerTree {
+            if level == 7 {
+                return extra(&format!("{leaf}{index:03}"));
+            }
+            let bit = extra(&format!("{address}{level}"));
+            let high = selector(address, leaf, level + 1, 2 * index);
+            let low = selector(address, leaf, level + 1, 2 * index + 1);
+            bit.and(high).or(bit.negate().and(low))
         }
+        let z = extra("z");
+        let left = selector('b', 'd', 0, 0).and(z);
+        let right = selector('c', 'e', 0, 0).and(z.negate());
+        assert!(left.is_disjoint(right));
 
-        assert!(a.is_disjoint(b));
-        assert!(b.is_disjoint(a));
-        assert!(!a.is_disjoint(b.negate()));
-        assert!(!b.is_disjoint(a.negate()));
+        // Only the low branch overlaps. Neither low cofactor is trivial, so
+        // the walk queues the pair before exploring the disjoint high branch.
+        let a = extra("a");
+        let left = a.and(left).or(a.negate().and(extra("y").and(z)));
+        let right = a.and(right).or(a.negate().and(z));
+        assert!(!left.is_disjoint(right));
+        assert!(!right.is_disjoint(left));
     }
 
     fn expr(s: &str) -> NodeId {
