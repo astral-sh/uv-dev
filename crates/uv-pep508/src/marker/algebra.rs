@@ -1253,7 +1253,7 @@ impl NodeId {
     }
 
     /// Returns whether the nodes are disjoint if that can be determined without the interner.
-    pub(crate) fn is_disjoint_trivial(self, other: Self) -> Option<bool> {
+    fn is_disjoint_trivial(self, other: Self) -> Option<bool> {
         self.and_trivial(other).map(Self::is_false)
     }
 }
