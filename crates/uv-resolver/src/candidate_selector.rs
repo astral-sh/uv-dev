@@ -23,6 +23,61 @@ use crate::resolution_mode::ResolutionStrategy;
 use crate::version_map::{VersionMap, VersionMapDistHandle};
 use crate::{Exclusions, Manifest, Options, ResolverEnvironment};
 
+/// Visit applicable pins, then fallback pins. Use version order for both passes.
+fn ranked_pins(
+    entries: &[Entry],
+    highest: bool,
+    relevant: impl Fn(&Entry) -> bool,
+    matches: impl Fn(&Entry) -> bool,
+) -> impl Iterator<Item = &Entry> {
+    // Sibling forks often pin the same version. Consecutive pins that would return
+    // the same candidate can share one place in the ranking. Include release length
+    // to preserve spellings like 1.0 vs 1.0.0, and source for prerelease policy.
+    let mut runs = entries
+        .chunk_by(|a, b| {
+            let v = a.pin().version();
+            let w = b.pin().version();
+            v == w
+                && v.release().len() == w.release().len()
+                && (a.source() == b.source() || !v.any_prerelease())
+        })
+        .filter_map(|entries| {
+            let pin = entries.iter().find(|entry| relevant(entry))?;
+            Some((pin, entries))
+        })
+        .collect::<SmallVec<[_; 3]>>();
+
+    runs.sort_by_key(|(pin, _)| {
+        let version = pin.pin().version();
+        if highest {
+            Either::Left(std::cmp::Reverse(version))
+        } else {
+            Either::Right(version)
+        }
+    });
+
+    // Stable partition, stopping as soon as the caller finds a distribution.
+    let mut runs = runs.into_iter();
+    let mut fallback = SmallVec::<[_; 3]>::new();
+    let mut next = 0;
+    std::iter::from_fn(move || {
+        while let Some((pin, entries)) = runs.next() {
+            // One remaining choice wins regardless of its markers.
+            if (runs.len() == 0 && fallback.is_empty())
+                || entries
+                    .iter()
+                    .any(|entry| relevant(entry) && matches(entry))
+            {
+                return Some(pin);
+            }
+            fallback.push(pin);
+        }
+        let &pin = fallback.get(next)?;
+        next += 1;
+        Some(pin)
+    })
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct CandidateSelector {
     recorder: Option<ResolutionRecorder>,
@@ -197,7 +252,6 @@ impl CandidateSelector {
     ) -> Option<Candidate<'a>> {
         let preferences = preferences.get(package_name);
 
-        // If there are multiple preferences for the same package, we need to sort them by priority.
         let preferences = match preferences {
             [] => return None,
             [entry] => {
@@ -207,38 +261,18 @@ impl CandidateSelector {
                 }
                 Either::Left(std::iter::once((entry.pin().version(), entry.source())))
             }
-            [..] => {
-                type Entries<'a> = SmallVec<[&'a Entry; 3]>;
-
-                let mut preferences = preferences.iter().collect::<Entries>();
-
-                // Filter out preferences that map to a conflicting index.
-                preferences.retain(|entry| index.is_none_or(|index| entry.index().matches(index)));
-
-                // Sort the preferences by priority.
-                let highest = self.use_highest_version(package_name, env);
-                preferences.sort_by_key(|entry| {
-                    let marker = entry.marker();
-
-                    // Prefer preferences that match the current environment.
-                    let matches_env = env.included_by_marker(marker.pep508());
-
-                    // Prefer the latest (or earliest) version.
-                    let version = if highest {
-                        Either::Left(entry.pin().version())
-                    } else {
-                        Either::Right(std::cmp::Reverse(entry.pin().version()))
-                    };
-
-                    std::cmp::Reverse((matches_env, version))
-                });
-
-                Either::Right(
-                    preferences
-                        .into_iter()
-                        .map(|entry| (entry.pin().version(), entry.source())),
+            [..] => Either::Right(
+                ranked_pins(
+                    preferences,
+                    self.use_highest_version(package_name, env),
+                    |entry| {
+                        range.contains(entry.pin().version())
+                            && index.is_none_or(|index| entry.index().matches(index))
+                    },
+                    |entry| env.included_by_marker(entry.marker().pep508()),
                 )
-            }
+                .map(|entry| (entry.pin().version(), entry.source())),
+            ),
         };
 
         Self::get_preferred_from_iter(
@@ -817,6 +851,89 @@ mod tests {
 
     fn version(value: &str) -> Version {
         value.parse().expect("valid test version")
+    }
+
+    #[test]
+    fn rank_equivalent_pins_without_comparing_markers() {
+        use crate::universal_marker::UniversalMarker;
+
+        let mut prefs = Preferences::default();
+        let name: PackageName = "demo".parse().unwrap();
+        for (marker, source) in [
+            (UniversalMarker::FALSE, PreferenceSource::Lock),
+            (UniversalMarker::TRUE, PreferenceSource::Resolver),
+        ] {
+            prefs.insert(name.clone(), None, marker, version("1"), source);
+        }
+        let seen = std::cell::Cell::new(0);
+        let selected = ranked_pins(
+            prefs.get(&name),
+            true,
+            |_| true,
+            |_| {
+                seen.set(seen.get() + 1);
+                true
+            },
+        )
+        .next()
+        .map(|e| e.pin().version());
+        assert_eq!(selected, Some(&version("1")));
+        assert_eq!(seen.get(), 0);
+    }
+
+    #[test]
+    fn rank_matching_and_fallback_pins_with_stable_ties() {
+        use crate::universal_marker::UniversalMarker as Marker;
+        use PreferenceSource::{Lock, Resolver};
+
+        let name: PackageName = "demo".parse().unwrap();
+        let index: IndexUrl = "https://example.com/simple".parse().unwrap();
+        let other: IndexUrl = "https://example.org/simple".parse().unwrap();
+        let mut prefs = Preferences::default();
+        for (v, marker, source, from) in [
+            ("5", Marker::TRUE, Lock, &other),
+            ("5", Marker::FALSE, Lock, &index),
+            ("4rc1", Marker::FALSE, Lock, &index),
+            ("4rc1", Marker::TRUE, Resolver, &index),
+            ("2.0", Marker::TRUE, Lock, &index),
+            ("2", Marker::TRUE, Lock, &index),
+        ] {
+            prefs.insert(name.clone(), Some(from.clone()), marker, version(v), source);
+        }
+
+        let order = |highest| {
+            ranked_pins(
+                prefs.get(&name),
+                highest,
+                |e| e.index().matches(&index),
+                |e| e.marker() == &Marker::TRUE,
+            )
+            .map(|e| (e.pin().version().to_string(), e.source()))
+            .collect::<Vec<_>>()
+        };
+        let check = |highest, expected: [(&str, PreferenceSource); 5]| {
+            assert_eq!(order(highest), expected.map(|(v, s)| (v.to_owned(), s)));
+        };
+        check(
+            true,
+            [
+                ("4rc1", Resolver),
+                ("2.0", Lock),
+                ("2", Lock),
+                ("5", Lock),
+                ("4rc1", Lock),
+            ],
+        );
+        check(
+            false,
+            [
+                ("2.0", Lock),
+                ("2", Lock),
+                ("4rc1", Resolver),
+                ("4rc1", Lock),
+                ("5", Lock),
+            ],
+        );
     }
 
     fn assert_range_cursor(highest: bool, values: &[&str]) {
