@@ -12073,3 +12073,63 @@ fn conflicting_extras_with_environment_dependent_dependency() -> Result<()> {
 
     Ok(())
 }
+
+/// The vendor and public indexes both supply version 1. The unconstrained app
+/// should prefer the version selected by the other public extras over version 2.
+#[test]
+fn conflicting_extras_reuse_the_pin_from_their_index() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let packages = r#"
+        [packages.shared.versions."1.0"]
+        sdist = false
+        [packages.shared.versions."2.0"]
+        sdist = false
+    "#;
+    let public = PackseServer::from_inline_toml(packages)?;
+    let vendor = PackseServer::from_inline_toml(packages)?;
+
+    context.temp_dir.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        app = ["shared"]
+        tests = ["shared==1"]
+        tools = ["shared==1"]
+        vendor = ["shared==1"]
+
+        [tool.uv]
+        conflicts = [[{{extra = "app"}}, {{extra = "tests"}}, {{extra = "tools"}}, {{extra = "vendor"}}]]
+
+        [tool.uv.sources]
+        shared = [
+            {{extra = "app", index = "public"}},
+            {{extra = "tests", index = "public"}},
+            {{extra = "tools", index = "public"}},
+            {{extra = "vendor", index = "vendor"}},
+        ]
+
+        [[tool.uv.index]]
+        name = "public"
+        url = "{}"
+
+        [[tool.uv.index]]
+        name = "vendor"
+        url = "{}"
+    "#, public.index_url(), vendor.index_url()})?;
+
+    uv_snapshot!(context.filters(), context.export().args([
+        "--extra=app", "--no-header", "--no-hashes", "--no-annotate",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    shared==1.0
+
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    Ok(())
+}
