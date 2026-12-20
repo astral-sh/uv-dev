@@ -1,4 +1,5 @@
 use std::str::FromStr;
+use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
 use tracing::trace;
@@ -211,9 +212,38 @@ impl Entry {
 /// Preferences should be prioritized first by whether their marker matches and then by the order
 /// they are stored, so that a lockfile has higher precedence than sibling forks.
 #[derive(Debug, Clone, Default)]
-pub struct Preferences(FxHashMap<PackageName, Vec<Entry>>);
+pub struct Preferences {
+    entries: FxHashMap<PackageName, Vec<Entry>>,
+    matches: Arc<Mutex<ForkMatches>>,
+}
+
+/// Preferences for different packages often share a marker. Keep the answers
+/// for just one fork so memory use doesn't grow with the number of forks.
+#[derive(Debug, Default)]
+struct ForkMatches {
+    fork: Option<MarkerTree>,
+    values: FxHashMap<MarkerTree, bool>,
+}
 
 impl Preferences {
+    pub(crate) fn marker_matcher<'a>(
+        &'a self,
+        env: &'a ResolverEnvironment,
+    ) -> impl FnMut(MarkerTree) -> bool + 'a {
+        let mut cache = self.matches.lock().expect("preference cache lock poisoned");
+        let fork = env.fork_markers();
+        if cache.fork != fork {
+            cache.values.clear();
+            cache.fork = fork;
+        }
+        move |marker| {
+            *cache
+                .values
+                .entry(marker)
+                .or_insert_with(|| env.included_by_marker(marker))
+        }
+    }
+
     /// Create a map of pinned packages from an iterator of [`Preference`] entries.
     ///
     /// The provided [`ResolverEnvironment`] will be used to filter the preferences
@@ -271,7 +301,10 @@ impl Preferences {
             }
         }
 
-        Self(map)
+        Self {
+            entries: map,
+            ..Self::default()
+        }
     }
 
     /// Insert a preference at the back.
@@ -283,7 +316,7 @@ impl Preferences {
         pin: impl Into<Pin>,
         source: PreferenceSource,
     ) {
-        self.0.entry(package_name).or_default().push(Entry {
+        self.entries.entry(package_name).or_default().push(Entry {
             marker: markers,
             index: PreferenceIndex::from(index),
             pin: pin.into(),
@@ -300,7 +333,7 @@ impl Preferences {
             impl Iterator<Item = (&UniversalMarker, &PreferenceIndex, &Version)>,
         ),
     > {
-        self.0.iter().map(|(name, preferences)| {
+        self.entries.iter().map(|(name, preferences)| {
             (
                 name,
                 preferences
@@ -312,7 +345,7 @@ impl Preferences {
 
     /// Return the pinned version for a package, if any.
     pub(crate) fn get(&self, package_name: &PackageName) -> &[Entry] {
-        self.0
+        self.entries
             .get(package_name)
             .map(Vec::as_slice)
             .unwrap_or_default()
@@ -324,7 +357,7 @@ impl Preferences {
         package_name: &PackageName,
         version: &Version,
     ) -> Option<&[HashDigest]> {
-        self.0
+        self.entries
             .get(package_name)
             .into_iter()
             .flatten()
