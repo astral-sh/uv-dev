@@ -48133,6 +48133,141 @@ const PLATFORM_PIN_INDEX: &str = indoc! {r#"
     [packages.a.versions."2"]
 "#};
 
+/// Relax the platform requirements on a relock. The Windows pin remains
+/// available on Linux, where an older applicable pin still takes precedence.
+/// On macOS the old pin is no longer allowed.
+#[cfg(feature = "test-universal")]
+#[test]
+fn relock_keeps_the_older_applicable_pin() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1"]
+        [packages.a.versions."2"]
+        [packages.a.versions."3"]
+    "#})?;
+    let manifest = context.temp_dir.child("pyproject.toml");
+    manifest.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.13"
+        dependencies = [
+            "a==1; sys_platform == 'linux'",
+            "a==2; sys_platform == 'darwin'",
+            "a==3; sys_platform == 'win32'",
+        ]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    manifest.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.13"
+        dependencies = [
+            "a; sys_platform == 'linux'",
+            "a!=2; sys_platform == 'darwin'",
+            "a; sys_platform == 'win32'",
+        ]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Updated a v1, v2, v3 -> v1, v3
+    ");
+    uv_snapshot!(context.filters(), context.export().args(["--frozen", "--no-header", "--no-annotate", "--no-hashes", "--no-emit-project"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    a==1 ; sys_platform == 'linux'
+    a==3 ; sys_platform == 'darwin' or sys_platform == 'win32'
+    ");
+
+    Ok(())
+}
+
+/// Use short markers and check which comparisons ran so the regression
+/// test doesn't depend on the size of the native stack.
+#[cfg(feature = "test-universal")]
+#[test]
+fn relock_with_a_shared_dependency_marker() -> Result<()> {
+    for (key, value, decision) in [
+        ("sys_platform", "linux", "Comparing platform markers for a"),
+        (
+            "implementation_name",
+            "cpython",
+            "Using the highest pin for a",
+        ),
+    ] {
+        let context = uv_test::test_context!("3.13");
+        let server = PackseServer::from_inline_toml(&formatdoc! {r#"
+            [packages.a.versions."1.0.0"]
+            sdist = false
+            [packages.a.versions."1.0.0".extras]
+            feature = ["b ; {key} == '{value}' and platform_release not in '2' and platform_release not in '4' and platform_release in 'zzz'"]
+            [packages.b.versions."1.0.0"]
+        "#})?;
+        let lock = || {
+            let mut cmd = context.lock();
+            cmd.arg("--index-url").arg(server.index_url());
+            cmd
+        };
+        let path = context.temp_dir.child("pyproject.toml");
+        let wheel = server.file_url("a-1.0.0-py3-none-any.whl");
+        // Pin the same version from two sources.
+        path.write_str(&formatdoc! {r#"
+            [project]
+            name = "root"
+            version = "0"
+            requires-python = ">=3.13,<3.14"
+            dependencies = [
+                "a @ {wheel} ; {key} != '{value}'",
+                "a ; {key} == '{value}' and platform_release not in '4' and platform_release in 'zzz'",
+            ]
+        "#})?;
+        lock().assert().success();
+
+        // Widen the Python range. Activate the extra on a fork that
+        // does not intersect its dependency's marker.
+        path.write_str(&formatdoc! {r#"
+            [project]
+            name = "root"
+            version = "0"
+            requires-python = ">=3.13,<3.15"
+            dependencies = [
+                "a[feature] ; {key} == '{value}' and platform_release not in '3' and platform_release not in 'zzz'",
+                "a ; {key} == '{value}' and platform_release in 'zzz'",
+            ]
+        "#})?;
+        let result = lock()
+            .env("RUST_LOG", "uv_resolver::preferences=trace")
+            .assert()
+            .success();
+        let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+        assert!(stderr.contains(decision), "{stderr}");
+
+        let result = context
+            .export()
+            .args([
+                "--frozen",
+                "--no-header",
+                "--no-annotate",
+                "--no-hashes",
+                "--no-emit-project",
+            ])
+            .assert()
+            .success();
+        let requirements = String::from_utf8_lossy(&result.get_output().stdout);
+        assert!(requirements.starts_with("a==1.0.0 ; "), "{requirements}");
+        assert_eq!(requirements.lines().count(), 1, "{requirements}");
+    }
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_platform_version_spelling_interval() -> Result<()> {

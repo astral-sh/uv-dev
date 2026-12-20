@@ -3,7 +3,6 @@ use std::ops::Bound;
 
 use either::Either;
 use itertools::Itertools;
-use smallvec::SmallVec;
 use tracing::{debug, trace};
 
 use uv_configuration::IndexStrategy;
@@ -173,6 +172,35 @@ impl CandidateSelector {
         compatible
     }
 
+    /// Retain one entry only when it ranks first and the ordinary
+    /// preference lookup is guaranteed to find it. Keep the eligibility
+    /// probe separate so the recursive marker comparison in the fallback
+    /// does not need stack space for the probe.
+    #[inline(never)]
+    fn preferred_entries<'a>(
+        &self,
+        preferences: &'a Preferences,
+        name: &PackageName,
+        range: &Range<Version>,
+        maps: &[VersionMap],
+        installed: &impl InstalledPackagesProvider,
+        index: Option<&IndexUrl>,
+        env: &ResolverEnvironment,
+    ) -> &'a [Entry] {
+        let marker = match self.resolution_strategy {
+            ResolutionStrategy::Highest => env.fork_markers(),
+            ResolutionStrategy::Lowest | ResolutionStrategy::LowestDirect(_) => None,
+        };
+        preferences.shortlist(name, marker, |pin| {
+            let version = pin.pin().version();
+            !version.any_prerelease()
+                && range.contains(version)
+                && index.is_none_or(|index| pin.index().matches(index))
+                && installed.get_packages(name).is_empty()
+                && maps.iter().any(|map| map.get(version).is_some())
+        })
+    }
+
     /// If the package has a preference, an existing version from an existing lockfile or a version
     /// from a sibling fork, and the preference satisfies the current range, use that.
     ///
@@ -195,7 +223,15 @@ impl CandidateSelector {
         env: &ResolverEnvironment,
         tags: Option<&'a Tags>,
     ) -> Option<Candidate<'a>> {
-        let preferences = preferences.get(package_name);
+        let preferences = self.preferred_entries(
+            preferences,
+            package_name,
+            range,
+            version_maps,
+            installed_packages,
+            index,
+            env,
+        );
 
         // If there are multiple preferences for the same package, we need to sort them by priority.
         let preferences = match preferences {
@@ -208,7 +244,9 @@ impl CandidateSelector {
                 Either::Left(std::iter::once((entry.pin().version(), entry.source())))
             }
             [..] => {
-                type Entries<'a> = SmallVec<[&'a Entry; 3]>;
+                // Keep the fallback sorting buffer off the resolver stack.
+                // Marker comparison depth can grow with the input.
+                type Entries<'a> = Vec<&'a Entry>;
 
                 let mut preferences = preferences.iter().collect::<Entries>();
 
