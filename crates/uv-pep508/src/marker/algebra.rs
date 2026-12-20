@@ -73,6 +73,7 @@ use crate::{
 
 pub(super) mod isop;
 mod platform;
+pub(super) mod recent;
 
 /// The global node interner.
 pub(crate) static INTERNER: LazyLock<Interner> = LazyLock::new(Interner::default);
@@ -106,6 +107,9 @@ struct InternerState {
     cache: FxHashMap<(NodeId, NodeId), NodeId>,
 
     platform: platform::Cache,
+
+    /// Packed operands of the disjointness query holding this lock.
+    comparison_key: usize,
 }
 
 impl InternerShared {

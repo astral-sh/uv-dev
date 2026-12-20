@@ -34865,6 +34865,43 @@ fn lock_multiple_sources_non_adjacent_conflict() -> Result<()> {
     Ok(())
 }
 
+/// Windows cannot overlap POSIX, but can overlap its complement. Check both
+/// comparisons in one source list so they use the same interned nodes.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_complementary_source_markers() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1"
+        requires-python = ">=3.12"
+        dependencies = ["widget"]
+
+        [tool.uv.sources]
+        widget = [
+            { path = "windows", marker = "sys_platform == 'win32'" },
+            { path = "posix", marker = "os_name == 'posix'" },
+            { path = "other", marker = "os_name != 'posix'" },
+        ]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: Failed to parse `tool.uv.sources`
+      cause: Source markers must be disjoint, but the following markers overlap: `sys_platform == 'win32'` and `os_name != 'posix'`.
+
+    hint: replace `os_name != 'posix'` with `os_name != 'posix' and sys_platform != 'win32'`
+    ");
+
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_multiple_sources_no_marker() -> Result<()> {
