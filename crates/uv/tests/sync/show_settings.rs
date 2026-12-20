@@ -2916,6 +2916,118 @@ fn unknown_uv_toml_settings() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// TOML scopes the CPython mirror to the index entry. uv should warn when ignoring it because
+/// CPython downloads fall back to the default source (astral-sh/uv#24133).
+#[test]
+fn python_install_mirror_in_uv_toml_index() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]).with_filter((
+        r"(?ms)^GlobalSettings \{\n.*?^\}\nCacheSettings \{\n.*?^\}\n",
+        "",
+    ));
+    // The top-level PyPy mirror confirms that uv read this file.
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str(indoc::indoc! {r#"
+            pypy-install-mirror = "https://pypy-mirror.example.com"
+
+            [[index]]
+            url = "https://example.com/simple"
+            python-install-mirror = "https://python-mirror.example.com"
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.python_install()
+        .args(["3.11", "--offline", "--show-settings"])
+        .env_remove(EnvVars::UV_PYTHON_INSTALL_DIR), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    PythonInstallSettings {
+        install_dir: None,
+        targets: [
+            "3.11",
+        ],
+        reinstall: false,
+        force: false,
+        upgrade: Disabled,
+        bin: None,
+        registry: Some(
+            false,
+        ),
+        install_mirrors: PythonInstallMirrors {
+            python_install_mirror: None,
+            pypy_install_mirror: Some(
+                "https://pypy-mirror.example.com",
+            ),
+            graalpy_install_mirror: None,
+            pyodide_install_mirror: None,
+            python_downloads_json_url: None,
+        },
+        default: false,
+        compile_bytecode: false,
+    }
+    "#);
+
+    Ok(())
+}
+
+/// A CPython mirror scoped to a project index should trigger a warning because ignoring it leaves
+/// CPython downloads on the default source (astral-sh/uv#24133).
+#[test]
+fn python_install_mirror_in_pyproject_index() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]).with_filter((
+        r"(?ms)^GlobalSettings \{\n.*?^\}\nCacheSettings \{\n.*?^\}\n",
+        "",
+    ));
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc::indoc! {r#"
+            [project]
+            name = "example"
+            version = "0.1.0"
+
+            [tool.uv]
+            pypy-install-mirror = "https://pypy-mirror.example.com"
+
+            [[tool.uv.index]]
+            url = "https://example.com/simple"
+            python-install-mirror = "https://python-mirror.example.com"
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.python_install()
+        .args(["3.11", "--offline", "--show-settings"])
+        .env_remove(EnvVars::UV_PYTHON_INSTALL_DIR), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    PythonInstallSettings {
+        install_dir: None,
+        targets: [
+            "3.11",
+        ],
+        reinstall: false,
+        force: false,
+        upgrade: Disabled,
+        bin: None,
+        registry: Some(
+            false,
+        ),
+        install_mirrors: PythonInstallMirrors {
+            python_install_mirror: None,
+            pypy_install_mirror: Some(
+                "https://pypy-mirror.example.com",
+            ),
+            graalpy_install_mirror: None,
+            pyodide_install_mirror: None,
+            python_downloads_json_url: None,
+        },
+        default: false,
+        compile_bytecode: false,
+    }
+    "#);
+
+    Ok(())
+}
+
 /// Read from a `--config-file` command line argument.
 #[test]
 #[cfg_attr(
