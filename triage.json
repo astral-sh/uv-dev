@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 14309,
+        "title": "Require `uv venv --clear` before removing an existing directory",
+        "url": "https://github.com/astral-sh/uv/pull/14309",
+        "state": "merged",
+        "reason": "Introduced the interactive replacement prompt in uv 0.8.0. Its patch already returned an already-exists error when the user answered “no”, establishing the history of the diagnostic."
+      },
+      {
+        "kind": "issue",
+        "number": 1472,
+        "title": "`uv venv` overwrites existing virtual environment on subsequent run",
+        "url": "https://github.com/astral-sh/uv/issues/1472",
+        "state": "closed",
+        "reason": "The original report concerned silent deletion on a second run and led to the confirmation prompt in astral-sh/uv#14309. The current report concerns the message after the prompt successfully prevents replacement."
+      },
+      {
+        "kind": "issue",
+        "number": 17899,
+        "title": "uv fails to create an env when it already exists",
+        "url": "https://github.com/astral-sh/uv/issues/17899",
+        "state": "open",
+        "reason": "Shows the same top-level creation error when nox invokes `uv venv` against an existing environment. That report concerns non-interactive reuse after uv 0.10.0, where no user declined a prompt."
+      },
+      {
+        "kind": "pull_request",
+        "number": 17757,
+        "title": "Require `--clear` to remove virtual environments",
+        "url": "https://github.com/astral-sh/uv/pull/17757",
+        "state": "merged",
+        "reason": "Made uv 0.10.0 refuse to replace existing environments without explicit opt-in in non-interactive runs. The patch changed the no-terminal branch and retained the existing error on an interactive “no”."
+      }
+    ],
+    "search_scope": "Authenticated GitHub CLI searches covered open and closed issues and open, closed, and merged pull requests. Literal queries used the replacement prompt and both error fragments. Conceptual queries covered cancellation, overwrite protection, and exit status without Python version or OS filters. Indexed PR searches missed the known prompt change, so direct PR listings, merged commit searches, linked patches, and release notes supplemented them. I ruled out astral-sh/uv#14950 because it concerns input and cursor behavior, astral-sh/uv#14688 and astral-sh/uv#14691 because they concern a lingering prompt hint, astral-sh/uv#16163 because it concerns shell job control, and astral-sh/uv#15475 and astral-sh/uv#15795 because they concern opting out of the prompt with `--no-clear`."
+  },
+  "type": "bug",
+  "type_reason": "Source inspection confirms that an explicit “no” stops replacement before any clearing and returns `Error::Exists`, which `uv venv` presents as a generic creation failure. That diagnostic misrepresents an intentional cancellation. The prompt originally shipped with this path in uv 0.8.0. The interactive sequence was verified from source without a runtime reproduction.",
+  "summary": "The original replacement prompt and the later non-interactive refusal explain the shared error. No existing tracker was found for the message after an explicit “no”.",
+  "draft_response": "When you answer **no**, uv preserves `.venv`. The `Failed to create virtual environment` message makes that cancellation look like an unexpected failure. If you’d like to contribute, please make the interactive message confirm the cancellation and say that uv kept the existing environment. A message-only change can preserve the current exit status for scripts."
+}
