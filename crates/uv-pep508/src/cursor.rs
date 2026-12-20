@@ -30,6 +30,11 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    /// The original input.
+    pub(crate) fn input(&self) -> &'a str {
+        self.input
+    }
+
     /// Returns the current byte position of the cursor.
     pub(crate) fn pos(&self) -> usize {
         self.pos

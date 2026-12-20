@@ -13,6 +13,46 @@ use uv_static::EnvVars;
 use uv_test::TestContext;
 use uv_test::uv_snapshot;
 
+/// A locked marker can extend an operand that ended the previous marker.
+#[test]
+fn tree_locked_marker_with_extended_final_operand() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let prefix = "(os_name == ' or ' and os_name != ' or ') or ".repeat(8);
+    context.temp_dir.child("uv.lock").write_str(&formatdoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [[package]]
+        name = "root"
+        version = "1.0.0"
+        source = {{ virtual = "." }}
+        dependencies = [
+            {{ name = "active", marker = "{prefix}python_version >= '3.12'" }},
+            {{ name = "inactive", marker = "{prefix}python_version >= '3.12' and python_version < '3.12'" }},
+        ]
+
+        [[package]]
+        name = "active"
+        version = "1.0.0"
+        source = {{ virtual = "active" }}
+
+        [[package]]
+        name = "inactive"
+        version = "1.0.0"
+        source = {{ virtual = "inactive" }}
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.tree()
+        .args(["--frozen", "--quiet", "--preview-features", "frozen-lockfile"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    root v1.0.0
+    └── active v1.0.0
+    ");
+    Ok(())
+}
+
 /// Trees require a lockfile with revision 5 or later.
 #[test]
 fn tree_lockfile_requires_revision() -> Result<()> {
