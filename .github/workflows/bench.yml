@@ -61,7 +61,7 @@ jobs:
           # Run `cargo metadata --locked` first to catch a stale lockfile before
           # `cargo-codspeed` can update it.
           cargo metadata --locked --format-version 1 > /dev/null
-          uv run --only-dev cargo codspeed build --locked -m walltime --profile profiling -p uv-bench --bench uv --bench workspace_discovery --bench git_fetch --bench uv_pep508 --bench uv_settings
+          uv run --only-dev cargo codspeed build --locked -m walltime --profile profiling -p uv-bench --bench uv --bench workspace_discovery --bench git_fetch --bench uv_pep508 --bench uv_settings --bench resolve_conflicting_extras
 
       - name: "Create artifact archive"
         shell: bash
@@ -120,7 +120,8 @@ jobs:
       - name: "Run benchmarks"
         uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
-          run: uv run --only-dev cargo codspeed run
+          # Measure solver work without tracing inherited from the runner.
+          run: env RUST_LOG=off uv run --only-dev cargo codspeed run
           mode: walltime
           upload-url: ${{ steps.profiles.outputs.upload-url }}
 
@@ -198,7 +199,8 @@ jobs:
       - name: "Run benchmarks"
         uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
-          run: uv run --only-dev cargo codspeed run
+          # Measure solver work without tracing inherited from the runner.
+          run: env RUST_LOG=off uv run --only-dev cargo codspeed run
           mode: simulation
           upload-url: ${{ steps.profiles.outputs.upload-url }}
 
