@@ -109,12 +109,18 @@ mod index;
 mod indexes;
 mod package_source;
 mod provider;
+mod rejections;
 mod reporter;
 mod requests;
 mod requirements;
 mod resolution;
 mod system;
 mod urls;
+
+enum RegistryLookup<'a, 'index> {
+    Select(&'a mut FilePins<'index>),
+    PythonCompatibility,
+}
 
 /// The number of conflicts a package may accumulate before we re-prioritize and backtrack.
 const CONFLICT_THRESHOLD: usize = 5;
@@ -449,6 +455,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 debug!("Solving {split} (requires-python: {requires_python:?})");
             }
             let start = Instant::now();
+            let mut rejections = Box::<rejections::Rejections>::default();
             loop {
                 let continuation = mem::take(&mut state.continuation);
                 let (highest_priority_pkg, initial_version) = match continuation {
@@ -456,6 +463,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     ForkContinuation::UseVersion { package, version } => (package, Some(version)),
                     ForkContinuation::Propagate => {
                         // Run unit propagation.
+                        let unchanged = rejections.unchanged(&state);
                         let result = state.pubgrub.unit_propagation(state.next);
                         match result {
                             Err(err) => {
@@ -471,11 +479,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 ));
                             }
                             Ok(conflicts) => {
-                                for (affected, incompatibility) in conflicts {
-                                    // Conflict tracking: If there was a conflict, track affected and
-                                    // culprit for all root cause incompatibilities
-                                    state.record_conflict(affected, None, &incompatibility);
-                                }
+                                rejections.propagated(&mut state, unchanged, conflicts);
                             }
                         }
 
@@ -493,7 +497,17 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             )?;
                         }
 
-                        state.reprioritize_conflicts();
+                        state.reprioritize_conflicts(&mut rejections);
+
+                        if rejections.try_next(
+                            &self,
+                            &mut state,
+                            &preferences,
+                            &mut visited,
+                            requests,
+                        )? {
+                            continue;
+                        }
 
                         trace!(
                             "Assigned packages: {}",
@@ -668,6 +682,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                     // Pick the next compatible version.
                     let Some(version) = decision else {
+                        rejections.clear_backjump();
                         debug!("No compatible version found for: {next_package}");
 
                         if let PubGrubPackageInner::Package { name, .. } = &**next_package {
@@ -694,12 +709,17 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             continue 'FORK;
                         }
                         ResolverVersion::Unavailable(version, reason) => {
-                            state.add_unavailable_version(
-                                version,
-                                reason,
+                            let width = state.widen_version_to_gap(
+                                &version,
                                 &self.index,
                                 &self.installed_packages,
                             );
+                            if rejections.reuse(state.next, &width, &reason) {
+                                // The next iteration runs unit propagation on state.next.
+                                continue;
+                            }
+                            rejections.rejected(&state, &version, &width, &reason);
+                            state.add_unavailable_version(version, width, reason);
                             continue;
                         }
                     };
@@ -733,6 +753,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     .get(&next_id)
                     .is_some_and(|versions| versions.contains(&version))
                 {
+                    rejections.decision();
                     // `dep_incompats` are already in `incompatibilities` so we know there are not satisfied
                     // terms and can add the decision directly.
                     state
@@ -742,6 +763,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     continue;
                 }
 
+                rejections.clear_backjump();
                 // Retrieve that package dependencies.
                 let forked_deps = self.get_dependencies_forking(
                     next_id,
@@ -1239,7 +1261,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     env,
                     python_requirement,
                     pubgrub,
-                    pins,
+                    RegistryLookup::Select(pins),
                     visited,
                     requests,
                 ),
@@ -1405,6 +1427,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
     /// Given a candidate registry requirement, choose the next version in range to try, or `None`
     /// if there is no version in this range.
+    /// For a compatibility probe, stop before checking wheel coverage, which
+    /// can depend on parent decisions we have yet to replay.
     fn choose_version_registry<'index>(
         &self,
         package: &PubGrubPackage,
@@ -1416,7 +1440,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         env: &ResolverEnvironment,
         python_requirement: &PythonRequirement,
         pubgrub: &State<UvDependencyProvider>,
-        pins: &mut FilePins<'index>,
+        lookup: RegistryLookup<'_, 'index>,
         visited: &mut FxHashSet<PackageName>,
         requests: &'index MetadataRequests,
     ) -> Result<Option<ResolverVersion>, ResolveError> {
@@ -1518,6 +1542,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         env,
                     );
                     if !forks.is_empty() {
+                        if matches!(lookup, RegistryLookup::PythonCompatibility) {
+                            return Ok(None);
+                        }
                         debug!(
                             "Forking Python requirement `{}` on `{}` for {}=={} ({})",
                             python_requirement.target(),
@@ -1548,6 +1575,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 UnavailableVersion::IncompatibleDist(incompatibility),
             )));
         }
+
+        let RegistryLookup::Select(pins) = lookup else {
+            return Ok(None);
+        };
 
         // A fork can introduce a stricter Python upper bound, excluding every compatible wheel.
         // Only recheck that upper bound: missing wheels for newer Python versions do not establish
@@ -3325,12 +3356,13 @@ impl<'index> ForkState<'index> {
     /// Change the priority of often conflicting packages and backtrack.
     ///
     /// To be called after unit propagation.
-    fn reprioritize_conflicts(&mut self) {
+    fn reprioritize_conflicts(&mut self, rejections: &mut rejections::Rejections) {
         for package in self.conflict_tracker.prioritize.drain(..) {
             let changed = self
                 .priorities
                 .mark_conflict_early(&self.pubgrub.package_store[package]);
             if changed {
+                rejections.clear_backjump();
                 debug!(
                     "Package {} has too many conflicts (affected), prioritizing",
                     &self.pubgrub.package_store[package]
@@ -3349,6 +3381,7 @@ impl<'index> ForkState<'index> {
                 .priorities
                 .mark_conflict_late(&self.pubgrub.package_store[package]);
             if changed {
+                rejections.clear_backjump();
                 debug!(
                     "Package {} has too many conflicts (culprit), deprioritizing and backtracking",
                     self.pubgrub.package_store[package],
@@ -3379,15 +3412,12 @@ impl<'index> ForkState<'index> {
     /// none at all when that version is itself unknown: `--exclude-newer` drops a version whose
     /// files carry no upload time from [`KnownVersions::get_or_update`], but every one of its
     /// distributions is incompatible, so it cannot be selected either.
-    fn add_unavailable_version<InstalledPackages: InstalledPackagesProvider>(
+    fn add_unavailable_version(
         &mut self,
         version: Version,
+        versions: Range<Version>,
         reason: UnavailableVersion,
-        index: &InMemoryIndex,
-        installed_packages: &InstalledPackages,
     ) {
-        let versions = self.widen_version_to_gap(&version, index, installed_packages);
-
         // Incompatible requires-python versions are special in that we track
         // them as incompatible dependencies instead of marking the package version
         // as unavailable directly.
