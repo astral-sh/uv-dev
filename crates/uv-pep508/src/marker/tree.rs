@@ -898,7 +898,7 @@ impl MarkerTree {
         if let Some(disjoint) = self.0.is_disjoint_trivial(other.0) {
             return disjoint;
         }
-        INTERNER.lock().is_disjoint_nontrivial(self.0, other.0)
+        super::algebra::is_disjoint_nontrivial(self.0, other.0)
     }
 
     /// Returns whether this marker is unsatisfiable under known environment constraints.
