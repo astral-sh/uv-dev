@@ -75,8 +75,7 @@ fn create_venv() {
     context.venv.assert(predicates::path::is_dir());
 }
 
-/// The creation error obscures an intentional cancellation that leaves the existing environment
-/// intact. See astral-sh/uv#24134.
+/// Use a pseudoterminal because `uv venv` skips the replacement prompt when stderr is redirected.
 #[test]
 #[cfg(unix)]
 fn create_venv_decline_replacement() -> Result<()> {
@@ -129,13 +128,18 @@ fn create_venv_decline_replacement() -> Result<()> {
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     Creating virtual environment at: .venv
     ✔ A virtual environment already exists at `.venv`. Do you want to replace it? · no
-    error: Failed to create virtual environment
-      cause: A virtual environment already exists at: .venv
-
-    hint: Use the `--clear` flag or set `UV_VENV_CLEAR=1` to replace the existing virtual environment
+    Cancelled. Kept the existing virtual environment at `.venv`.
     ");
 
     marker.assert(predicates::path::is_file());
+
+    uv_snapshot!(context.filters(), context.python_command()
+        .args(["-c", "import sys; print(sys.prefix)"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [VENV]/
+    ");
+
     Ok(())
 }
 

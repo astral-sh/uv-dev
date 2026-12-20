@@ -174,7 +174,11 @@ pub(crate) fn create(
                             debug!("Removing existing {name} due to confirmation");
                             uv_fs::clear_virtualenv(location)?;
                         }
-                        Some(false) => return err,
+                        Some(false) => {
+                            return Err(Error::ReplacementDeclined {
+                                path: location.to_path_buf(),
+                            });
+                        }
                         // When we don't have a TTY, require `--clear` explicitly.
                         None => {
                             return Err(Error::Exists {
