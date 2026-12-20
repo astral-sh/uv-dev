@@ -3,7 +3,6 @@ use std::ops::Bound;
 
 use either::Either;
 use itertools::Itertools;
-use smallvec::SmallVec;
 use tracing::{debug, trace};
 
 use uv_configuration::IndexStrategy;
@@ -13,7 +12,7 @@ use uv_pep440::Version;
 use uv_platform_tags::Tags;
 use uv_types::InstalledPackagesProvider;
 
-use crate::preferences::{Entry, PreferenceSource, Preferences};
+use crate::preferences::{PreferenceSource, Preferences};
 use crate::prerelease::{PrereleaseSelection, PrereleaseStrategy};
 use crate::prioritized_distribution::{
     CompatibleDist, IncompatibleDist, IncompatibleSource, IncompatibleWheel, PrioritizedDist,
@@ -195,10 +194,10 @@ impl CandidateSelector {
         env: &ResolverEnvironment,
         tags: Option<&'a Tags>,
     ) -> Option<Candidate<'a>> {
-        let preferences = preferences.get(package_name);
+        let list = preferences.get(package_name)?;
 
         // If there are multiple preferences for the same package, we need to sort them by priority.
-        let preferences = match preferences {
+        let preferences = match list.entries.as_slice() {
             [] => return None,
             [entry] => {
                 // Filter out preferences that map to a conflicting index.
@@ -208,31 +207,12 @@ impl CandidateSelector {
                 Either::Left(std::iter::once((entry.pin().version(), entry.source())))
             }
             [..] => {
-                type Entries<'a> = SmallVec<[&'a Entry; 3]>;
-
-                let mut preferences = preferences.iter().collect::<Entries>();
-
-                // Filter out preferences that map to a conflicting index.
-                preferences.retain(|entry| index.is_none_or(|index| entry.index().matches(index)));
-
-                // Sort the preferences by priority.
-                let highest = self.use_highest_version(package_name, env);
-                preferences.sort_by_key(|entry| {
-                    let marker = entry.marker();
-
-                    // Prefer preferences that match the current environment.
-                    let matches_env = env.included_by_marker(marker.pep508());
-
-                    // Prefer the latest (or earliest) version.
-                    let version = if highest {
-                        Either::Left(entry.pin().version())
-                    } else {
-                        Either::Right(std::cmp::Reverse(entry.pin().version()))
-                    };
-
-                    std::cmp::Reverse((matches_env, version))
-                });
-
+                let preferences = list.order(
+                    preferences.markers(),
+                    env,
+                    index,
+                    self.use_highest_version(package_name, env),
+                );
                 Either::Right(
                     preferences
                         .into_iter()

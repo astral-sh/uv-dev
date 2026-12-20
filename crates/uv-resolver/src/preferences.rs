@@ -13,6 +13,9 @@ use uv_requirements_txt::{RequirementEntry, RequirementsTxtRequirement};
 use crate::ResolverEnvironment;
 use crate::universal_marker::UniversalMarker;
 
+mod order;
+use order::{PinList, PreferenceMarkers};
+
 #[derive(thiserror::Error, Debug)]
 pub enum PreferenceError {
     #[error(transparent)]
@@ -211,7 +214,13 @@ impl Entry {
 /// Preferences should be prioritized first by whether their marker matches and then by the order
 /// they are stored, so that a lockfile has higher precedence than sibling forks.
 #[derive(Debug, Clone, Default)]
-pub struct Preferences(FxHashMap<PackageName, Vec<Entry>>);
+pub struct Preferences(Box<PreferenceData>);
+
+#[derive(Debug, Clone, Default)]
+struct PreferenceData {
+    packages: FxHashMap<PackageName, PinList>,
+    markers: PreferenceMarkers,
+}
 
 impl Preferences {
     /// Create a map of pinned packages from an iterator of [`Preference`] entries.
@@ -222,7 +231,7 @@ impl Preferences {
         preferences: impl IntoIterator<Item = Preference>,
         env: &ResolverEnvironment,
     ) -> Self {
-        let mut map = FxHashMap::<PackageName, Vec<_>>::default();
+        let mut data = Box::<PreferenceData>::default();
         for preference in preferences {
             // Filter non-matching preferences when resolving for an environment.
             if let Some(markers) = env.marker_environment() {
@@ -247,31 +256,40 @@ impl Preferences {
 
             // Flatten the list of markers into individual entries.
             if preference.fork_markers.is_empty() {
-                map.entry(preference.name).or_default().push(Entry {
-                    marker: UniversalMarker::TRUE,
-                    index: preference.index,
-                    pin: Pin {
-                        version: preference.version,
-                        hashes: preference.hashes,
-                    },
-                    source: preference.source,
-                });
-            } else {
-                for fork_marker in preference.fork_markers {
-                    map.entry(preference.name.clone()).or_default().push(Entry {
-                        marker: fork_marker,
-                        index: preference.index.clone(),
+                data.packages.entry(preference.name).or_default().push(
+                    Entry {
+                        marker: UniversalMarker::TRUE,
+                        index: preference.index,
                         pin: Pin {
-                            version: preference.version.clone(),
-                            hashes: preference.hashes.clone(),
+                            version: preference.version,
+                            hashes: preference.hashes,
                         },
                         source: preference.source,
-                    });
+                    },
+                    &mut data.markers,
+                );
+            } else {
+                for fork_marker in preference.fork_markers {
+                    data.packages
+                        .entry(preference.name.clone())
+                        .or_default()
+                        .push(
+                            Entry {
+                                marker: fork_marker,
+                                index: preference.index.clone(),
+                                pin: Pin {
+                                    version: preference.version.clone(),
+                                    hashes: preference.hashes.clone(),
+                                },
+                                source: preference.source,
+                            },
+                            &mut data.markers,
+                        );
                 }
             }
         }
 
-        Self(map)
+        Self(data)
     }
 
     /// Insert a preference at the back.
@@ -283,12 +301,15 @@ impl Preferences {
         pin: impl Into<Pin>,
         source: PreferenceSource,
     ) {
-        self.0.entry(package_name).or_default().push(Entry {
-            marker: markers,
-            index: PreferenceIndex::from(index),
-            pin: pin.into(),
-            source,
-        });
+        self.0.packages.entry(package_name).or_default().push(
+            Entry {
+                marker: markers,
+                index: PreferenceIndex::from(index),
+                pin: pin.into(),
+                source,
+            },
+            &mut self.0.markers,
+        );
     }
 
     /// Returns an iterator over the preferences.
@@ -300,22 +321,22 @@ impl Preferences {
             impl Iterator<Item = (&UniversalMarker, &PreferenceIndex, &Version)>,
         ),
     > {
-        self.0.iter().map(|(name, preferences)| {
+        self.0.packages.iter().map(|(name, preferences)| {
             (
                 name,
                 preferences
+                    .entries
                     .iter()
                     .map(|entry| (&entry.marker, &entry.index, entry.pin.version())),
             )
         })
     }
 
-    /// Return the pinned version for a package, if any.
-    pub(crate) fn get(&self, package_name: &PackageName) -> &[Entry] {
-        self.0
-            .get(package_name)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+    pub(crate) fn get(&self, name: &PackageName) -> Option<&PinList> {
+        self.0.packages.get(name)
+    }
+    pub(crate) fn markers(&self) -> &PreferenceMarkers {
+        &self.0.markers
     }
 
     /// Return the hashes for a package, if the version matches that of the pin.
@@ -325,9 +346,10 @@ impl Preferences {
         version: &Version,
     ) -> Option<&[HashDigest]> {
         self.0
+            .packages
             .get(package_name)
             .into_iter()
-            .flatten()
+            .flat_map(|list| &list.entries)
             .find(|entry| entry.pin.version() == version)
             .map(|entry| entry.pin.hashes())
     }

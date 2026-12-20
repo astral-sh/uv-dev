@@ -43,6 +43,85 @@ use uv_test::{diff_snapshot, uv_snapshot};
 #[cfg(feature = "test-universal")]
 use uv_test::{download_to_disk, venv_bin_path};
 
+/// Matching lockfile preferences should still win after several sibling forks
+/// have preferred a different version of the same package.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_conditional_preference_after_siblings() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    let (filename, wheel) = WheelBuilder::new(&"anchor".parse()?, &"1".parse()?)
+        .requires(&["leaf".parse()?])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    for v in ["1", "2"] {
+        let (filename, wheel) = WheelBuilder::new(&"leaf".parse()?, &v.parse()?).build();
+        wheels.child(filename).write_binary(&wheel)?;
+    }
+
+    let mut environments = vec![];
+    for platform in ["linux", "darwin", "win32"] {
+        for bound in ["< '3.11'", "== '3.11'", "== '3.12'", ">= '3.13'"] {
+            environments.push(format!(
+                "sys_platform == '{platform}' and python_version {bound}"
+            ));
+        }
+    }
+    let manifest = formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.10,<3.15"
+        dependencies = ["anchor"]
+
+        [tool.uv]
+        environments = {environments:?}
+        no-index = true
+        find-links = ["wheels"]
+    "#};
+    let path = context.temp_dir.child("pyproject.toml");
+    let constraints = indoc! {r#"
+        constraint-dependencies = [
+            "leaf==1; sys_platform != 'win32'",
+            "leaf==2; sys_platform == 'win32'",
+        ]
+    "#};
+    path.write_str(&format!("{manifest}{constraints}"))?;
+    context
+        .lock()
+        .arg("--offline")
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .assert()
+        .success();
+
+    path.write_str(&manifest)?;
+    context
+        .lock()
+        .args(["--offline", "--upgrade-package", "anchor"])
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tree()
+        .args(["--offline", "--frozen", "--python-platform", "linux"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    project v1
+    └── anchor v1
+        └── leaf v1
+    ");
+    uv_snapshot!(context.filters(), context.tree()
+        .args(["--offline", "--frozen", "--python-platform", "windows"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    project v1
+    └── anchor v1
+        └── leaf v2
+    ");
+    Ok(())
+}
+
 /// Lock validation warnings should explain why a local dependency's metadata could not be read.
 #[cfg(feature = "test-universal")]
 #[test]
