@@ -195,7 +195,7 @@ impl CandidateSelector {
         env: &ResolverEnvironment,
         tags: Option<&'a Tags>,
     ) -> Option<Candidate<'a>> {
-        let preferences = preferences.get(package_name);
+        let preferences = preferences.get(package_name, env);
 
         // If there are multiple preferences for the same package, we need to sort them by priority.
         let preferences = match preferences {
