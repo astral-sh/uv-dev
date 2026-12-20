@@ -105,6 +105,7 @@ mod batch_prefetch;
 mod derivation;
 mod environment;
 mod fork_map;
+mod fork_reuse;
 mod index;
 mod indexes;
 mod package_source;
@@ -376,63 +377,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
         let mut visited = FxHashSet::default();
 
-        let root = PubGrubPackage::from(PubGrubPackageInner::Root(self.project.clone()));
-        let pubgrub = State::init(root.clone(), MIN_VERSION.clone());
-        let prefetcher = BatchPrefetcher::new(self.capabilities.clone(), requests.clone());
-        let mut state = ForkState::new(
-            pubgrub,
-            self.env.clone(),
-            self.python_requirement.clone(),
-            prefetcher,
-        );
-        // Pending forks keep solver checkpoints; the active branch exclusively owns the arena.
-        let mut incompatibility_arena = state.pubgrub.take_incompatibility_arena();
         let mut preferences = self.preferences.clone();
-        let mut forked_states = self.env.initial_forked_states(state)?;
-
-        // Fork before choosing an index, but only if the unpinned requirement spans
-        // both sides of the pin in this environment. The lock can supply initial
-        // forks from a previous resolution even after the pin changes.
-        //
-        // As with dependency forks, marker overlap can overestimate reachability.
-        // For example, `sys_platform == 'linux'` and `sys_platform not in 'linux,darwin'`
-        // can appear compatible. A parent and its dependency can also each overlap
-        // the fork without overlapping each other. Either can cause a default-index
-        // lookup for a package that's only needed on a different index.
-        for &(marker, requested) in &self.indexes.fork_markers {
-            for state in std::mem::take(&mut forked_states) {
-                if let Some((with, without)) = fork_by_marker(&state.env, marker)
-                    && with.included_by_marker(requested)
-                    && without.included_by_marker(requested)
-                {
-                    forked_states.push(state.clone().with_env(without));
-                    forked_states.push(state.with_env(with));
-                } else {
-                    forked_states.push(state);
-                }
-            }
-        }
-
-        // Apply the same Python-bound scheduling used for dependency-created forks. Since states
-        // are popped from the end of the stack, sort lower Python bounds last for `fewest` and
-        // higher Python bounds last for `requires-python`. There's no `cmp_upper_bounds` tiebreak
-        // here: it counts upper-bounded specifiers among a fork's dependencies, which an initial
-        // state doesn't have yet.
-        match (self.options.fork_strategy, self.options.resolution_mode) {
-            (ForkStrategy::Fewest, _) | (_, ResolutionMode::Lowest) => {
-                forked_states.sort_by(|a, b| cmp_requires_python(&a.env, &b.env).reverse());
-            }
-            (ForkStrategy::RequiresPython, _) => {
-                forked_states.sort_by(|a, b| cmp_requires_python(&a.env, &b.env));
-            }
-        }
-        let mut forked_states: Vec<_> = forked_states
-            .into_iter()
-            .map(|state| PendingFork {
-                state: Rc::new(state),
-                action: ForkAction::Initial,
-            })
-            .collect();
+        let (mut forked_states, mut incompatibility_arena) = self.initial_states(requests)?;
         let mut resolutions = ResolutionGraphBuilder::new(
             self.project.as_ref(),
             &self.workspace_members,
@@ -442,8 +388,21 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut prior = fork_reuse::PriorSolutions::start(&self);
         'FORK: while let Some(fork) = forked_states.pop() {
+            let completed = prior.as_mut().and_then(|p| p.finish(&self, &fork));
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
+            if let Some(completed) = completed {
+                debug!("Reused {} sibling solutions", completed.len());
+                for resolution in completed {
+                    resolutions.push(resolution)?;
+                }
+                incompatibility_arena = state.pubgrub.take_incompatibility_arena();
+                if let Some(next) = forked_states.last() {
+                    incompatibility_arena.rewind_to(&next.state.pubgrub);
+                }
+                continue;
+            }
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
                 debug!("Solving {split} (requires-python: {requires_python:?})");
@@ -523,7 +482,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
-                            let (resolution, mut arena) = state.into_resolution();
+                            let (resolution, mut arena) =
+                                state.into_resolution(prior.as_mut().map(|p| &mut p.ranges));
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);
                             } else {
@@ -572,6 +532,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                     packages.len()
                                 );
                             }
+                            if let Some(saved) = prior.as_mut()
+                                && saved.observe(&self, &resolution).is_none()
+                            {
+                                prior = None;
+                            }
                             resolution.trace_resolution();
                             resolutions.push(resolution)?;
                             continue 'FORK;
@@ -614,6 +579,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 // (idempotent due to caching).
                 self.request_package(next_package, source, requests)?;
 
+                let mut witnessed = false;
                 let version = if let Some(version) = initial_version {
                     version
                 } else {
@@ -641,6 +607,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     {
                         Some(ResolverVersion::Unforked(version.clone()))
                     } else {
+                        witnessed = true;
                         let decision = self.choose_version(
                             next_package,
                             next_id,
@@ -688,7 +655,17 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                     let version = match version {
                         ResolverVersion::Unforked(version) => version,
-                        ResolverVersion::Forked(forks) => {
+                        ResolverVersion::Forked(forks, cause) => {
+                            if let Some(v) = cause {
+                                if witnessed && let Some(p) = prior.as_mut() {
+                                    p.prefix.record(
+                                        &self,
+                                        &state,
+                                        &v,
+                                        fork_reuse::Action::Python(&forks),
+                                    );
+                                }
+                            }
                             incompatibility_arena = state.pubgrub.take_incompatibility_arena();
                             forked_states.extend(Self::version_forks_to_fork_states(state, forks));
                             continue 'FORK;
@@ -769,6 +746,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         );
                     }
                     ForkedDependencies::Unforked(dependencies) => {
+                        if witnessed && let Some(p) = prior.as_mut() {
+                            p.prefix.record(
+                                &self,
+                                &state,
+                                &version,
+                                fork_reuse::Action::Select(&dependencies),
+                            );
+                        }
                         state
                             .added_dependencies
                             .entry(next_id)
@@ -815,6 +800,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         mut forks,
                         diverging_packages,
                     } => {
+                        if witnessed && let Some(p) = prior.as_mut() {
+                            p.prefix.record(
+                                &self,
+                                &state,
+                                &version,
+                                fork_reuse::Action::Fork(&forks),
+                            );
+                        }
                         state
                             .added_dependencies
                             .entry(next_id)
@@ -887,7 +880,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                                 // Revisit the version in each fork so its dependencies are added
                                 // under the narrowed Python requirement.
-                                let forks = forks
+                                let forks: Vec<_> = forks
                                     .into_iter()
                                     .map(|env| VersionFork {
                                         env,
@@ -895,6 +888,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                         version: None,
                                     })
                                     .collect();
+                                if witnessed && let Some(p) = prior.as_mut() {
+                                    p.prefix.record(
+                                        &self,
+                                        &state,
+                                        &version,
+                                        fork_reuse::Action::Python(&forks),
+                                    );
+                                }
                                 incompatibility_arena = state.pubgrub.take_incompatibility_arena();
                                 forked_states
                                     .extend(Self::version_forks_to_fork_states(state, forks));
@@ -935,6 +936,76 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             self.selector.resolution_strategy(),
             self.options.clone(),
         )
+    }
+
+    #[inline(never)]
+    fn initial_states<'index>(
+        &self,
+        requests: &MetadataRequests,
+    ) -> Result<
+        (
+            Vec<PendingFork<'index>>,
+            IncompatibilityArena<UvDependencyProvider>,
+        ),
+        ResolveError,
+    > {
+        let root = PubGrubPackage::from(PubGrubPackageInner::Root(self.project.clone()));
+        let pubgrub = State::init(root, MIN_VERSION.clone());
+        let prefetcher = BatchPrefetcher::new(self.capabilities.clone(), requests.clone());
+        let mut state = ForkState::new(
+            pubgrub,
+            self.env.clone(),
+            self.python_requirement.clone(),
+            prefetcher,
+        );
+        // Pending forks keep solver checkpoints; the active branch exclusively owns the arena.
+        let incompatibility_arena = state.pubgrub.take_incompatibility_arena();
+        let mut forked_states = self.env.initial_forked_states(state)?;
+
+        // Fork before choosing an index, but only if the unpinned requirement spans
+        // both sides of the pin in this environment. The lock can supply initial
+        // forks from a previous resolution even after the pin changes.
+        //
+        // As with dependency forks, marker overlap can overestimate reachability.
+        // For example, `sys_platform == 'linux'` and `sys_platform not in 'linux,darwin'`
+        // can appear compatible. A parent and its dependency can also each overlap
+        // the fork without overlapping each other. Either can cause a default-index
+        // lookup for a package that's only needed on a different index.
+        for &(marker, requested) in &self.indexes.fork_markers {
+            for state in std::mem::take(&mut forked_states) {
+                if let Some((with, without)) = fork_by_marker(&state.env, marker)
+                    && with.included_by_marker(requested)
+                    && without.included_by_marker(requested)
+                {
+                    forked_states.push(state.clone().with_env(without));
+                    forked_states.push(state.with_env(with));
+                } else {
+                    forked_states.push(state);
+                }
+            }
+        }
+
+        // Apply the same Python-bound scheduling used for dependency-created forks. Since states
+        // are popped from the end of the stack, sort lower Python bounds last for `fewest` and
+        // higher Python bounds last for `requires-python`. There's no `cmp_upper_bounds` tiebreak
+        // here: it counts upper-bounded specifiers among a fork's dependencies, which an initial
+        // state doesn't have yet.
+        match (self.options.fork_strategy, self.options.resolution_mode) {
+            (ForkStrategy::Fewest, _) | (_, ResolutionMode::Lowest) => {
+                forked_states.sort_by(|a, b| cmp_requires_python(&a.env, &b.env).reverse());
+            }
+            (ForkStrategy::RequiresPython, _) => {
+                forked_states.sort_by(|a, b| cmp_requires_python(&a.env, &b.env));
+            }
+        }
+        let forked_states: Vec<_> = forked_states
+            .into_iter()
+            .map(|state| PendingFork {
+                state: Rc::new(state),
+                action: ForkAction::Initial,
+            })
+            .collect();
+        Ok((forked_states, incompatibility_arena))
     }
 
     /// Queue dependency forks against one immutable checkpoint.
@@ -1538,7 +1609,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 version: None,
                             })
                             .collect();
-                        return Ok(Some(ResolverVersion::Forked(forks)));
+                        return Ok(Some(ResolverVersion::Forked(
+                            forks,
+                            Some(candidate.version().clone()),
+                        )));
                     }
                 }
             }
@@ -1763,7 +1837,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             version: None,
                         },
                     ];
-                    return Ok(Some(ResolverVersion::Forked(forks)));
+                    return Ok(Some(ResolverVersion::Forked(forks, None)));
                 }
             }
         }
@@ -1901,7 +1975,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 version: Some(candidate.version().clone()),
             },
         ];
-        Ok(Some(ResolverVersion::Forked(forks)))
+        Ok(Some(ResolverVersion::Forked(forks, None)))
     }
 
     /// Visit a selected candidate.
@@ -3460,6 +3534,7 @@ impl<'index> ForkState<'index> {
 
     fn into_resolution(
         mut self,
+        mut ranges: Option<&mut Vec<Range<Version>>>,
     ) -> (
         Resolution<'index>,
         IncompatibilityArena<UvDependencyProvider>,
@@ -3587,6 +3662,9 @@ impl<'index> ForkState<'index> {
                     | PubGrubPackageInner::System(_) => continue,
                 };
                 let (url, index) = self.source(name, dependency_version);
+                if let Some(output) = ranges.as_deref_mut() {
+                    output.push(dependency_range.clone());
+                }
                 edges.push(ResolutionDependencyEdge {
                     from,
                     to: node_indices[&(name, &kind, url, index, dependency_version)],
@@ -3596,6 +3674,9 @@ impl<'index> ForkState<'index> {
                 // An extra proxy requires both the extra and its base package. A group proxy
                 // only requires the group itself.
                 if let PubGrubPackageInner::Extra { .. } = &**dependency_package {
+                    if let Some(output) = ranges.as_deref_mut() {
+                        output.push(dependency_range.clone());
+                    }
                     edges.push(ResolutionDependencyEdge {
                         from,
                         to: node_indices

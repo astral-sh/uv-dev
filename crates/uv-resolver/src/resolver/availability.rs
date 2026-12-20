@@ -309,5 +309,5 @@ pub(crate) enum ResolverVersion {
     /// A usable version
     Unforked(Version),
     /// A set of forks, optionally with resolved versions
-    Forked(Vec<VersionFork>),
+    Forked(Vec<VersionFork>, Option<Version>),
 }

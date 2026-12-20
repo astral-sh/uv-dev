@@ -260,6 +260,17 @@ impl ResolverEnvironment {
         }
     }
 
+    /// The caller witnessed a full partition of the current PEP 508
+    /// region. Keep the current group assignment in this child.
+    pub(super) fn at_observed_marker(&self, marker: MarkerTree) -> Option<Self> {
+        let mut new = self.clone();
+        let Kind::Universal { markers, .. } = &mut new.kind else {
+            return None;
+        };
+        *markers = marker;
+        Some(new)
+    }
+
     /// Narrow this environment given the forking markers.
     ///
     /// This effectively intersects any markers in this environment with the

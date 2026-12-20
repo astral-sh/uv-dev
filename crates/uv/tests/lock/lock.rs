@@ -52549,3 +52549,119 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
 
     Ok(())
 }
+
+#[cfg(feature = "test-universal")]
+const FORKED_GROUP_INDEX: &str = indoc! {r#"
+        [packages.client.versions."1"]
+        requires = ["compat"]
+
+        [packages.compat.versions."1"]
+        requires = ["widget<2; python_version < '3.13'"]
+
+        [packages.select-backend.versions."1"]
+        requires = ["backend==1; python_version < '3.13'", "backend==2; python_version >= '3.13'"]
+
+        [packages.driver.versions."1"]
+        requires = ["select-backend"]
+
+        [packages.service.versions."1"]
+        requires = ["renderer"]
+
+        [packages.renderer.versions."1"]
+        requires = ["widget"]
+
+        [packages.widget.versions."1"]
+
+        [packages.widget.versions."2"]
+
+        [packages.backend.versions."1"]
+
+        [packages.backend.versions."2"]
+    "#};
+
+#[cfg(feature = "test-universal")]
+const FORKED_GROUP_MANIFEST: &str = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["service", "driver"]
+
+        [dependency-groups]
+        older = ["compat", "widget<2"]
+        newer = ["widget>=2"]
+        client = ["client"]
+        indirect = ["driver"]
+        direct = ["select-backend"]
+
+        [tool.uv]
+        conflicts = [
+            [{ group = "older" }, { group = "newer" }, { group = "client" }],
+            [{ group = "indirect" }, { group = "direct" }],
+        ]
+    "#};
+
+/// `compat` restricts `widget` only on older Python. When resolving another
+/// group, that edge must stop constraining `widget` after `select-backend`
+/// splits the supported Python range. The intermediate packages let the
+/// solver visit the two dependencies in different orders.
+#[cfg(feature = "test-universal")]
+#[test]
+fn conflicting_groups_keep_dependency_ranges_in_their_python_fork() -> Result<()> {
+    let server = PackseServer::from_inline_toml(FORKED_GROUP_INDEX)?;
+    let context = uv_test::test_context!("3.13");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(FORKED_GROUP_MANIFEST)?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 11 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--group", "client", "--group", "direct",
+        "--no-header", "--no-annotate", "--no-hashes", "--no-emit-project",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    backend==1 ; python_full_version < '3.13'
+    backend==2 ; python_full_version >= '3.13'
+    client==1
+    compat==1
+    driver==1
+    renderer==1
+    select-backend==1
+    service==1
+    widget==1 ; python_full_version < '3.13'
+    widget==2 ; python_full_version >= '3.13'
+    ");
+
+    Ok(())
+}
+
+/// Only the older Python fork of the indirect + newer combination is
+/// unsatisfiable. Explain that conflict even after completing valid forks.
+#[cfg(feature = "test-universal")]
+#[test]
+fn conflicting_groups_report_a_failed_python_fork() -> Result<()> {
+    let server = PackseServer::from_inline_toml(FORKED_GROUP_INDEX)?;
+    let context = uv_test::test_context!("3.13");
+    let unsatisfiable = FORKED_GROUP_MANIFEST.replace(r#"["driver"]"#, r#"["driver", "client"]"#);
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&unsatisfiable)?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies for split (markers: python_full_version < '3.13'; included: project[group:indirect], project[group:newer]; excluded: project[group:client], project[group:direct], project[group:older])
+      cause: Because all versions of compat depend on widget{python_full_version < '3.13'}<2 and all versions of client depend on compat, we can conclude that all versions of client depend on widget<2.
+             And because project:newer depends on widget>=2 and project:indirect depends on client, we can conclude that project:indirect and project:newer are incompatible.
+             And because your project requires project:indirect and project:newer, we can conclude that your project's requirements are unsatisfiable.
+
+    hint: While the active Python version is 3.13, the resolution failed for other Python versions supported by your project. Consider limiting your project's supported Python versions using `requires-python`.
+    ");
+
+    Ok(())
+}
