@@ -46,7 +46,7 @@ use uv_torch::TorchStrategy;
 use uv_types::{BuildContext, HashStrategy, InstalledPackagesProvider};
 use uv_warnings::warn_user_once;
 
-use crate::candidate_selector::{Candidate, CandidateDist, CandidateSelector};
+use crate::candidate_selector::{Candidate, CandidateDist, CandidateSelector, answers};
 use crate::dependency_provider::UvDependencyProvider;
 use crate::error::{NoSolutionError, ResolveError, derivation_tree_packages};
 use crate::fork_indexes::ForkIndexes;
@@ -374,8 +374,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             debug!("Solving with exclude-newer: {}", self.options.exclude_newer);
         }
 
-        let mut visited = FxHashSet::default();
+        let forks = self.initial_forks(requests)?;
+        self.solve_forks(requests, forks)
+    }
 
+    // Keep the temporary PubGrub states used during initialization off
+    // the stack while walking dependencies and intersecting markers.
+    #[inline(never)]
+    fn initial_forks(&self, requests: &MetadataRequests) -> Result<InitialForks<'_>, ResolveError> {
         let root = PubGrubPackage::from(PubGrubPackageInner::Root(self.project.clone()));
         let pubgrub = State::init(root.clone(), MIN_VERSION.clone());
         let prefetcher = BatchPrefetcher::new(self.capabilities.clone(), requests.clone());
@@ -386,8 +392,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             prefetcher,
         );
         // Pending forks keep solver checkpoints; the active branch exclusively owns the arena.
-        let mut incompatibility_arena = state.pubgrub.take_incompatibility_arena();
-        let mut preferences = self.preferences.clone();
+        let incompatibility_arena = state.pubgrub.take_incompatibility_arena();
         let mut forked_states = self.env.initial_forked_states(state)?;
 
         // Fork before choosing an index, but only if the unpinned requirement spans
@@ -426,13 +431,30 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 forked_states.sort_by(|a, b| cmp_requires_python(&a.env, &b.env));
             }
         }
-        let mut forked_states: Vec<_> = forked_states
-            .into_iter()
-            .map(|state| PendingFork {
-                state: Rc::new(state),
-                action: ForkAction::Initial,
-            })
-            .collect();
+        Ok(InitialForks {
+            incompatibility_arena,
+            forked_states: forked_states
+                .into_iter()
+                .map(|state| PendingFork {
+                    state: Rc::new(state),
+                    action: ForkAction::Initial,
+                })
+                .collect(),
+        })
+    }
+
+    #[inline(never)]
+    fn solve_forks<'index>(
+        &'index self,
+        requests: &MetadataRequests,
+        InitialForks {
+            mut forked_states,
+            mut incompatibility_arena,
+        }: InitialForks<'index>,
+    ) -> Result<ResolverOutput, ResolveError> {
+        let mut visited = FxHashSet::default();
+
+        let mut preferences = self.preferences.clone();
         let mut resolutions = ResolutionGraphBuilder::new(
             self.project.as_ref(),
             &self.workspace_members,
@@ -442,8 +464,20 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut answer_cache = ((forked_states.len() >= 8 || !self.conflicts.is_empty())
+            && matches!(
+                self.options.resolution_mode,
+                ResolutionMode::Lowest | ResolutionMode::Highest
+            )
+            && self.recorder.is_none()
+            && !self.selector.prerelease_strategy().is_conditional())
+        .then(Box::<answers::Cache>::default);
         'FORK: while let Some(fork) = forked_states.pop() {
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
+            let mut searches = answer_cache
+                .as_mut()
+                .and_then(|cache| cache.region(state.env.fork_markers()?));
+
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
                 debug!("Solving {split} (requires-python: {requires_python:?})");
@@ -653,6 +687,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             &state.pubgrub,
                             &mut visited,
                             requests,
+                            searches.as_deref_mut(),
                         )?;
 
                         if cache_selected_version
@@ -1193,6 +1228,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         pubgrub: &State<UvDependencyProvider>,
         visited: &mut FxHashSet<PackageName>,
         requests: &'index MetadataRequests,
+        searches: Option<&mut answers::Searches>,
     ) -> Result<Option<ResolverVersion>, ResolveError> {
         match &**package {
             PubGrubPackageInner::Root(_) => {
@@ -1242,6 +1278,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     pins,
                     visited,
                     requests,
+                    searches,
                 ),
             },
         }
@@ -1419,6 +1456,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         pins: &mut FilePins<'index>,
         visited: &mut FxHashSet<PackageName>,
         requests: &'index MetadataRequests,
+        searches: Option<&mut answers::Searches>,
     ) -> Result<Option<ResolverVersion>, ResolveError> {
         // Wait for the metadata to be available.
         let versions_response = requests.request_package(name, index)?.wait();
@@ -1450,17 +1488,29 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         debug!("Searching for a compatible version of {package} ({range})");
 
         // Find a version.
-        let candidate = self.selector.select(
-            name,
-            range,
-            version_maps,
-            preferences,
-            &self.installed_packages,
-            &self.exclusions,
-            index,
-            env,
-            self.tags.as_ref(),
-        );
+        let search = || {
+            self.selector.select(
+                name,
+                range,
+                version_maps,
+                preferences,
+                &self.installed_packages,
+                &self.exclusions,
+                index,
+                env,
+                self.tags.as_ref(),
+            )
+        };
+        let candidate = if let Some(searches) = searches
+            && index.is_none()
+            && let [map] = version_maps
+            && !map.local()
+            && self.installed_packages.get_packages(name).is_empty()
+        {
+            searches.select(name, range, map, preferences, search)
+        } else {
+            search()
+        };
 
         VersionMap::check_proxy_mapping_errors(version_maps)?;
 
@@ -2969,6 +3019,11 @@ enum ForkContinuation {
 struct PendingFork<'index> {
     state: Rc<ForkState<'index>>,
     action: ForkAction,
+}
+
+struct InitialForks<'index> {
+    forked_states: Vec<PendingFork<'index>>,
+    incompatibility_arena: IncompatibilityArena<UvDependencyProvider>,
 }
 
 enum ForkAction {

@@ -34,6 +34,14 @@ enum PrereleasePolicy {
 }
 
 impl PrereleaseStrategy {
+    pub(crate) fn is_conditional(&self) -> bool {
+        matches!(self.default, PrereleasePolicy::Explicit(_))
+            || self
+                .package
+                .values()
+                .any(|p| matches!(p, PrereleasePolicy::Explicit(_)))
+    }
+
     #[allow(deprecated)]
     pub(crate) fn from_prerelease(
         prerelease: &Prerelease,

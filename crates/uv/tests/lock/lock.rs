@@ -52549,3 +52549,95 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
 
     Ok(())
 }
+
+/// The old parent requires `shared` only on Python 3.13. Upgrading the parent makes it a
+/// dependency on Python 3.12 too. The preferred release satisfies Requires-Python there,
+/// but a frozen sync still needs the older release with a compatible wheel.
+///
+/// The mutually exclusive extras require different plugin versions in each Python range.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_extends_wheel_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages]
+        adapter.versions = { "1" = {}, "2" = {} }
+        plugin.versions = { "1" = {}, "2" = {} }
+        runtime.versions = { "1" = {}, "2" = {} }
+
+        [packages.shared.versions]
+        "1" = {}
+        "2" = { sdist = false, wheel_tags = ["py313-none-any"] }
+
+        [packages.parent.versions."1"]
+        requires = [
+            "runtime==1; python_version < '3.13'",
+            "runtime==2; python_version >= '3.13'",
+            "shared; python_version >= '3.13'",
+        ]
+        extras = { local = ["plugin==1"], remote = ["plugin==2"] }
+
+        [packages.parent.versions."2"]
+        requires = ["shared"]
+        extras = { local = ["plugin==1"], remote = ["plugin==2"] }
+    "#})?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12,<3.14"
+        dependencies = [
+            "parent",
+            "adapter==1; sys_platform != 'win32'",
+            "adapter==2; sys_platform == 'win32'",
+        ]
+
+        [project.optional-dependencies]
+        local = ["parent[local]"]
+        remote = ["parent[remote]"]
+
+        [tool.uv]
+        conflicts = [[{ extra = "local" }, { extra = "remote" }]]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url())
+        .arg("--upgrade-package").arg("parent==1"), @r"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 9 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url())
+        .arg("--upgrade-package").arg("parent"), @r"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    Updated parent v1 -> v2
+    Removed runtime v1, v2
+    Updated shared v2 -> v1, v2
+    ");
+    uv_snapshot!(context.filters(), context.sync().arg("--index-url").arg(server.index_url())
+        .args(["--frozen", "--extra", "local"]).arg("--python-platform").arg("x86_64-unknown-linux-gnu"), @r"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 4 packages in [TIME]
+    Installed 4 packages in [TIME]
+     + adapter==1
+     + parent==2
+     + plugin==1
+     + shared==1
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().arg("--index-url").arg(server.index_url())
+        .args(["--frozen", "--extra", "remote"]).arg("--python-platform").arg("x86_64-unknown-linux-gnu"), @r"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - plugin==1
+     + plugin==2
+    ");
+    Ok(())
+}

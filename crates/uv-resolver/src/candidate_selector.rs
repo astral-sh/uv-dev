@@ -23,6 +23,8 @@ use crate::resolution_mode::ResolutionStrategy;
 use crate::version_map::{VersionMap, VersionMapDistHandle};
 use crate::{Exclusions, Manifest, Options, ResolverEnvironment};
 
+pub(crate) mod answers;
+
 #[derive(Debug, Clone)]
 pub(crate) struct CandidateSelector {
     recorder: Option<ResolutionRecorder>,
