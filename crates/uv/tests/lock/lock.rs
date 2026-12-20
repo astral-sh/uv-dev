@@ -52549,3 +52549,100 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
 
     Ok(())
 }
+
+/// A group narrows a requirement while its Simple response is pending. A later
+/// environment keeps the selected pin but allows the newer archive again.
+#[cfg(feature = "test-universal")]
+#[tokio::test]
+async fn lock_prefetch_superseded_source() -> Result<()> {
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+    use wiremock::Request;
+
+    let context = uv_test::test_context!("3.12");
+    let index = MockServer::start().await;
+    let mut files = Vec::new();
+    for (version, requests) in [("1", 1_u64), ("2", 0)] {
+        let filename = format!("leaf-{version}.tar.gz");
+        let archive = generate_source_archive(&"leaf".parse()?, &version.parse()?, "", None)?;
+        files.push(json!({
+            "filename": filename,
+            "url": format!("{}/{filename}", index.uri()),
+            "hashes": {"sha256": hex::encode(Sha256::digest(&archive))},
+            "upload-time": "2024-01-01T00:00:00Z",
+        }));
+        Mock::given(path(format!("/{filename}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(archive))
+            .expect(requests)
+            .mount(&index)
+            .await;
+    }
+
+    // Release the Simple page once uv reaches the group after the pin. A
+    // separate server can respond to that request while this one waits.
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let wait = Arc::clone(&gate);
+    let simple = ResponseTemplate::new(200).set_body_raw(
+        json!({"name": "leaf", "files": files}).to_string(),
+        "application/vnd.pypi.simple.v1+json",
+    );
+    Mock::given(path("/simple/leaf/"))
+        .respond_with(move |_: &Request| {
+            let (released, _) = wait
+                .1
+                .wait_timeout_while(wait.0.lock().unwrap(), Duration::from_secs(10), |ready| {
+                    !*ready
+                })
+                .unwrap();
+            assert!(*released, "uv never requested the trailer");
+            simple.clone()
+        })
+        .mount(&index)
+        .await;
+    let trailer = MockServer::start().await;
+    let archive = generate_source_archive(&"trailer".parse()?, &"1".parse()?, "", None)?;
+    Mock::given(path("/trailer-1.tar.gz"))
+        .respond_with(move |_: &Request| {
+            *gate.0.lock().unwrap() = true;
+            gate.1.notify_all();
+            ResponseTemplate::new(200).set_body_bytes(archive.clone())
+        })
+        .mount(&trailer)
+        .await;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "example"
+        version = "1"
+        requires-python = ">=3.11,<3.13"
+
+        [project.optional-dependencies]
+        engine = ["leaf>=1"]
+
+        [dependency-groups]
+        minimum = ["leaf==1; python_version >= '3.12'"]
+        trailer = ["trailer @ {url}/trailer-1.tar.gz"]
+
+        [tool.uv]
+        environments = ["python_version < '3.12'", "python_version >= '3.12'"]
+    "#, url = trailer.uri()})?;
+    context
+        .lock()
+        .env(EnvVars::UV_CONCURRENT_DOWNLOADS, "2")
+        .arg("--default-index")
+        .arg(format!("{}/simple", index.uri()))
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tree()
+        .args(["--frozen", "--universal", "--package", "leaf"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    leaf v1
+    ");
+
+    Ok(())
+}

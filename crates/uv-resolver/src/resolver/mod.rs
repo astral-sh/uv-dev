@@ -1,6 +1,7 @@
 //! Given a set of requirements, find a set of compatible packages.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::{Display, Formatter};
@@ -26,10 +27,10 @@ use uv_distribution::{
     ArchiveMetadata, DistributionDatabase, Metadata, supported_variant_properties,
 };
 use uv_distribution_types::{
-    BuiltDist, DerivationChain, Dist, DistErrorKind, Identifier, IndexCapabilities, IndexLocations,
-    IndexMetadata, IndexUrl, InstalledDist, Name, RemoteSource, RequestedDist, Requirement,
-    RequiresPython, ResolutionRecorder, ResolvedDist, SourceDist, SupportedVariantProperties,
-    VariantsJsonContent, VersionOrUrlRef,
+    BuiltDist, DerivationChain, Dist, DistErrorKind, DistributionId, Identifier, IndexCapabilities,
+    IndexLocations, IndexMetadata, IndexUrl, InstalledDist, Name, RemoteSource, RequestedDist,
+    Requirement, RequiresPython, ResolutionRecorder, ResolvedDist, SourceDist,
+    SupportedVariantProperties, VariantsJsonContent, VersionOrUrlRef,
 };
 use uv_git::GitResolver;
 use uv_normalize::PackageName;
@@ -324,7 +325,10 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
     /// Resolve a set of requirements into a set of pinned versions.
     pub async fn resolve(self) -> Result<ResolverOutput, ResolveError> {
         let state = Arc::new(self.state);
-        let provider = Arc::new(self.provider);
+        let fetcher = Box::new(MetadataFetcher {
+            provider: self.provider,
+            prefetches: RefCell::default(),
+        });
 
         // A channel to fetch package metadata (e.g., given `flask`, fetch all versions) and version
         // metadata (e.g., given `flask==1.0.0`, fetch the metadata for that version).
@@ -334,7 +338,7 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
             MetadataRequests::new(state.index.clone(), request_sink, state.recorder.clone());
 
         // Run the fetcher.
-        let requests_fut = state.clone().fetch(provider.clone(), request_stream).fuse();
+        let requests_fut = state.clone().fetch(fetcher, request_stream).fuse();
 
         // Spawn the PubGrub solver on a dedicated thread.
         let solver = state.clone();
@@ -2307,11 +2311,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     /// Fetch the metadata for a stream of packages and versions.
     async fn fetch<Provider: ResolverProvider>(
         self: Arc<Self>,
-        provider: Arc<Provider>,
+        fetcher: Box<MetadataFetcher<Provider>>,
         request_stream: Receiver<Request>,
     ) -> Result<(), ResolveError> {
         let mut response_stream = ReceiverStream::new(request_stream)
-            .map(|request| self.process_request(request, &*provider).boxed_local())
+            .map(|request| self.process_request(request, &fetcher).boxed_local())
             // Allow as many futures as possible to start in the background.
             // Backpressure is provided by at a more granular level by `DistributionDatabase`
             // and `SourceDispatch`, as well as the bounded request channel.
@@ -2374,8 +2378,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     async fn process_request<Provider: ResolverProvider>(
         &self,
         request: Request,
-        provider: &Provider,
+        fetcher: &MetadataFetcher<Provider>,
     ) -> Result<Option<Response>, ResolveError> {
+        let provider = &fetcher.provider;
         match request {
             // TODO(konsti): This read stands in for a request to evaluate arbitrary providers
             // off the resolver thread.
@@ -2534,6 +2539,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
             // Pre-fetch the package and distribution metadata.
             Request::Prefetch(package_name, range, python_requirement) => {
+                let generation = {
+                    let mut prefetches = fetcher.prefetches.borrow_mut();
+                    let prefetch = prefetches.entry(package_name.clone()).or_default();
+                    prefetch.generation = prefetch.generation.wrapping_add(1);
+                    prefetch.generation
+                };
+
                 // Wait for the package metadata to become available.
                 let versions_response = self
                     .index
@@ -2660,6 +2672,24 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     .allows_package(candidate.name(), candidate.version())
                 {
                     return Ok(None);
+                }
+
+                // A newer prefetch arrived while this one waited for the index.
+                // Remember the archive so another fork cannot restart the same
+                // speculative download. Solver decisions can still fetch it.
+                if matches!(dist, CompatibleDist::SourceDist { .. }) {
+                    let mut prefetches = fetcher.prefetches.borrow_mut();
+                    let prefetch = prefetches
+                        .get_mut(&package_name)
+                        .expect("registered prefetch");
+                    let id = dist.for_resolution().distribution_id();
+                    if generation != prefetch.generation {
+                        prefetch.cancelled = Some(id);
+                        return Ok(None);
+                    }
+                    if prefetch.cancelled.as_ref() == Some(&id) {
+                        return Ok(None);
+                    }
                 }
 
                 // Emit a request to fetch the metadata for this version.
@@ -3666,6 +3696,17 @@ fn widen_to_gap(version: &Version, known_versions: Option<&[Version]>) -> Range<
         }
         _ => versions,
     }
+}
+
+#[derive(Default)]
+struct Prefetch {
+    generation: usize,
+    cancelled: Option<DistributionId>,
+}
+
+struct MetadataFetcher<P> {
+    provider: P,
+    prefetches: RefCell<FxHashMap<PackageName, Prefetch>>,
 }
 
 /// Fetch the metadata for an item
