@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "With uv 0.13.12 and CPython 3.12.3 on Ubuntu 24.04.5 LTS (x86_64), I ran `uv venv` twice in a fresh temporary directory and pressed `n` at the second run’s replacement prompt. uv displayed `error: Failed to create virtual environment` with the cause `A virtual environment already exists at: .venv` and exited with status 2. The marker file and `pyvenv.cfg` were preserved, and `.venv/bin/python` still ran. The report concerns the cancellation message and leaves the exit status open. I recorded the commands and findings in `$TMPDIR/README.md`."
+}
