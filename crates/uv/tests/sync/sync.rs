@@ -16,6 +16,7 @@ use uv_cache::CacheBucket;
 use uv_fs::Simplified;
 use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
+use uv_test::archive::generate_source_archive;
 use uv_test::package_server::PackageServer;
 use uv_test::packse::{PackseServer, WheelBuilder};
 
@@ -10865,6 +10866,84 @@ fn sync_override_package() -> Result<()> {
     Ok(())
 }
 
+/// A local wheel is installed without warning even though its source sets `package = false`
+/// (astral-sh/uv#24125).
+#[test]
+fn sync_override_package_wheel() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"foo".parse()?, &"1.0.0".parse()?).build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["foo"]
+
+        [tool.uv.sources]
+        foo = { path = "foo-1.0.0-py3-none-any.whl", package = false }
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.sync().args(["--offline", "--frozen"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Installed 1 package in [TIME]
+     + foo==1.0.0 (from file://[TEMP_DIR]/foo-1.0.0-py3-none-any.whl)
+    ");
+
+    Ok(())
+}
+
+/// A local sdist is built and installed without warning even though its source sets
+/// `package = false` (astral-sh/uv#24125).
+#[test]
+fn sync_override_package_sdist() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let sdist = generate_source_archive(&"foo".parse()?, &"1.0.0".parse()?, "", None)?;
+    context
+        .temp_dir
+        .child("foo-1.0.0.tar.gz")
+        .write_binary(&sdist)?;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["foo"]
+
+        [tool.uv.sources]
+        foo = { path = "foo-1.0.0.tar.gz", package = false }
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.sync().args(["--offline", "--frozen"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + foo==1.0.0 (from file://[TEMP_DIR]/foo-1.0.0.tar.gz)
+    ");
+
+    Ok(())
+}
+
 /// Avoid installing dev dependencies of transitive dependencies.
 #[test]
 fn transitive_dev() -> Result<()> {
@@ -14454,6 +14533,41 @@ fn sync_dry_run_and_frozen() -> Result<()> {
      + anyio==3.7.0
      + idna==3.6
      + sniffio==1.3.1
+    ");
+
+    Ok(())
+}
+
+/// Inline script metadata also silently accepts `package = false` for a local wheel, which
+/// sync installs from the script lockfile (astral-sh/uv#24125).
+#[test]
+fn sync_override_package_script_wheel() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let (filename, wheel) = WheelBuilder::new(&"foo".parse()?, &"1.0.0".parse()?).build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+
+    let script = context.temp_dir.child("script.py");
+    script.write_str(indoc! {r#"
+        # /// script
+        # requires-python = ">=3.12"
+        # dependencies = ["foo"]
+        #
+        # [tool.uv.sources]
+        # foo = { path = "foo-1.0.0-py3-none-any.whl", package = false }
+        # ///
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().args(["--offline", "--script", "script.py"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.sync().args(["--offline", "--frozen", "--script", "script.py"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Creating script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
+    Installed 1 package in [TIME]
+     + foo==1.0.0 (from file://[TEMP_DIR]/foo-1.0.0-py3-none-any.whl)
     ");
 
     Ok(())
