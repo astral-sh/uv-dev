@@ -12118,6 +12118,9 @@ fn dropping_one_conflicting_extra_preserves_independent_paths() -> Result<()> {
         ]
         preview = ["viewer[svg]"]
 
+        [dependency-groups]
+        docs = ["palette"]
+
         [tool.uv]
         constraint-dependencies = [
             "viewer==2.0; sys_platform == 'win32'",
@@ -12162,6 +12165,13 @@ fn dropping_one_conflicting_extra_preserves_independent_paths() -> Result<()> {
     viewer==1.0 ; sys_platform != 'win32'
     viewer==2.0 ; sys_platform == 'win32'
     ");
+    // Omitting preview keeps the independent path through the docs group.
+    uv_snapshot!(context.filters(), context.export().args(export).args(["--only-group", "docs"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    palette==1.0
+    ");
+
     Ok(())
 }
 
@@ -12399,5 +12409,134 @@ fn local_version_on_find_links_preserves_platform_split() -> Result<()> {
      + client==1
      + tile==1
     ");
+    Ok(())
+}
+
+/// The production group keeps both dependencies reachable in every fork. Removing
+/// an extra can lift one or both direct bounds, even if several extras imposed
+/// the same bound in the original fork. The digital extra puts both newer
+/// releases in the lock as preferences on either side of a Python split.
+#[test]
+fn frozen_exports_respect_overlapping_direct_constraints() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.manual.versions."1.0"]
+        requires = ["ink", "paper"]
+        sdist = false
+        [packages.ink.versions."1.0"]
+        sdist = false
+        [packages.ink.versions."2.0"]
+        sdist = false
+        [packages.paper.versions."1.0"]
+        sdist = false
+        [packages.paper.versions."2.0"]
+        sdist = false
+        [packages.cover.versions."1.0"]
+        sdist = false
+        [packages.cover.versions."2.0"]
+        sdist = false
+        "#,
+    )?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "book"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        production = ["manual"]
+
+        [project.optional-dependencies]
+        digital = [
+            "ink==2.0",
+            "paper==2.0",
+            "cover==1.0; python_version < '3.13'",
+            "cover==2.0; python_version >= '3.13'",
+        ]
+        print = ["ink==1.0", "paper==1.0"]
+        diagrams = ["ink==1.0"]
+        inserts = ["paper==1.0"]
+        new-ink = []
+        new-paper = []
+
+        [tool.uv]
+        package = false
+        conflicts = [
+            [{extra = "print"}, {extra = "new-ink"}],
+            [{extra = "diagrams"}, {extra = "new-ink"}],
+            [{extra = "print"}, {extra = "new-paper"}],
+            [{extra = "inserts"}, {extra = "new-paper"}],
+            [{extra = "digital"}, {extra = "print"}],
+            [{extra = "digital"}, {extra = "diagrams"}],
+            [{extra = "digital"}, {extra = "inserts"}],
+        ]
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .arg("--upgrade-package").arg("manual"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    ");
+
+    let export = [
+        "--frozen",
+        "--no-hashes",
+        "--no-header",
+        "--no-annotate",
+        "--group",
+        "production",
+    ];
+    // Each pin is constrained by print and by a separate extra.
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .arg("--extra=print").arg("--extra=diagrams").arg("--extra=inserts"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ink==1.0
+    manual==1.0
+    paper==1.0
+    ");
+
+    // Removing print and inserts leaves only the diagrams constraint.
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .arg("--extra=diagrams").arg("--extra=new-paper"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ink==1.0
+    manual==1.0
+    paper==2.0
+    ");
+
+    // Removing print and diagrams leaves only the inserts constraint.
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .arg("--extra=inserts").arg("--extra=new-ink"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ink==2.0
+    manual==1.0
+    paper==1.0
+    ");
+
+    // With neither constraint, both newer preferences apply again.
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .arg("--extra=new-ink").arg("--extra=new-paper"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ink==2.0
+    manual==1.0
+    paper==2.0
+    ");
+
     Ok(())
 }

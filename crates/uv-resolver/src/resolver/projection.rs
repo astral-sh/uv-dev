@@ -109,9 +109,16 @@ impl Choices {
     }
 }
 
-/// For each preferred version above the selected version, which roots
-/// might request the package via a range admitting that preference?
-type Alternatives = FxHashMap<PackageName, Vec<(usize, u64)>>;
+/// A preference newer than the one selected in the donating solution.
+struct Alternative {
+    version: usize,
+    /// Roots that could require a range admitting this version.
+    admitted: u64,
+    /// Roots that exclude it before any registry decision.
+    excluded_first: u64,
+}
+
+type Alternatives = FxHashMap<PackageName, Vec<Alternative>>;
 
 struct Donor {
     at: Assignment,
@@ -182,9 +189,9 @@ impl Projections {
             }
         }
         if !r.urls.single_member(project)
-            || r.requirements.iter().any(|req| {
-                req.name != *project || !req.groups.is_empty() || req.marker != MarkerTree::TRUE
-            })
+            || r.requirements
+                .iter()
+                .any(|req| req.name != *project || req.marker != MarkerTree::TRUE)
         {
             return None;
         }
@@ -308,7 +315,7 @@ impl Projections {
                 }
                 continue;
             }
-            if kind.group().is_some() {
+            if kind.group().is_some() && name != &self.project {
                 return None;
             }
             if name != &self.project && !kind.is_base() {
@@ -318,7 +325,22 @@ impl Projections {
             let MetadataResponse::Found(archive) = &*response else {
                 return None;
             };
-            let deps = &archive.metadata.requires_dist;
+            let deps = if let PackageNodeKind::Group(group) = kind {
+                // Every root request is unconditional and none of the
+                // conflicts involve a group. Removing an extra preserves
+                // this group. Require its dependencies to be unconditional
+                // too, and exclude recursive requests for the project.
+                let deps = archive.metadata.dependency_groups.get(group)?.as_ref();
+                if deps
+                    .iter()
+                    .any(|d| d.name == self.project || !d.groups.is_empty() || !d.marker.is_true())
+                {
+                    return None;
+                }
+                deps
+            } else {
+                archive.metadata.requires_dist.as_ref()
+            };
             // This rules out even an inactive non-registry requirement.
             if deps.iter().any(|d| {
                 !matches!(
@@ -382,6 +404,11 @@ impl Projections {
                 graph.entry(id).or_default().push((child, range));
                 if id == root {
                     let seed = match &*s.pubgrub.package_store[child] {
+                        PubGrubPackageInner::Group {
+                            name,
+                            marker: MarkerTree::TRUE,
+                            ..
+                        } if name == &self.project => COMMON,
                         PubGrubPackageInner::Extra {
                             name,
                             extra,
@@ -424,11 +451,19 @@ impl Projections {
         }
         let mut nodes = FxHashMap::default();
         let mut allowed = Alternatives::default();
+        let mut proxies = FxHashSet::default();
         for (&id, version) in &solution {
             if id == root {
                 continue;
             }
             let support = *reach.get(&id)?;
+            let package = &s.pubgrub.package_store[id];
+            if !matches!(&**package, PubGrubPackageInner::Package { kind, marker, .. }
+                if kind.is_base() && marker.is_true())
+                && let Some(name) = package.name_no_root()
+            {
+                proxies.insert(name);
+            }
             let PubGrubPackageInner::Package {
                 name,
                 kind,
@@ -448,13 +483,35 @@ impl Projections {
             {
                 for (i, alt) in choices.versions.iter().enumerate() {
                     if &alt.version > version {
-                        allowed.entry(name.clone()).or_default().push((i, 0));
+                        allowed.entry(name.clone()).or_default().push(Alternative {
+                            version: i,
+                            admitted: 0,
+                            excluded_first: 0,
+                        });
                     }
                 }
             }
         }
         let mut incoming = FxHashMap::<_, Vec<_>>::default();
+        // Every initial requirement names the sole workspace member. If
+        // it is required by URL, its base, extras and groups all have
+        // DirectUrl priority. They must be decided before any registry
+        // package. A retained edge from one of them therefore constrains
+        // the first registry decision for its target. This only helps if
+        // that name has just one package ID. A proxy with its own range
+        // could still pick the higher pin first.
+        let project_first = !allowed.is_empty()
+            && s.fork_urls.contains_key(&self.project)
+            && !r.requirements.is_empty()
+            && r.requirements.iter().all(|req| {
+                matches!(
+                    req.source,
+                    uv_distribution_types::RequirementSource::Directory { .. }
+                )
+            });
         for (parent, deps) in graph {
+            let first = project_first
+                && s.pubgrub.package_store[parent].name_no_root() == Some(&self.project);
             for (child, range) in deps {
                 let Some(name) = s.pubgrub.package_store[child]
                     .name_no_root()
@@ -469,9 +526,11 @@ impl Projections {
                 };
                 incoming.entry(name).or_default().push((range, roots));
                 if let Some(rows) = allowed.get_mut(name) {
-                    for (i, mask) in rows {
-                        if range.contains(&self.preferences[name].versions[*i].version) {
-                            *mask |= roots;
+                    for alt in rows {
+                        if range.contains(&self.preferences[name].versions[alt.version].version) {
+                            alt.admitted |= roots;
+                        } else if first && !proxies.contains(name) {
+                            alt.excluded_first |= roots;
                         }
                     }
                 }
@@ -605,7 +664,7 @@ impl Projections {
                 prefs: &self.preferences,
                 epoch: self.epoch,
             };
-            if donor.blocked_roots(&context) & mask != 0 {
+            if donor.blocked_roots(&context, mask) & mask != 0 {
                 continue;
             }
             let scope = env.try_universal_markers().unwrap_or(UniversalMarker::TRUE);
@@ -653,7 +712,11 @@ struct Context<'a, I: InstalledPackagesProvider> {
 impl Donor {
     /// These roots can request a package for which we couldn't prove the
     /// recorded preference is still the first one the resolver would select.
-    fn blocked_roots<I: InstalledPackagesProvider>(&mut self, cx: &Context<'_, I>) -> u64 {
+    fn blocked_roots<I: InstalledPackagesProvider>(
+        &mut self,
+        cx: &Context<'_, I>,
+        active: u64,
+    ) -> u64 {
         if let Some((_, bits)) = self.blocked.filter(|(epoch, _)| *epoch == cx.epoch) {
             return bits;
         }
@@ -697,11 +760,23 @@ impl Donor {
                 match pref.version.cmp(&selected.version) {
                     Ordering::Less => {}
                     Ordering::Greater => {
-                        let roots = self
+                        let alt = self
                             .allowed
                             .get(&pin.name)
-                            .and_then(|rows| rows.iter().find(|(alt, _)| *alt == i))
-                            .map_or(pin.support, |(_, mask)| *mask);
+                            .and_then(|rows| rows.iter().find(|alt| alt.version == i));
+                        let roots = alt.map_or(pin.support, |alt| alt.admitted);
+                        if roots != 0
+                            && let Some(alt) = alt
+                        {
+                            if alt.excluded_first & COMMON != 0 {
+                                continue;
+                            }
+                            // The result can depend on which extras remain active.
+                            cacheable &= alt.excluded_first == 0;
+                            if alt.excluded_first & active != 0 {
+                                continue;
+                            }
+                        }
                         if roots != 0 && pref.scopes.iter().any(|s| cx.env.included_by_marker(*s)) {
                             blocked |= roots;
                         }
