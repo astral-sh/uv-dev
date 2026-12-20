@@ -128,7 +128,7 @@ impl Preference {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PreferenceIndex {
     /// The preference should match to any index.
     Any,
@@ -274,20 +274,39 @@ impl Preferences {
         Self(map)
     }
 
-    /// Insert a preference at the back.
-    pub(crate) fn insert(
+    /// Record the version selected by a completed fork.
+    pub(crate) fn insert_fork(
         &mut self,
         package_name: PackageName,
         index: Option<IndexUrl>,
-        markers: UniversalMarker,
-        pin: impl Into<Pin>,
-        source: PreferenceSource,
+        marker: UniversalMarker,
+        version: &Version,
     ) {
-        self.0.entry(package_name).or_default().push(Entry {
-            marker: markers,
-            index: PreferenceIndex::from(index),
-            pin: pin.into(),
-            source,
+        // The selector ranks by the PEP 508 marker. Pins from different conflict
+        // groups can rank identically and select the same candidate. Keep the
+        // earlier pin in the stable order. Bound the scan when every fork differs.
+        //
+        // Only completed forks are deduplicated. They supply no hashes and
+        // don't change the initial preferences used to allow yanked versions.
+        const LOOKBACK: usize = 32;
+
+        let entries = self.0.entry(package_name).or_default();
+        let index = PreferenceIndex::from(index);
+        if entries.iter().rev().take(LOOKBACK).any(|entry| {
+            entry.source == PreferenceSource::Resolver
+                && entry.marker.pep508() == marker.pep508()
+                && entry.pin.version == *version
+                && entry.pin.version.release().len() == version.release().len()
+                && entry.index == index
+        }) {
+            return;
+        }
+
+        entries.push(Entry {
+            marker,
+            index,
+            pin: version.clone().into(),
+            source: PreferenceSource::Resolver,
         });
     }
 
