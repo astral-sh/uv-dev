@@ -6,7 +6,7 @@ use tracing::trace;
 use uv_distribution_types::{IndexUrl, InstalledDist, InstalledDistKind};
 use uv_normalize::PackageName;
 use uv_pep440::{Operator, Version};
-use uv_pep508::{MarkerTree, VersionOrUrl};
+use uv_pep508::{MarkerTree, MarkerTreeKind, VersionOrUrl};
 use uv_pypi_types::{HashDigest, HashDigests, HashError};
 use uv_requirements_txt::{RequirementEntry, RequirementsTxtRequirement};
 
@@ -128,7 +128,7 @@ impl Preference {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PreferenceIndex {
     /// The preference should match to any index.
     Any,
@@ -310,12 +310,45 @@ impl Preferences {
         })
     }
 
-    /// Return the pinned version for a package, if any.
-    pub(crate) fn get(&self, package_name: &PackageName) -> &[Entry] {
-        self.0
-            .get(package_name)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+    /// Return the pins that can affect candidate selection for a package.
+    pub(crate) fn get(&self, package_name: &PackageName, env: &ResolverEnvironment) -> &[Entry] {
+        let Some(entries) = self.0.get(package_name) else {
+            return &[];
+        };
+        let [first, rest @ ..] = entries.as_slice() else {
+            return &[];
+        };
+        // Only sibling forks learn resolver pins, with highest or lowest
+        // resolution. Selecting a single pin won't bypass a lowest-direct
+        // policy lookup.
+        if rest.is_empty() || first.source != PreferenceSource::Resolver {
+            return entries;
+        }
+
+        // Every ordering makes the same offer first. Check the number of
+        // release segments because trailing zeros are preserved in the lock.
+        let version = first.pin.version();
+        if rest.iter().any(|entry| {
+            entry.source != first.source
+                || entry.index != first.index
+                || entry.pin.version() != version
+                || entry.pin.version().release().len() != version.release().len()
+        }) {
+            return entries;
+        }
+
+        // Intersections of platform string markers can intern more markers.
+        // Keep these comparisons in the original stable sort order.
+        if env.fork_markers().is_some_and(|fork| {
+            matches!(fork.kind(), MarkerTreeKind::String(_))
+                && entries
+                    .iter()
+                    .any(|entry| matches!(entry.marker.pep508().kind(), MarkerTreeKind::String(_)))
+        }) {
+            return entries;
+        }
+
+        &entries[..1]
     }
 
     /// Return the hashes for a package, if the version matches that of the pin.

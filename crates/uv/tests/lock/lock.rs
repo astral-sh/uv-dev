@@ -8016,6 +8016,59 @@ fn lock_check_refresh_workspace_conflicts() -> Result<()> {
     Ok(())
 }
 
+/// The first three Python versions each learn the same pin. The last
+/// fork can use any of the three wheels. It should prefer the newer
+/// fork's choice of 2, even after squashing repeated preferences for 3.
+#[cfg(feature = "test-universal")]
+#[test]
+fn prefer_the_lowest_pin_learned_from_sibling_forks() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    for version in ["1", "2", "3"] {
+        let (filename, wheel) = WheelBuilder::new(&"dep".parse()?, &version.parse()?).build();
+        wheels.child(&filename).write_binary(&wheel)?;
+    }
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.10,<3.15"
+        dependencies = [
+            "dep",
+            "dep==3; python_version < '3.13'",
+            "dep==2; python_version == '3.13'",
+        ]
+
+        [tool.uv]
+        environments = [
+            "python_version == '3.10'",
+            "python_version == '3.11'",
+            "python_version == '3.12'",
+            "python_version == '3.13'",
+            "python_version == '3.14'",
+        ]
+        resolution = "lowest"
+        no-index = true
+        find-links = ["wheels"]
+    "#})?;
+    context.lock().assert().success();
+
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--no-hashes", "--no-header", "--no-annotate",
+    ]), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    dep==2 ; python_full_version >= '3.13'
+    dep==3 ; python_full_version < '3.13'
+    ");
+    Ok(())
+}
+
 /// Respect the locked version in an existing lockfile.
 #[cfg(feature = "test-universal")]
 #[test]
