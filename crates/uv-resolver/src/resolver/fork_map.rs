@@ -70,6 +70,13 @@ impl<T> Default for ForkMap<T> {
 }
 
 impl<T> ForkMap<T> {
+    pub(crate) fn selectors(&self) -> impl Iterator<Item = &ConflictItem> {
+        self.0
+            .values()
+            .flatten()
+            .filter_map(|entry| entry.scope.selector.as_ref())
+    }
+
     pub(super) fn matching_entries(
         &self,
         name: &PackageName,

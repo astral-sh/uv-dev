@@ -12073,3 +12073,176 @@ fn conflicting_extras_with_environment_dependent_dependency() -> Result<()> {
 
     Ok(())
 }
+
+/// Each of `a` and `b` has one marked requirement. Combining both in a single
+/// extra creates a platform split, even though both requirements were already
+/// known. Without that extra the transitive constraint applies to the whole
+/// region. Check both selections when reading the same lock on Linux.
+#[test]
+fn redundant_extra_changes_platform_forks() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.shared.versions."1"]
+        sdist = false
+
+        [packages.shared.versions."2"]
+        sdist = false
+
+        [packages.parent.versions."1"]
+        requires = ["shared>=1", "bridge"]
+        sdist = false
+
+        [packages.bridge.versions."1"]
+        requires = ["shared<2; sys_platform != 'linux'"]
+        sdist = false
+
+        [packages.platform.versions."1"]
+        sdist = false
+        "#,
+    )?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.13"
+        dependencies = ["parent"]
+
+        [project.optional-dependencies]
+        a = ["platform>=1; sys_platform != 'linux'"]
+        b = ["platform<3; sys_platform == 'linux'"]
+        c = ["platform>=1; sys_platform != 'linux'", "platform<3; sys_platform == 'linux'"]
+        d = []
+        f = ["platform>=1; sys_platform != 'linux'", "platform<3; sys_platform == 'linux'"]
+
+        [tool.uv]
+        conflicts = [
+            [{ extra = "a" }, { extra = "d" }],
+            [{ extra = "b" }, { extra = "d" }],
+            [{ extra = "c" }, { extra = "f" }],
+        ]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().arg("--no-cache")
+        .args(["--frozen", "--dry-run", "--python-platform", "x86_64-manylinux2014"])
+        .args(["--extra", "a", "--extra", "b"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Would download 4 packages
+    Would install 4 packages
+     + bridge==1
+     + parent==1
+     + platform==1
+     + shared==1
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().arg("--no-cache")
+        .args(["--frozen", "--dry-run", "--python-platform", "x86_64-manylinux2014"])
+        .args(["--extra", "a", "--extra", "b", "--extra", "c"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Would download 4 packages
+    Would install 4 packages
+     + bridge==1
+     + parent==1
+     + platform==1
+     + shared==2
+    ");
+    Ok(())
+}
+
+/// Removing an extra can change index policy without changing the requirement.
+/// Use a transitive dependency to distinguish installations from two indexes
+/// that provide the same version of the requested package.
+#[test]
+fn redundant_extra_changes_index() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let default = PackseServer::from_inline_toml(
+        r#"
+        [packages.shared.versions."1"]
+        sdist = false
+
+        [packages.leaf.versions."1"]
+        sdist = false
+        "#,
+    )?;
+    let special = PackseServer::from_inline_toml(
+        r#"
+        [packages.shared.versions."1"]
+        requires = ["leaf"]
+        sdist = false
+        "#,
+    )?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.13"
+
+        [project.optional-dependencies]
+        a = ["shared"]
+        c = ["shared"]
+        d = ["shared"]
+        e = ["shared"]
+
+        [tool.uv]
+        conflicts = [
+            [{{ extra = "a" }}, {{ extra = "d" }}],
+            [{{ extra = "c" }}, {{ extra = "e" }}],
+            [{{ extra = "a" }}, {{ extra = "e" }}],
+            [{{ extra = "c" }}, {{ extra = "d" }}],
+            [{{ extra = "d" }}, {{ extra = "e" }}],
+        ]
+
+        [tool.uv.sources]
+        shared = [
+            {{ extra = "c", index = "special" }},
+            {{ extra = "d", index = "special" }},
+        ]
+
+        [[tool.uv.index]]
+        name = "special"
+        url = "{}"
+        explicit = true
+
+        [[tool.uv.index]]
+        url = "{}"
+        default = true
+    "#, special.index_url(), default.index_url()})?;
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.sync().arg("--no-cache").args(["--frozen", "--dry-run", "--extra", "a"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Would download 1 package
+    Would install 1 package
+     + shared==1
+    ");
+    uv_snapshot!(context.filters(), context.sync().arg("--no-cache").args(["--frozen", "--dry-run", "--extra", "c"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Would download 2 packages
+    Would install 2 packages
+     + leaf==1
+     + shared==1
+    ");
+    Ok(())
+}

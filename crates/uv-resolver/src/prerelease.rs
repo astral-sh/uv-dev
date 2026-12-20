@@ -34,6 +34,18 @@ enum PrereleasePolicy {
 }
 
 impl PrereleaseStrategy {
+    pub(crate) fn selectors(&self) -> impl Iterator<Item = &uv_pypi_types::ConflictItem> {
+        std::iter::once(&self.default)
+            .chain(self.package.values())
+            .filter_map(|policy| match policy {
+                PrereleasePolicy::Explicit(names) => Some(names),
+                PrereleasePolicy::Disallow
+                | PrereleasePolicy::Allow
+                | PrereleasePolicy::IfNecessary => None,
+            })
+            .flat_map(ForkSet::selectors)
+    }
+
     #[allow(deprecated)]
     pub(crate) fn from_prerelease(
         prerelease: &Prerelease,

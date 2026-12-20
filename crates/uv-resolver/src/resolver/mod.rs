@@ -359,6 +359,11 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
     }
 }
 
+struct InitialForks<'i> {
+    incompatibility_arena: IncompatibilityArena<UvDependencyProvider>,
+    forked_states: Vec<PendingFork<'i>>,
+}
+
 impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackages> {
     #[instrument(skip_all)]
     fn solve(self: Arc<Self>, requests: &MetadataRequests) -> Result<ResolverOutput, ResolveError> {
@@ -374,8 +379,17 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             debug!("Solving with exclude-newer: {}", self.options.exclude_newer);
         }
 
-        let mut visited = FxHashSet::default();
+        let initial = self.initial_forks(requests)?;
+        self.solve_forks(requests, initial)
+    }
 
+    // Release the temporary solver states used for setup before the recursive marker
+    // operations in the main loop need the resolver thread's stack.
+    #[inline(never)]
+    fn initial_forks<'i>(
+        &self,
+        requests: &MetadataRequests,
+    ) -> Result<InitialForks<'i>, ResolveError> {
         let root = PubGrubPackage::from(PubGrubPackageInner::Root(self.project.clone()));
         let pubgrub = State::init(root.clone(), MIN_VERSION.clone());
         let prefetcher = BatchPrefetcher::new(self.capabilities.clone(), requests.clone());
@@ -386,8 +400,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             prefetcher,
         );
         // Pending forks keep solver checkpoints; the active branch exclusively owns the arena.
-        let mut incompatibility_arena = state.pubgrub.take_incompatibility_arena();
-        let mut preferences = self.preferences.clone();
+        let incompatibility_arena = state.pubgrub.take_incompatibility_arena();
         let mut forked_states = self.env.initial_forked_states(state)?;
 
         // Fork before choosing an index, but only if the unpinned requirement spans
@@ -426,13 +439,31 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 forked_states.sort_by(|a, b| cmp_requires_python(&a.env, &b.env));
             }
         }
-        let mut forked_states: Vec<_> = forked_states
+        let forked_states: Vec<_> = forked_states
             .into_iter()
             .map(|state| PendingFork {
                 state: Rc::new(state),
                 action: ForkAction::Initial,
             })
             .collect();
+        Ok(InitialForks {
+            incompatibility_arena,
+            forked_states,
+        })
+    }
+
+    #[inline(never)]
+    fn solve_forks<'i>(
+        &'i self,
+        requests: &MetadataRequests,
+        initial: InitialForks<'i>,
+    ) -> Result<ResolverOutput, ResolveError> {
+        let InitialForks {
+            mut incompatibility_arena,
+            mut forked_states,
+        } = initial;
+        let mut visited = FxHashSet::default();
+        let mut preferences = self.preferences.clone();
         let mut resolutions = ResolutionGraphBuilder::new(
             self.project.as_ref(),
             &self.workspace_members,
@@ -442,7 +473,23 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut reuse = environment::reuse::Reuse::new(
+            self.workspace_members.first(),
+            self.workspace_members.len(),
+            &self.conflicts,
+            matches!(
+                self.options.resolution_mode,
+                ResolutionMode::Lowest | ResolutionMode::Highest
+            ),
+            self.urls
+                .selectors()
+                .chain(self.indexes.selectors())
+                .chain(self.selector.prerelease_strategy().selectors()),
+        );
         'FORK: while let Some(fork) = forked_states.pop() {
+            if let Some(reuse) = &mut reuse {
+                reuse.start(&fork, forked_states.len());
+            }
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
@@ -472,6 +519,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             Ok(conflicts) => {
                                 for (affected, incompatibility) in conflicts {
+                                    if let Some(reuse) = &mut reuse {
+                                        reuse.cancel();
+                                    }
                                     // Conflict tracking: If there was a conflict, track affected and
                                     // culprit for all root cause incompatibilities
                                     state.record_conflict(affected, None, &incompatibility);
@@ -523,14 +573,12 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
-                            let (resolution, mut arena) = state.into_resolution();
-                            if let Some(next) = forked_states.last() {
-                                arena.rewind_to(&next.state.pubgrub);
-                            } else {
-                                // Release the final arena before merging the completed graph.
-                                arena = IncompatibilityArena::default();
+                            if !state.conflict_tracker.affected.is_empty()
+                                && let Some(reuse) = &mut reuse
+                            {
+                                reuse.cancel();
                             }
-                            incompatibility_arena = arena;
+                            let (resolution, mut arena) = state.into_resolution();
 
                             // Walk over the selected versions, and mark them as preferences. We have to
                             // add forks back as to not override the preferences from the lockfile for
@@ -573,7 +621,19 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 );
                             }
                             resolution.trace_resolution();
-                            resolutions.push(resolution)?;
+                            let record = reuse.as_mut().and_then(|r| r.record(&resolution));
+                            resolutions.push(resolution, record)?;
+                            if let Some(r) = &mut reuse {
+                                r.complete(&mut forked_states, &mut resolutions);
+                            }
+                            if let Some(next) = forked_states.last() {
+                                arena.rewind_to(&next.state.pubgrub);
+                            } else {
+                                // Release the final arena before merging the completed graph.
+                                arena = IncompatibilityArena::default();
+                            }
+                            incompatibility_arena = arena;
+
                             continue 'FORK;
                         };
                         trace!(
@@ -769,6 +829,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         );
                     }
                     ForkedDependencies::Unforked(dependencies) => {
+                        if let Some(reuse) = &mut reuse {
+                            reuse.observe(&state.pubgrub.package_store[next_id], &dependencies);
+                        }
                         state
                             .added_dependencies
                             .entry(next_id)

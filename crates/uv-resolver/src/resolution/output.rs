@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, hash_map::Entry};
 
 use petgraph::{
     Directed, Direction,
-    graph::{Graph, NodeIndex},
+    graph::{EdgeIndex, Graph, NodeIndex},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -13,19 +13,18 @@ use uv_distribution_types::{
     parse_url_hashes,
 };
 use uv_git::GitResolver;
+use uv_normalize::ExtraName;
 use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifier};
 use uv_pypi_types::{Conflicts, HashDigests, ParsedUrl, VerbatimParsedUrl, Yanked};
-use uv_resolver_types::PackageRole;
+use uv_resolver_types::{PackageNodeKind, PackageRole};
 use uv_types::HashStrategy;
 
 use crate::graph_ops::{marker_reachability, simplify_conflict_markers};
 use crate::preferences::Preferences;
 use crate::resolution::{AnnotatedDist, ResolutionGraphNode, ResolverOutput};
 use crate::resolution_mode::ResolutionStrategy;
-use crate::resolver::{
-    Resolution, ResolutionDependencyEdge, ResolutionNode, ResolutionPackage, SelectedDistribution,
-};
+use crate::resolver::{Resolution, ResolutionNode, ResolutionPackage, SelectedDistribution};
 use crate::universal_marker::{ConflictMarker, UniversalMarker};
 use crate::{InMemoryIndex, MetadataResponse, Options, ResolveError, VersionsResponse};
 
@@ -43,6 +42,9 @@ pub(crate) struct ResolutionGraphBuilder<'a> {
     index: &'a InMemoryIndex,
     git: &'a GitResolver,
 }
+
+/// The merged edges a completed fork affected and their original dependency markers.
+pub(crate) type Contribution = Vec<(EdgeIndex, UniversalMarker)>;
 
 impl<'a> ResolutionGraphBuilder<'a> {
     /// Start an output graph containing only the root.
@@ -77,7 +79,11 @@ impl<'a> ResolutionGraphBuilder<'a> {
     }
 
     /// Consume a completed fork, retaining artifacts and metadata only for new nodes.
-    pub(crate) fn push(&mut self, resolution: Resolution<'_>) -> Result<(), ResolveError> {
+    pub(crate) fn push(
+        &mut self,
+        resolution: Resolution<'_>,
+        mut contribution: Option<&mut Contribution>,
+    ) -> Result<(), ResolveError> {
         if self.fork_markers.is_empty() {
             self.graph.reserve_nodes(resolution.nodes.len());
             self.graph.reserve_edges(resolution.edges.len());
@@ -141,9 +147,34 @@ impl<'a> ResolutionGraphBuilder<'a> {
                 continue;
             }
 
-            add_edge(&mut self.graph, from_index, to_index, &edge, marker);
+            let edge_marker = edge.universal_marker();
+            let idx = add_edge(&mut self.graph, from_index, to_index, edge_marker, marker);
+            if let Some(edges) = &mut contribution {
+                edges.push((idx, edge_marker));
+            }
         }
         Ok(())
+    }
+
+    /// Extend markers on existing edges and retain the original order of fork markers.
+    /// A project extra that is absent from this fork contributes no edges to it.
+    pub(crate) fn repeat(
+        &mut self,
+        project: &PackageName,
+        omit: &FxHashSet<&ExtraName>,
+        edges: &Contribution,
+        marker: UniversalMarker,
+    ) {
+        self.fork_markers.push(marker);
+        for &(edge, mut weight) in edges {
+            let (from, to) = self.graph.edge_endpoints(edge).expect("contributed edge");
+            let removed = |i: NodeIndex| matches!(&self.graph[i],ResolutionGraphNode::Dist(dist) if &dist.name==project && matches!(&dist.kind,PackageNodeKind::Extra(e) if omit.contains(e)));
+            if removed(from) || removed(to) {
+                continue;
+            }
+            weight.and(marker);
+            self.graph[edge].or(weight);
+        }
     }
 
     /// Apply global reachability and conflict simplification after every fork has completed.
@@ -256,24 +287,15 @@ fn add_edge(
     graph: &mut Graph<ResolutionGraphNode, UniversalMarker>,
     from_index: NodeIndex,
     to_index: NodeIndex,
-    edge: &ResolutionDependencyEdge,
+    mut edge_marker: UniversalMarker,
     marker: UniversalMarker,
-) {
-    let edge_marker = {
-        let mut edge_marker = edge.universal_marker();
-        edge_marker.and(marker);
-        edge_marker
-    };
-
-    if let Some(weight) = graph
-        .find_edge(from_index, to_index)
-        .and_then(|edge| graph.edge_weight_mut(edge))
-    {
-        // If either the existing marker or new marker is `true`, then the dependency is
-        // included unconditionally, and so the combined marker is `true`.
-        weight.or(edge_marker);
+) -> EdgeIndex {
+    edge_marker.and(marker);
+    if let Some(edge) = graph.find_edge(from_index, to_index) {
+        graph[edge].or(edge_marker);
+        edge
     } else {
-        graph.update_edge(from_index, to_index, edge_marker);
+        graph.update_edge(from_index, to_index, edge_marker)
     }
 }
 
