@@ -13,6 +13,8 @@ use uv_requirements_txt::{RequirementEntry, RequirementsTxtRequirement};
 use crate::ResolverEnvironment;
 use crate::universal_marker::UniversalMarker;
 
+pub(crate) mod observed;
+
 #[derive(thiserror::Error, Debug)]
 pub enum PreferenceError {
     #[error(transparent)]
@@ -128,7 +130,7 @@ impl Preference {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PreferenceIndex {
     /// The preference should match to any index.
     Any,
@@ -282,13 +284,16 @@ impl Preferences {
         markers: UniversalMarker,
         pin: impl Into<Pin>,
         source: PreferenceSource,
-    ) {
-        self.0.entry(package_name).or_default().push(Entry {
+    ) -> &Entry {
+        let entries = self.0.entry(package_name).or_default();
+        let end = entries.len();
+        entries.push(Entry {
             marker: markers,
             index: PreferenceIndex::from(index),
             pin: pin.into(),
             source,
         });
+        &entries[end]
     }
 
     /// Returns an iterator over the preferences.
