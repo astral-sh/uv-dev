@@ -128,7 +128,7 @@ impl Preference {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PreferenceIndex {
     /// The preference should match to any index.
     Any,
@@ -212,6 +212,54 @@ impl Entry {
 /// they are stored, so that a lockfile has higher precedence than sibling forks.
 #[derive(Debug, Clone, Default)]
 pub struct Preferences(FxHashMap<PackageName, Vec<Entry>>);
+
+/// Preferences appended by one complete initial fork, including its children.
+#[derive(Default)]
+pub(crate) struct RedundantPins(FxHashMap<PackageName, std::ops::Range<usize>>);
+
+impl RedundantPins {
+    /// Can we append the same preference again without affecting selection?
+    /// The sort is stable, so an earlier identical pin wins every tie.
+    /// Require two previous entries for the same index. With fewer entries
+    /// another copy can make the selector evaluate markers for the first
+    /// time. Later recursive marker operations can rely on those cached results.
+    #[inline(never)]
+    pub(crate) fn record(&mut self, name: &PackageName, prefs: &Preferences) -> bool {
+        let entries = prefs.get(name);
+        let (pin, earlier) = entries.split_last().expect("just inserted");
+        let mut seen = 0;
+        let mut duplicate = false;
+        // Bound the work per pin even when most of the history belongs to other indexes.
+        for old in earlier.iter().rev().take(32) {
+            if old.index != pin.index {
+                continue;
+            }
+            seen += 1;
+            duplicate |= old.marker.pep508() == pin.marker.pep508()
+                && old.source == pin.source
+                && old.pin.version() == pin.pin.version()
+                && old.pin.version().release().len() == pin.pin.version().release().len();
+            if seen >= 2 && duplicate {
+                self.0
+                    .entry(name.clone())
+                    .or_insert(earlier.len()..earlier.len())
+                    .end = entries.len();
+                return true;
+            }
+        }
+        false
+    }
+
+    #[inline(never)]
+    pub(crate) fn repeat(&self, prefs: &mut Preferences, copies: usize) {
+        for (name, range) in &self.0 {
+            let list = prefs.0.get_mut(name).expect("preferences are append-only");
+            for _ in 0..copies {
+                list.extend_from_within(range.clone());
+            }
+        }
+    }
+}
 
 impl Preferences {
     /// Create a map of pinned packages from an iterator of [`Preference`] entries.

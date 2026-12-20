@@ -43,6 +43,98 @@ use uv_test::{diff_snapshot, uv_snapshot};
 #[cfg(feature = "test-universal")]
 use uv_test::{download_to_disk, venv_bin_path};
 
+/// An old lock can repeat an initial environment. On the first Windows pass,
+/// extra 'b' uses the locked parent v1 and extra 'a' teaches us to prefer v2.
+/// On the next pass, 'b' selects parent v2 and its dependency child v2. That
+/// preference determines which child we select for Linux, with neither extra.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_repeat_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    let parent = "parent".parse()?;
+    let child = "child".parse()?;
+    for version in ["1", "2"] {
+        let extras = std::collections::BTreeMap::from([(
+            "feature".parse()?,
+            vec![format!("child=={version}").parse()?],
+        )]);
+        let version = version.parse()?;
+        for builder in [
+            WheelBuilder::new(&parent, &version).extras(&extras),
+            WheelBuilder::new(&child, &version),
+        ] {
+            let (filename, wheel) = builder.build();
+            wheels.child(filename).write_binary(&wheel)?;
+        }
+    }
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["child; sys_platform == 'linux'"]
+
+        [project.optional-dependencies]
+        a = ["parent==2; sys_platform == 'win32'"]
+        b = ["parent[feature]; sys_platform == 'win32'"]
+
+        [tool.uv]
+        conflicts = [[{ extra = "a" }, { extra = "b" }]]
+        environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+        no-index = true
+        find-links = ["wheels"]
+    "#})?;
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+        resolution-markers = [
+            "sys_platform == 'win32'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'linux'",
+        ]
+        supported-markers = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+        conflicts = [[{ package = "project", extra = "a" }, { package = "project", extra = "b" }]]
+
+        [[package]]
+        name = "parent"
+        version = "1"
+        source = { registry = "wheels" }
+        wheels = [{ path = "parent-1-py3-none-any.whl" }]
+
+        [[package]]
+        name = "project"
+        version = "1"
+        source = { virtual = "." }
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--offline", "--upgrade-package", "child"])
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    Added child v1, v2
+    Updated parent v1 -> v1, v2
+    ");
+    uv_snapshot!(context.filters(), context.tree()
+        .args(["--offline", "--frozen", "--python-platform", "linux"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    project v1
+    └── child v2
+    ");
+    Ok(())
+}
+
 /// Lock validation warnings should explain why a local dependency's metadata could not be read.
 #[cfg(feature = "test-universal")]
 #[test]

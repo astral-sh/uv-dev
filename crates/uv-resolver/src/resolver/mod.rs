@@ -53,7 +53,7 @@ use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::manifest::Manifest;
 use crate::pins::FilePins;
-use crate::preferences::{PreferenceSource, Preferences};
+use crate::preferences::{PreferenceSource, Preferences, RedundantPins};
 use crate::prioritized_distribution::{
     CompatibleDist, IncompatibleDist, IncompatibleSource, IncompatibleWheel, PrioritizedDist,
     PythonRequirementKind, RegistryVariantsJson, implied_markers,
@@ -442,7 +442,41 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        // Only reuse universal solves with a fixed version ordering.
+        let allow_reuse = self.tags.is_none()
+            && matches!(
+                self.options.resolution_mode,
+                ResolutionMode::Lowest | ResolutionMode::Highest
+            );
+        let mut reused = 0;
+        let mut replay: Option<Box<ForkReplay>> = None;
         'FORK: while let Some(fork) = forked_states.pop() {
+            if allow_reuse && matches!(fork.action, ForkAction::Initial) {
+                // The previous initial fork and all its children have finished.
+                // A registry miss can affect later solves through a by-name availability map.
+                if let Some(saved) = replay.take()
+                    && self.unavailable_packages.pin().is_empty()
+                {
+                    reused += saved.repeat(
+                        &fork,
+                        &mut forked_states,
+                        &mut preferences,
+                        &mut resolutions,
+                    );
+                    if let Some(next) = forked_states.last() {
+                        incompatibility_arena.rewind_to(&next.state.pubgrub);
+                    }
+                    continue;
+                }
+                if fork.matches_next(forked_states.last()) {
+                    // Record this subtree for the next initial state. Cancel
+                    // the replay as soon as we learn a new edge or preference.
+                    replay = Some(Box::new(ForkReplay {
+                        start: resolutions.num_forks(),
+                        pins: RedundantPins::default(),
+                    }));
+                }
+            }
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
@@ -556,6 +590,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                         version.clone(),
                                         PreferenceSource::Resolver,
                                     );
+                                    if let Some(saved) = &mut replay
+                                        && !saved.pins.record(&package.name, &preferences)
+                                    {
+                                        replay = None;
+                                    }
                                 }
                             }
 
@@ -573,7 +612,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 );
                             }
                             resolution.trace_resolution();
-                            resolutions.push(resolution)?;
+                            if resolutions.push(resolution)? {
+                                replay = None;
+                            }
                             continue 'FORK;
                         };
                         trace!(
@@ -920,6 +961,12 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         }
         drop(incompatibility_arena);
 
+        if reused > 0 {
+            info!(
+                "Reused {reused} solved environment{}",
+                if reused == 1 { "" } else { "s" }
+            );
+        }
         if resolutions.num_forks() > 1 {
             info!(
                 "Solved your requirements for {} environments",
@@ -2969,6 +3016,46 @@ enum ForkContinuation {
 struct PendingFork<'index> {
     state: Rc<ForkState<'index>>,
     action: ForkAction,
+}
+
+impl PendingFork<'_> {
+    #[inline(never)]
+    fn matches_next(&self, next: Option<&Self>) -> bool {
+        next.is_some_and(|next| {
+            matches!(next.action, ForkAction::Initial)
+                && self.state.env == next.state.env
+                && self.state.python_requirement == next.state.python_requirement
+        })
+    }
+}
+
+/// A completed subtree whose graph edges and learned preferences were all redundant.
+struct ForkReplay {
+    start: usize,
+    pins: RedundantPins,
+}
+
+impl ForkReplay {
+    #[inline(never)]
+    fn repeat<'index>(
+        &self,
+        fork: &PendingFork<'index>,
+        rest: &mut Vec<PendingFork<'index>>,
+        preferences: &mut Preferences,
+        graph: &mut ResolutionGraphBuilder<'_>,
+    ) -> usize {
+        let mut copies = 1;
+        while fork.matches_next(rest.last()) {
+            rest.pop();
+            copies += 1;
+        }
+        self.pins.repeat(preferences, copies);
+        let markers = self.start..graph.num_forks();
+        for _ in 0..copies {
+            graph.repeat_forks(markers.clone());
+        }
+        markers.len() * copies
+    }
 }
 
 enum ForkAction {
