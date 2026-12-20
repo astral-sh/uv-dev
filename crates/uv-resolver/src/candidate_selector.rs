@@ -23,6 +23,9 @@ use crate::resolution_mode::ResolutionStrategy;
 use crate::version_map::{VersionMap, VersionMapDistHandle};
 use crate::{Exclusions, Manifest, Options, ResolverEnvironment};
 
+mod answers;
+pub(crate) use answers::Searches as PreferenceSearches;
+
 #[derive(Debug, Clone)]
 pub(crate) struct CandidateSelector {
     recorder: Option<ResolutionRecorder>,
@@ -90,6 +93,7 @@ impl CandidateSelector {
         index: Option<&'a IndexUrl>,
         env: &ResolverEnvironment,
         tags: Option<&'a Tags>,
+        searches: Option<&mut PreferenceSearches>,
     ) -> Option<Candidate<'a>> {
         if let Some(recorder) = &self.recorder {
             recorder.candidate_policy(package_name);
@@ -118,6 +122,7 @@ impl CandidateSelector {
             prerelease_selection,
             env,
             tags,
+            searches,
         ) {
             trace!("Using preference {} {}", preferred.name, preferred.version);
             return Some(preferred);
@@ -194,11 +199,28 @@ impl CandidateSelector {
         prerelease_selection: PrereleaseSelection,
         env: &ResolverEnvironment,
         tags: Option<&'a Tags>,
+        searches: Option<&mut PreferenceSearches>,
     ) -> Option<Candidate<'a>> {
-        let preferences = preferences.get(package_name);
+        let entries = preferences.get(package_name);
+
+        // With one implicit index, no local versions and no installed
+        // distributions, the range filters a fixed ordering of registry
+        // preferences. A changed range can reuse a previous result.
+        let searches = if let (Some(searches), None, [map]) = (searches, index, version_maps)
+            && !entries.is_empty()
+            && !map.local()
+            && installed_packages.get_packages(package_name).is_empty()
+        {
+            if let Some(candidate) = searches.lookup(package_name, entries, range, map) {
+                return Some(candidate);
+            }
+            Some(searches)
+        } else {
+            None
+        };
 
         // If there are multiple preferences for the same package, we need to sort them by priority.
-        let preferences = match preferences {
+        let preferences = match entries {
             [] => return None,
             [entry] => {
                 // Filter out preferences that map to a conflicting index.
@@ -210,7 +232,7 @@ impl CandidateSelector {
             [..] => {
                 type Entries<'a> = SmallVec<[&'a Entry; 3]>;
 
-                let mut preferences = preferences.iter().collect::<Entries>();
+                let mut preferences = entries.iter().collect::<Entries>();
 
                 // Filter out preferences that map to a conflicting index.
                 preferences.retain(|entry| index.is_none_or(|index| entry.index().matches(index)));
@@ -241,7 +263,7 @@ impl CandidateSelector {
             }
         };
 
-        Self::get_preferred_from_iter(
+        let candidate = Self::get_preferred_from_iter(
             preferences,
             package_name,
             range,
@@ -250,7 +272,11 @@ impl CandidateSelector {
             reinstall,
             prerelease_selection,
             tags,
-        )
+        )?;
+        if let Some(searches) = searches {
+            searches.learn(package_name, entries, range, candidate.version());
+        }
+        Some(candidate)
     }
 
     /// Return the first preference that satisfies the current range and is allowed.
