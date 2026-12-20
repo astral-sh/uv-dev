@@ -8016,6 +8016,67 @@ fn lock_check_refresh_workspace_conflicts() -> Result<()> {
     Ok(())
 }
 
+/// A sibling fork's choice must not override an unconditional lock
+/// preference. Once the lock records both versions, each preference
+/// must win in its own Python range.
+#[cfg(feature = "test-universal")]
+#[test]
+fn relock_after_splitting_an_unconditional_preference() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    for (name, versions) in [("dep", 1..=3), ("anchor", 2..=3)] {
+        for version in versions {
+            let (filename, wheel) =
+                WheelBuilder::new(&name.parse()?, &version.to_string().parse()?).build();
+            wheels.child(&filename).write_binary(&wheel)?;
+        }
+    }
+
+    let pyproject = |requirements: &str| {
+        formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.11,<3.13"
+        dependencies = [
+            "anchor==2; python_version == '3.11'",
+            "anchor==3; python_version == '3.12'",
+            {requirements}
+        ]
+
+        [tool.uv]
+        resolution = "lowest"
+        no-index = true
+        find-links = ["wheels"]
+    "#}
+    };
+    let manifest = context.temp_dir.child("pyproject.toml");
+
+    manifest.write_str(&pyproject(r#""dep==2""#))?;
+    context.lock().assert().success();
+
+    // Keep version 2 on Python 3.12, where both 1 and 3 are also valid.
+    manifest.write_str(&pyproject(
+        r#""dep>=1", "dep==3; python_version == '3.11'""#,
+    ))?;
+    context.lock().assert().success();
+
+    // Now both forks accept all three versions. Relock from preferences.
+    manifest.write_str(&pyproject(r#""dep>=1""#))?;
+    context.lock().assert().success();
+
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--no-hashes", "--no-header", "--no-annotate", "--no-emit-package", "anchor",
+    ]), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    dep==2 ; python_full_version >= '3.12'
+    dep==3 ; python_full_version < '3.12'
+    ");
+    Ok(())
+}
+
 /// Respect the locked version in an existing lockfile.
 #[cfg(feature = "test-universal")]
 #[test]

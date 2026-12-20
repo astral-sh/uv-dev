@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::str::FromStr;
 
 use rustc_hash::FxHashMap;
@@ -6,7 +7,7 @@ use tracing::trace;
 use uv_distribution_types::{IndexUrl, InstalledDist, InstalledDistKind};
 use uv_normalize::PackageName;
 use uv_pep440::{Operator, Version};
-use uv_pep508::{MarkerTree, VersionOrUrl};
+use uv_pep508::{MarkerTree, MarkerTreeKind, VersionOrUrl};
 use uv_pypi_types::{HashDigest, HashDigests, HashError};
 use uv_requirements_txt::{RequirementEntry, RequirementsTxtRequirement};
 
@@ -204,6 +205,80 @@ impl Entry {
     }
 }
 
+/// Preferences in insertion order. Sibling forks often append the
+/// same pin with different markers.
+#[derive(Default, Debug, Clone)]
+pub(crate) struct History {
+    entries: Vec<Entry>,
+    sort_highest: bool,
+    sort_lowest: bool,
+    markers: Markers,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+enum Markers {
+    #[default]
+    Unconditional,
+    Conditional,
+    StringRoot,
+}
+
+impl History {
+    fn push(&mut self, entry: Entry) {
+        if let Some(previous) = self.entries.last() {
+            let old = previous.pin.version();
+            let new = entry.pin.version();
+            let order = old.cmp(new);
+            // Trailing release zeros can change the version spelling.
+            if order != Ordering::Equal
+                || old.release().len() != new.release().len()
+                || previous.source != entry.source
+            {
+                // A new run starts here. The preceding runs can stay
+                // in front if all their pins are unconditional and
+                // the version order agrees with the strategy.
+                let conditional = self.markers != Markers::Unconditional;
+                self.sort_highest |= conditional || order.is_lt();
+                self.sort_lowest |= conditional || order.is_gt();
+            }
+        }
+
+        let marker = entry.marker.pep508();
+        if !marker.is_true() && self.markers != Markers::StringRoot {
+            self.markers = if matches!(marker.kind(), MarkerTreeKind::String(_)) {
+                Markers::StringRoot
+            } else {
+                Markers::Conditional
+            };
+        }
+        self.entries.push(entry);
+    }
+
+    pub(crate) fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// We can skip sorting a numerically ordered list whose only
+    /// conditional pins are in the last run. No pin in that run can
+    /// outrank the unconditional prefix. Reordering within the run
+    /// can't change the versions or sources the policy checks see.
+    /// Filtering by index and version range preserves both properties.
+    pub(crate) fn needs_sort(&self, highest: bool, env: &ResolverEnvironment) -> bool {
+        let unordered = if highest {
+            self.sort_highest
+        } else {
+            self.sort_lowest
+        };
+        // Comparing platform markers can intern new markers. Visit
+        // those comparisons in the original sort order.
+        unordered
+            || (self.markers == Markers::StringRoot
+                && env
+                    .fork_markers()
+                    .is_some_and(|m| matches!(m.kind(), MarkerTreeKind::String(_))))
+    }
+}
+
 /// A set of pinned packages that should be preserved during resolution, if possible.
 ///
 /// The marker is the marker of the fork that resolved to the pin, if any.
@@ -211,7 +286,7 @@ impl Entry {
 /// Preferences should be prioritized first by whether their marker matches and then by the order
 /// they are stored, so that a lockfile has higher precedence than sibling forks.
 #[derive(Debug, Clone, Default)]
-pub struct Preferences(FxHashMap<PackageName, Vec<Entry>>);
+pub struct Preferences(FxHashMap<PackageName, History>);
 
 impl Preferences {
     /// Create a map of pinned packages from an iterator of [`Preference`] entries.
@@ -222,7 +297,7 @@ impl Preferences {
         preferences: impl IntoIterator<Item = Preference>,
         env: &ResolverEnvironment,
     ) -> Self {
-        let mut map = FxHashMap::<PackageName, Vec<_>>::default();
+        let mut map = FxHashMap::<PackageName, History>::default();
         for preference in preferences {
             // Filter non-matching preferences when resolving for an environment.
             if let Some(markers) = env.marker_environment() {
@@ -304,17 +379,22 @@ impl Preferences {
             (
                 name,
                 preferences
+                    .entries()
                     .iter()
                     .map(|entry| (&entry.marker, &entry.index, entry.pin.version())),
             )
         })
     }
 
+    pub(crate) fn history(&self, name: &PackageName) -> Option<&History> {
+        self.0.get(name)
+    }
+
     /// Return the pinned version for a package, if any.
     pub(crate) fn get(&self, package_name: &PackageName) -> &[Entry] {
         self.0
             .get(package_name)
-            .map(Vec::as_slice)
+            .map(History::entries)
             .unwrap_or_default()
     }
 
@@ -324,10 +404,8 @@ impl Preferences {
         package_name: &PackageName,
         version: &Version,
     ) -> Option<&[HashDigest]> {
-        self.0
-            .get(package_name)
-            .into_iter()
-            .flatten()
+        self.get(package_name)
+            .iter()
             .find(|entry| entry.pin.version() == version)
             .map(|entry| entry.pin.hashes())
     }
