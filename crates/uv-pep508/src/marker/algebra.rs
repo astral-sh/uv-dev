@@ -105,10 +105,71 @@ struct InternerState {
     /// Note that `OR` is implemented in terms of `AND`.
     cache: FxHashMap<(NodeId, NodeId), NodeId>,
 
+    /// Memoized disjointness checks over the full domain, independent of platform exclusions.
+    disjoint: DisjointCache,
+
     platform: platform::Cache,
 }
 
+#[derive(Clone, Copy)]
+struct DisjointEntry {
+    pair: (NodeId, NodeId),
+    disjoint: bool,
+}
+
+#[derive(Default)]
+struct DisjointCache {
+    entries: Box<[Option<DisjointEntry>]>,
+}
+
+#[derive(Clone, Copy)]
+struct DisjointSlot {
+    index: usize,
+    pair: (NodeId, NodeId),
+}
+
+impl DisjointCache {
+    fn probe(&mut self, pair: (NodeId, NodeId)) -> Result<bool, DisjointSlot> {
+        // Preserve the traversal's operand order and the complement bits.
+        // A collision can cause us to revisit a subgraph.
+        const SLOTS: usize = 8192;
+        let index = usize::try_from(FxBuildHasher.hash_one(pair) % SLOTS as u64)
+            .expect("slot is smaller than SLOTS");
+        if self.entries.is_empty() {
+            self.entries = vec![None; SLOTS].into_boxed_slice();
+        } else if let Some(entry) = self.entries[index]
+            && entry.pair == pair
+        {
+            return Ok(entry.disjoint);
+        }
+        Err(DisjointSlot { index, pair })
+    }
+
+    fn finish(&mut self, slot: DisjointSlot, disjoint: bool) {
+        self.entries[slot.index] = Some(DisjointEntry {
+            pair: slot.pair,
+            disjoint,
+        });
+    }
+}
+
 impl InternerShared {
+    fn child_pairs(&self, left: NodeId, right: NodeId) -> impl Iterator<Item = (NodeId, NodeId)> {
+        let (x, y) = (self.node(left), self.node(right));
+        let (parent, children, other) = match x.var.cmp(&y.var) {
+            Ordering::Less => (left, &x.children, right),
+            Ordering::Greater => (right, &y.children, left),
+            Ordering::Equal => {
+                return Either::Left(x.children.overlaps(left, &y.children, right));
+            }
+        };
+        Either::Right(
+            children
+                .nodes()
+                .map(move |child| (child.negate(parent), other)),
+        )
+    }
+
     /// Returns the node for the given [`NodeId`].
     pub(crate) fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id.index()]
@@ -490,50 +551,53 @@ impl InternerGuard<'_> {
         node
     }
 
-    /// Returns `true` if there is no environment in which both marker trees can apply,
-    /// i.e., their conjunction is always `false`.
-    fn disjointness(&mut self, xi: NodeId, yi: NodeId) -> bool {
-        // This tests the two diagrams over their full domains, including impossible
-        // platform combinations. Callers can supply the valid platform domain explicitly.
-
-        // `false` is disjoint with any marker.
-        if xi.is_false() || yi.is_false() {
-            return true;
-        }
-        // `true` is not disjoint with any marker except `false`.
-        if xi.is_true() || yi.is_true() {
-            return false;
-        }
-        // `X` and `X` are not disjoint.
-        if xi == yi {
-            return false;
-        }
-        // `X` and `not X` are disjoint by definition.
-        if xi.not() == yi {
-            return true;
-        }
-
-        self.disjoint_edges(xi, yi)
+    #[cfg(test)]
+    fn disjointness(&mut self, left: NodeId, right: NodeId) -> bool {
+        left.is_disjoint_trivial(right)
+            .unwrap_or_else(|| self.disjoint_edges(left, right))
     }
 
-    /// Compare the outgoing edges of two nontrivial nodes over their full domains.
-    fn disjoint_edges(&mut self, xi: NodeId, yi: NodeId) -> bool {
-        let (x, y) = (self.shared.node(xi), self.shared.node(yi));
+    /// Compare two nontrivial nodes over their full domains.
+    // Keep the traversal's stack frame out of the recursive platform path.
+    #[inline(never)]
+    fn disjoint_edges(&mut self, left: NodeId, right: NodeId) -> bool {
+        let cache = &mut self.state.disjoint;
+        let root = match cache.probe((left, right)) {
+            Ok(answer) => return answer,
+            Err(slot) => slot,
+        };
 
-        // Perform Shannon Expansion of the higher order variable.
-        match x.var.cmp(&y.var) {
-            // X is higher order than Y, Y must be disjoint with every child of X.
-            Ordering::Less => x
-                .children
-                .nodes()
-                .all(|x| self.disjointness(x.negate(xi), yi)),
-            // Y is higher order than X, X must be disjoint with every child of Y.
-            Ordering::Greater => y
-                .children
-                .nodes()
-                .all(|y| self.disjointness(y.negate(yi), xi)),
-            // X and Y represent the same variable, their merged edges must be unsatisfiable.
-            Ordering::Equal => x.children.is_disjoint(xi, &y.children, yi, self),
+        // Every child pair must be disjoint. Save a parent only when we
+        // descend into a child whose answer we don't have yet.
+        let mut current = (root, self.shared.child_pairs(left, right));
+        let mut parents = Vec::new();
+        loop {
+            let Some((x, y)) = current.1.next() else {
+                cache.finish(current.0, true);
+                let Some(parent) = parents.pop() else {
+                    return true;
+                };
+                current = parent;
+                continue;
+            };
+            match x
+                .is_disjoint_trivial(y)
+                .map_or_else(|| cache.probe((x, y)), Ok)
+            {
+                Ok(true) => {}
+                Ok(false) => {
+                    // This pair witnesses an overlap for every ancestor.
+                    cache.finish(current.0, false);
+                    for (slot, _) in parents.into_iter().rev() {
+                        cache.finish(slot, false);
+                    }
+                    return false;
+                }
+                Err(slot) => {
+                    parents.push(current);
+                    current = (slot, self.shared.child_pairs(x, y));
+                }
+            }
         }
     }
 
@@ -1565,67 +1629,45 @@ impl Edges {
         combined
     }
 
-    // Returns `true` if two [`Edges`] are disjoint.
-    fn is_disjoint(
-        &self,
+    fn overlaps<'a>(
+        &'a self,
         parent: NodeId,
-        right_edges: &Self,
-        right_parent: NodeId,
-        interner: &mut InternerGuard<'_>,
-    ) -> bool {
-        match (self, right_edges) {
-            // For version or string variables, we have to split and check the overlapping ranges.
-            (Self::Version { edges }, Self::Version { edges: right_edges }) => {
-                Self::is_disjoint_ranges(edges, parent, right_edges, right_parent, interner)
+        right: &'a Self,
+        other: NodeId,
+    ) -> impl Iterator<Item = (NodeId, NodeId)> {
+        match (self, right) {
+            (Self::Version { edges: a }, Self::Version { edges: b }) => {
+                Either::Left(Either::Left(Self::overlapping_ranges(a, parent, b, other)))
             }
-            (Self::String { edges }, Self::String { edges: right_edges }) => {
-                Self::is_disjoint_ranges(edges, parent, right_edges, right_parent, interner)
+            (Self::String { edges: a }, Self::String { edges: b }) => {
+                Either::Left(Either::Right(Self::overlapping_ranges(a, parent, b, other)))
             }
-            // For boolean variables, we simply check the low and high edges.
-            (
-                Self::Boolean { high, low },
-                Self::Boolean {
-                    high: right_high,
-                    low: right_low,
-                },
-            ) => {
-                interner.disjointness(high.negate(parent), right_high.negate(right_parent))
-                    && interner.disjointness(low.negate(parent), right_low.negate(right_parent))
-            }
-            _ => unreachable!("cannot merge two `Edges` of different types"),
+            (Self::Boolean { high, low }, Self::Boolean { high: rh, low: rl }) => Either::Right(
+                [
+                    (high.negate(parent), rh.negate(other)),
+                    (low.negate(parent), rl.negate(other)),
+                ]
+                .into_iter(),
+            ),
+            _ => unreachable!("edges for the same variable have the same type"),
         }
     }
 
-    // Returns `true` if all intersecting ranges in two range maps are disjoint.
-    fn is_disjoint_ranges<T>(
-        left_edges: &[(Ranges<T>, NodeId)],
-        left_parent: NodeId,
-        right_edges: &[(Ranges<T>, NodeId)],
-        right_parent: NodeId,
-        interner: &mut InternerGuard<'_>,
-    ) -> bool
-    where
-        T: Clone + Ord,
-    {
-        // This is similar to the routine in `apply_ranges` except we only care about disjointness,
-        // not the resulting edges.
-        for (left_range, left_child) in left_edges {
-            for (right_range, right_child) in right_edges {
-                if right_range.is_disjoint(left_range) {
-                    continue;
+    fn overlapping_ranges<'a, T: Clone + Ord>(
+        left: &'a [(Ranges<T>, NodeId)],
+        parent: NodeId,
+        right: &'a [(Ranges<T>, NodeId)],
+        other: NodeId,
+    ) -> impl Iterator<Item = (NodeId, NodeId)> {
+        left.iter().flat_map(move |(range, x)| {
+            right.iter().filter_map(move |(other_range, y)| {
+                if other_range.is_disjoint(range) {
+                    None
+                } else {
+                    Some((x.negate(parent), y.negate(other)))
                 }
-
-                // Ensure the intersection is disjoint.
-                if !interner.disjointness(
-                    left_child.negate(left_parent),
-                    right_child.negate(right_parent),
-                ) {
-                    return false;
-                }
-            }
-        }
-
-        true
+            })
+        })
     }
 
     // Apply the given function to all direct children of this node.
@@ -1994,6 +2036,51 @@ mod tests {
         let entries = guard.state.cache.len();
         assert_eq!(guard.and(right, left).0, result.0);
         assert_eq!(guard.state.cache.len(), entries);
+    }
+
+    #[test]
+    fn disjointness_handles_long_chains_of_extras() {
+        let interner = Interner::default();
+        let mut guard = interner.lock();
+        let mut except = |name: &str, tail| {
+            let marker = guard.expression(MarkerExpression::Extra {
+                name: MarkerValueExtra::Extra(name.parse().expect("valid extra name")),
+                operator: ExtraOperator::NotEqual,
+            });
+            guard.and(marker, tail)
+        };
+
+        // With no extras active, both markers are true. Take the low edge
+        // at each node to reach the two distinct leaves.
+        let mut left = except("z-left", NodeId::TRUE);
+        let mut right = except("z-right", NodeId::TRUE);
+        for i in (0..24_576).rev() {
+            let name = format!("a-{i:06}");
+            left = except(&name, left);
+            right = except(&name, right);
+        }
+        assert!(!guard.disjointness(left, right));
+    }
+
+    #[test]
+    fn disjointness_keeps_full_and_platform_domains_separate() {
+        let windows = expr("sys_platform == 'win32'");
+        let posix = expr("os_name == 'posix'");
+        let mut guard = INTERNER.lock();
+        assert!(!guard.disjointness(windows, posix));
+        assert!(guard.is_disjoint_nontrivial(windows, posix));
+        assert!(!guard.disjointness(posix, windows));
+    }
+
+    #[test]
+    fn disjointness_preserves_operand_polarity() {
+        let newer = expr("python_full_version >= '3.11'");
+        let older = expr("python_full_version < '3.10'");
+        let mut guard = INTERNER.lock();
+        assert!(guard.disjointness(newer, older));
+        assert!(!guard.disjointness(newer, older.not()));
+        assert!(!guard.disjointness(newer.not(), older));
+        assert!(guard.disjointness(older, newer));
     }
 
     #[test]
