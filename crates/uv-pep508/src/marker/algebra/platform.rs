@@ -77,6 +77,16 @@ impl InternerGuard<'_> {
             return self.canonicalize(intersection).is_false();
         }
 
+        self.disjoint_on_full_domains(xi, yi)
+    }
+
+    // Keep operands live across the Python check only on the path that
+    // uses it. The platform path recurses through the intersection.
+    #[inline(never)]
+    fn disjoint_on_full_domains(&mut self, xi: NodeId, yi: NodeId) -> bool {
+        if self.state.python.proves_disjoint(self.shared, xi, yi) {
+            return true;
+        }
         self.disjoint_edges(xi, yi)
     }
 

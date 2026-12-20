@@ -73,6 +73,7 @@ use crate::{
 
 pub(super) mod isop;
 mod platform;
+mod python;
 
 /// The global node interner.
 pub(crate) static INTERNER: LazyLock<Interner> = LazyLock::new(Interner::default);
@@ -106,6 +107,7 @@ struct InternerState {
     cache: FxHashMap<(NodeId, NodeId), NodeId>,
 
     platform: platform::Cache,
+    python: python::PythonRanges,
 }
 
 impl InternerShared {
