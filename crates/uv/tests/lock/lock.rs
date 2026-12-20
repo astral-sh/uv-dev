@@ -52549,3 +52549,49 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
 
     Ok(())
 }
+
+/// Relaxing the constraints should preserve both platform pins from the lock.
+/// The same two preferences change priority between forks.
+#[cfg(feature = "test-universal")]
+#[test]
+fn relock_preserves_pins_across_platforms() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.example.versions."1.0"]
+        sdist = false
+        [packages.example.versions."2.0"]
+        sdist = false
+    "#})?;
+    let project = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "example==1; sys_platform == 'win32'",
+            "example==2; sys_platform != 'win32'",
+        ]
+    "#};
+
+    let manifest = context.temp_dir.child("pyproject.toml");
+    let relaxed = project.replace("==1;", ">=1;").replace("==2;", ">=1;");
+    for input in [project, relaxed.as_str()] {
+        manifest.write_str(input)?;
+        context
+            .lock()
+            .arg("--default-index")
+            .arg(server.index_url())
+            .assert()
+            .success();
+    }
+
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--no-hashes", "--no-header", "--no-annotate"
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    example==1.0 ; sys_platform == 'win32'
+    example==2.0 ; sys_platform != 'win32'
+    ");
+    Ok(())
+}

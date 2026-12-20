@@ -195,10 +195,10 @@ impl CandidateSelector {
         env: &ResolverEnvironment,
         tags: Option<&'a Tags>,
     ) -> Option<Candidate<'a>> {
-        let preferences = preferences.get(package_name);
+        let entries = preferences.get(package_name);
 
         // If there are multiple preferences for the same package, we need to sort them by priority.
-        let preferences = match preferences {
+        let preferences = match entries {
             [] => return None,
             [entry] => {
                 // Filter out preferences that map to a conflicting index.
@@ -210,18 +210,19 @@ impl CandidateSelector {
             [..] => {
                 type Entries<'a> = SmallVec<[&'a Entry; 3]>;
 
-                let mut preferences = preferences.iter().collect::<Entries>();
+                let mut ordered = entries.iter().collect::<Entries>();
 
                 // Filter out preferences that map to a conflicting index.
-                preferences.retain(|entry| index.is_none_or(|index| entry.index().matches(index)));
+                ordered.retain(|entry| index.is_none_or(|index| entry.index().matches(index)));
 
                 // Sort the preferences by priority.
                 let highest = self.use_highest_version(package_name, env);
-                preferences.sort_by_key(|entry| {
+                let mut matches_marker = preferences.marker_matcher(env);
+                ordered.sort_by_key(|entry| {
                     let marker = entry.marker();
 
                     // Prefer preferences that match the current environment.
-                    let matches_env = env.included_by_marker(marker.pep508());
+                    let matches_env = matches_marker(marker.pep508());
 
                     // Prefer the latest (or earliest) version.
                     let version = if highest {
@@ -234,7 +235,7 @@ impl CandidateSelector {
                 });
 
                 Either::Right(
-                    preferences
+                    ordered
                         .into_iter()
                         .map(|entry| (entry.pin().version(), entry.source())),
                 )
