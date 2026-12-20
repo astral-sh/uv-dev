@@ -43,6 +43,96 @@ use uv_test::{diff_snapshot, uv_snapshot};
 #[cfg(feature = "test-universal")]
 use uv_test::{download_to_disk, venv_bin_path};
 
+/// The constrained extras build the same repeating history for amber and
+/// bravo, but in opposite version order. Relaxing the constraints in one
+/// extra should still prefer the higher version of both packages.
+#[cfg(feature = "test-universal")]
+#[test]
+fn repeated_fork_preferences_with_opposite_version_orders() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    let write = |name: &str, version: usize, requires: &[String]| -> Result<()> {
+        let requires = requires
+            .iter()
+            .map(|s| s.parse())
+            .collect::<Result<Vec<_>, _>>()?;
+        let (filename, wheel) = WheelBuilder::new(&name.parse()?, &version.to_string().parse()?)
+            .requires(&requires)
+            .build();
+        wheels.child(filename).write_binary(&wheel)?;
+        Ok(())
+    };
+    let names = ["amber", "bravo", "copper"];
+    for name in names {
+        for version in [1, 2] {
+            write(name, version, &[])?;
+        }
+    }
+
+    let mut project = String::from(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+    "#});
+    let mut conflicts = Vec::new();
+    let relaxed = 0;
+    for i in 0..36usize {
+        let requires = names.map(|name| {
+            if i == relaxed {
+                name.to_owned()
+            } else {
+                let version = if (name == "amber") == i.is_multiple_of(2) {
+                    2
+                } else {
+                    1
+                };
+                format!("{name}=={version}")
+            }
+        });
+        let version = i + 1;
+        write("region", version, &requires)?;
+        writeln!(project, r#"r-{i:02} = ["region=={version}"]"#)?;
+        conflicts.push(format!(r#"{{ extra = "r-{i:02}" }}"#));
+    }
+    project.push_str("\n[tool.uv]\nno-index = true\nfind-links = [\"wheels\"]\n");
+    writeln!(project, "conflicts = [[{}]]", conflicts.join(", "))?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&project)?;
+
+    context.lock().arg("--offline").assert().success();
+    let output = context
+        .export()
+        .args([
+            "--frozen",
+            "--extra",
+            &format!("r-{relaxed:02}"),
+            "--no-emit-project",
+            "--no-header",
+            "--no-hashes",
+            "--no-annotate",
+        ])
+        .assert()
+        .success();
+    assert_eq!(
+        std::str::from_utf8(&output.get_output().stdout)?
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "amber==2",
+            "bravo==2",
+            "copper==2",
+            &format!("region=={}", relaxed + 1)
+        ]
+    );
+    Ok(())
+}
+
 /// Lock validation warnings should explain why a local dependency's metadata could not be read.
 #[cfg(feature = "test-universal")]
 #[test]

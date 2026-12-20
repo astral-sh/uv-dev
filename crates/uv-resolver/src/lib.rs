@@ -48,6 +48,7 @@ mod known_platform;
 mod manifest;
 mod marker;
 mod pins;
+mod preference_order;
 mod preferences;
 mod prerelease;
 mod prioritized_distribution;
