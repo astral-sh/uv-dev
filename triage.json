@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 23446,
+        "title": "Warn and skip unknown settings in uv configuration files",
+        "url": "https://github.com/astral-sh/uv/pull/23446",
+        "state": "merged",
+        "reason": "Introduced warnings for unknown root settings and keys in the `pip` and `audit` tables before 0.14.0. Its collector leaves unknown keys in `[[index]]` entries unreported."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23451,
+        "title": "Add `UV_STRICT_CONFIG` to reject unknown settings",
+        "url": "https://github.com/astral-sh/uv/pull/23451",
+        "state": "open",
+        "reason": "Proposes promoting the existing unknown-setting warnings to errors. Its patch reuses the same collector, so the misplaced mirror key would still go undetected."
+      },
+      {
+        "kind": "issue",
+        "number": 8186,
+        "title": "Make UV_PYTHON_INSTALL_MIRROR configurable in uv.toml",
+        "url": "https://github.com/astral-sh/uv/issues/8186",
+        "state": "closed",
+        "reason": "Requested persistent CPython and PyPy mirror configuration, which shipped in astral-sh/uv#8695. The request concerned support for the setting itself."
+      },
+      {
+        "kind": "pull_request",
+        "number": 8695,
+        "title": "Make Python and PyPy install mirrors configurable in uv.toml",
+        "url": "https://github.com/astral-sh/uv/pull/8695",
+        "state": "merged",
+        "reason": "Added `python-install-mirror` as a root `uv.toml` setting and wired it into `uv python install`. This establishes where the supported key takes effect."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18207,
+        "title": "Fetch CPython from an Astral mirror by default",
+        "url": "https://github.com/astral-sh/uv/pull/18207",
+        "state": "merged",
+        "reason": "Made `releases.astral.sh` the first built-in CPython download source when no user mirror is effective. This explains the observed default URL when the setting is `None`."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests in astral-sh/uv. Literal queries covered `python-install-mirror`, `python_install_mirror`, `None`, `--show-settings`, `uv.toml`, index placement, `npmmirror.com`, and `releases.astral.sh`. Conceptual searches covered arrays of tables, silently ignored configuration, unknown fields and strict parsing, and CPython redirect and fallback behavior without the specific host, platform, or version. GitHub keyword search missed known pull requests and rate-limited some queries. Reviewed 1,300 recent pull request titles across all three states, configuration and download history, and linked fixes and comments. Ruled out astral-sh/uv#10192 because it used an array-of-tables header for the mirror key itself, astral-sh/uv#16671 because only URL display was wrong and installation used the mirror, and astral-sh/uv#22951 because it requests stricter handling of an existing warning. The redirect in astral-sh/uv#24008 concerns rewriting package URLs in redirected PyPI Simple API responses, and astral-sh/uv#23975 concerns an interrupted download from the built-in Astral mirror."
+  },
+  "type": "bug",
+  "type_reason": "uv 0.14.0 silently accepts `python-install-mirror` as an unknown field under `[[index]]`. TOML assigns the key to the current index entry, so `None` is correct for the unset root option. The bug is the missing diagnostic for the misplaced key. The prior warning work covered other scopes, and no existing issue or pull request was found that tracks this case.",
+  "summary": "No duplicate surfaced. The closest work added unknown-setting warnings outside `[[index]]`, established root-level mirror configuration, and introduced the default Astral download URL. uv 0.14.0 reproduced the silent drop on Linux. A local HTTP 302 check succeeded. The reported npmmirror behavior on Windows remains unverified.",
+  "draft_response": "在 TOML 中，`[[index]]` 后面的键属于当前索引条目。请把 `python-install-mirror` 放在文件的第一个表头之前，再运行 `uv python install 3.11 --show-settings`，确认它显示为 `Some(...)`。我用 uv 0.14.0 和一个 `[[index]]` 复现了这个现象。这里缺少一条诊断。uv 应该提示这个键放错了位置。\n\n在本地测试中，uv 0.14.0 收到 HTTP 302 后访问了重定向目标。显式配置的 CPython 镜像是 uv 为该下载选择的唯一来源。若 `--show-settings` 已显示 npmmirror 地址，但你仍看到 `releases.astral.sh`，请贴出同一配置下 `uv python install 3.11 -v` 的首次下载 URL 和后续错误或重定向信息，省略敏感信息。"
+}
