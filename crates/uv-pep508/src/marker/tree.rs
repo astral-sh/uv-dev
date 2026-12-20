@@ -901,6 +901,14 @@ impl MarkerTree {
         INTERNER.lock().is_disjoint_nontrivial(self.0, other.0)
     }
 
+    /// Whether the root tests a key in the platform exclusion table.
+    ///
+    /// If both roots test such a key, [`Self::is_disjoint`] can intern
+    /// their intersection to rule out impossible platform assignments.
+    pub fn tests_platform_key(self) -> bool {
+        self.0.tests_platform_key()
+    }
+
     /// Returns whether this marker is unsatisfiable under known environment constraints.
     ///
     /// Known platform exclusions are applied when building the tree. Relationships

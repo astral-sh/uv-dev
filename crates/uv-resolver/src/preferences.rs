@@ -215,20 +215,21 @@ pub struct Preferences(FxHashMap<PackageName, Entries>);
 
 #[derive(Debug, Clone, Default)]
 struct Entries {
-    entries: Vec<Entry>,
+    records: Vec<Entry>,
     highest: usize,
     multiple_versions: bool,
     ambiguous: bool,
+    has_platform_key: bool,
 }
 
 impl Entries {
     fn push(&mut self, entry: Entry) {
-        if let Some(old) = self.entries.get(self.highest) {
+        if let Some(old) = self.records.get(self.highest) {
             let old_version = old.pin().version();
             let new_version = entry.pin().version();
             match new_version.cmp(old_version) {
                 std::cmp::Ordering::Greater => {
-                    self.highest = self.entries.len();
+                    self.highest = self.records.len();
                     self.multiple_versions = true;
                     self.ambiguous = false;
                 }
@@ -238,22 +239,23 @@ impl Entries {
                     // Prefer an unconditional witness. Otherwise, the most
                     // recent sibling is likely to share the current platform.
                     if !old.marker().pep508().is_true() {
-                        self.highest = self.entries.len();
+                        self.highest = self.records.len();
                     }
                 }
             }
         }
-        self.entries.push(entry);
+        self.has_platform_key |= entry.marker().pep508().tests_platform_key();
+        self.records.push(entry);
     }
 
     /// If one of the highest pins applies, the sorted list must visit
     /// this version first. On a tie we need all pins for that version
     /// to agree on its spelling (e.g., 1.0 vs 1.0.0).
     fn highest_pin(&self, env: MarkerTree) -> Option<&Entry> {
-        if self.entries.len() < 2 || self.ambiguous {
+        if self.records.len() < 2 || self.ambiguous {
             return None;
         }
-        let entry = &self.entries[self.highest];
+        let entry = &self.records[self.highest];
         if self.multiple_versions {
             let marker = entry.marker().pep508();
             if marker.is_false()
@@ -358,19 +360,11 @@ impl Preferences {
             (
                 name,
                 preferences
-                    .entries
+                    .records
                     .iter()
                     .map(|entry| (&entry.marker, &entry.index, entry.pin.version())),
             )
         })
-    }
-
-    /// Return the pinned version for a package, if any.
-    pub(crate) fn get(&self, package_name: &PackageName) -> &[Entry] {
-        self.0
-            .get(package_name)
-            .map(|list| list.entries.as_slice())
-            .unwrap_or_default()
     }
 
     /// Return one entry if its version would be tried first and is
@@ -384,12 +378,22 @@ impl Preferences {
         let Some(list) = self.0.get(name) else {
             return &[];
         };
-        if let Some(pin) = env.and_then(|marker| list.highest_pin(marker))
-            && eligible(pin)
+        if let Some(env) = env
+            && let Some(pin) = list.highest_pin(env)
         {
-            return std::slice::from_ref(pin);
+            // Comparing two platform markers can cache an intersection
+            // that a later, deeper marker calculation needs to fit on
+            // the resolver stack. Preserve those comparisons in order.
+            if list.has_platform_key && env.tests_platform_key() {
+                trace!("Comparing platform markers for {name}");
+                return &list.records;
+            }
+            if eligible(pin) {
+                trace!("Using the highest pin for {name}");
+                return std::slice::from_ref(pin);
+            }
         }
-        &list.entries
+        &list.records
     }
 
     /// Return the hashes for a package, if the version matches that of the pin.
@@ -401,7 +405,7 @@ impl Preferences {
         self.0
             .get(package_name)
             .into_iter()
-            .flat_map(|list| &list.entries)
+            .flat_map(|list| &list.records)
             .find(|entry| entry.pin.version() == version)
             .map(|entry| entry.pin.hashes())
     }
