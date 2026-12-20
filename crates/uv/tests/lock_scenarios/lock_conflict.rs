@@ -12073,3 +12073,75 @@ fn conflicting_extras_with_environment_dependent_dependency() -> Result<()> {
 
     Ok(())
 }
+
+/// Many conflicts pin the same version. Once the platform-specific constraints
+/// are relaxed, both platform preferences must survive the re-lock.
+#[test]
+fn conflicting_extras_preserve_platform_preferences() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.shared.versions."1.0"]
+        sdist = false
+        [packages.shared.versions."2.0"]
+        sdist = false
+        [packages.shared.versions."3.0"]
+        sdist = false
+        "#,
+    )?;
+
+    let project = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        a = ["shared==1"]
+        b = ["shared==1"]
+        c = ["shared==1"]
+        d = ["shared==1"]
+        e = ["shared==1"]
+        f = ["shared==1"]
+        g = ["shared==1"]
+        mac = ["shared==2; sys_platform == 'darwin'", "shared==1; sys_platform != 'darwin'"]
+        windows = ["shared==2; sys_platform == 'win32'", "shared==1; sys_platform != 'win32'"]
+
+        [tool.uv]
+        conflicts = [[
+            {extra = "a"}, {extra = "b"}, {extra = "c"}, {extra = "d"}, {extra = "e"},
+            {extra = "f"}, {extra = "g"}, {extra = "mac"}, {extra = "windows"},
+        ]]
+    "#};
+    let manifest = context.temp_dir.child("pyproject.toml");
+    manifest.write_str(project)?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    manifest.write_str(&project.replace("shared==2", "shared"))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    let export = ["--frozen", "--no-hashes", "--no-header", "--no-annotate"];
+    uv_snapshot!(context.filters(), context.export().args(export).arg("--extra=mac"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    shared==1.0 ; sys_platform != 'darwin'
+    shared==2.0 ; sys_platform == 'darwin'
+    ");
+    uv_snapshot!(context.filters(), context.export().args(export).arg("--extra=windows"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    shared==1.0 ; sys_platform != 'win32'
+    shared==2.0 ; sys_platform == 'win32'
+    ");
+
+    Ok(())
+}
