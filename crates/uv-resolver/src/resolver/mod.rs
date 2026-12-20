@@ -32,7 +32,7 @@ use uv_distribution_types::{
     VariantsJsonContent, VersionOrUrlRef,
 };
 use uv_git::GitResolver;
-use uv_normalize::PackageName;
+use uv_normalize::{ExtraName, PackageName};
 use uv_pep440::{MIN_VERSION, Version, VersionSpecifiers, release_specifiers_to_ranges};
 use uv_pep508::{
     MarkerEnvironment, MarkerExpression, MarkerOperator, MarkerTree, MarkerValueString,
@@ -579,6 +579,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 reuse.cancel();
                             }
                             let (resolution, mut arena) = state.into_resolution();
+                            if forked_states.is_empty() {
+                                // Release the final arena before merging the completed graph.
+                                arena = IncompatibilityArena::default();
+                            }
 
                             // Walk over the selected versions, and mark them as preferences. We have to
                             // add forks back as to not override the preferences from the lockfile for
@@ -628,9 +632,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);
-                            } else {
-                                // Release the final arena before merging the completed graph.
-                                arena = IncompatibilityArena::default();
                             }
                             incompatibility_arena = arena;
 
@@ -807,10 +808,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     next_id,
                     next_package,
                     &version,
-                    &state.pins,
-                    &state.env,
-                    &state.python_requirement,
-                    &state.pubgrub,
+                    &state,
+                    reuse
+                        .as_mut()
+                        .and_then(|r| r.protected_extras(next_package)),
                 )?;
 
                 match forked_deps {
@@ -2066,22 +2067,19 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         id: Id<PubGrubPackage>,
         package: &PubGrubPackage,
         version: &Version,
-        pins: &FilePins,
-        env: &ResolverEnvironment,
-        python_requirement: &PythonRequirement,
-        pubgrub: &State<UvDependencyProvider>,
+        state: &ForkState<'_>,
+        recursive_sources: Option<&mut FxHashSet<ExtraName>>,
     ) -> Result<ForkedDependencies, ResolveError> {
-        let dependencies =
-            self.get_dependencies(id, package, version, pins, env, python_requirement, pubgrub)?;
-        if env.marker_environment().is_some() {
+        let dependencies = self.get_dependencies(id, package, version, state, recursive_sources)?;
+        if state.env.marker_environment().is_some() {
             Ok(ForkedDependencies::from_dependencies_platform_specific(
                 dependencies,
             ))
         } else {
             Ok(ForkedDependencies::from_dependencies_universal(
                 dependencies,
-                env,
-                python_requirement,
+                &state.env,
+                &state.python_requirement,
                 &self.conflicts,
             ))
         }
@@ -2094,20 +2092,19 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         id: Id<PubGrubPackage>,
         package: &PubGrubPackage,
         version: &Version,
-        pins: &FilePins,
-        env: &ResolverEnvironment,
-        python_requirement: &PythonRequirement,
-        pubgrub: &State<UvDependencyProvider>,
+        state: &ForkState<'_>,
+        recursive_sources: Option<&mut FxHashSet<ExtraName>>,
     ) -> Result<Dependencies, ResolveError> {
         let dependencies = match &**package {
             PubGrubPackageInner::Root(_) => {
                 let expander = RequirementExpander::new(
                     &self.constraints,
                     &self.modifiers,
-                    env,
-                    python_requirement,
+                    &state.env,
+                    &state.python_requirement,
                 );
-                let requirements = expander.expand(&self.requirements, RequirementContext::Root);
+                let requirements =
+                    expander.expand(&self.requirements, RequirementContext::Root, None);
 
                 PubGrubDependency::from_requirements(
                     &self.conflicts,
@@ -2123,7 +2120,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 marker: _,
             } => {
                 if uv_preview::is_enabled(PreviewFeature::WheelVariants)
-                    && let Some(variants_json) = pins.variants_json(name, version)
+                    && let Some(variants_json) = state.pins.variants_json(name, version)
                     && let Err(reason) = &*variants_json.wait()
                 {
                     return Ok(Dependencies::Unavailable(
@@ -2136,7 +2133,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     return Ok(Dependencies::Unforkable(Vec::default()));
                 }
 
-                let (registered, index) = pins
+                let (registered, index) = state
+                    .pins
                     .metadata(name, version)
                     .ok_or_else(|| ResolveError::UnregisteredTask(format!("{name}=={version}")))?;
 
@@ -2165,7 +2163,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         ));
                     }
                     MetadataResponse::Error(dist, err) => {
-                        let chain = DerivationChainBuilder::from_state(id, version, pubgrub)
+                        let chain = DerivationChainBuilder::from_state(id, version, &state.pubgrub)
                             .unwrap_or_default();
                         return Err(ResolveError::Dist(
                             DistErrorKind::from_requested_dist(dist, &**err),
@@ -2183,8 +2181,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     kind,
                     metadata,
                     index,
-                    env,
-                    python_requirement,
+                    &state.env,
+                    &state.python_requirement,
+                    recursive_sources,
                 ));
             }
 
@@ -2279,6 +2278,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         index: Option<&IndexUrl>,
         env: &ResolverEnvironment,
         python_requirement: &PythonRequirement,
+        recursive_sources: Option<&mut FxHashSet<ExtraName>>,
     ) -> Dependencies {
         // If there was no requires-python on the index page, we may have an incompatible
         // distribution or need to fork.
@@ -2330,7 +2330,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         };
         let expander =
             RequirementExpander::new(&self.constraints, &self.modifiers, env, python_requirement);
-        let requirements = expander.expand(requirements, context);
+        let requirements = expander.expand(requirements, context, recursive_sources);
 
         let dependencies = PubGrubDependency::from_requirements(
             &self.conflicts,

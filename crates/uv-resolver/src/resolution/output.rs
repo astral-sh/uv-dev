@@ -17,7 +17,7 @@ use uv_normalize::ExtraName;
 use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifier};
 use uv_pypi_types::{Conflicts, HashDigests, ParsedUrl, VerbatimParsedUrl, Yanked};
-use uv_resolver_types::{PackageNodeKind, PackageRole};
+use uv_resolver_types::PackageRole;
 use uv_types::HashStrategy;
 
 use crate::graph_ops::{marker_reachability, simplify_conflict_markers};
@@ -168,7 +168,12 @@ impl<'a> ResolutionGraphBuilder<'a> {
         self.fork_markers.push(marker);
         for &(edge, mut weight) in edges {
             let (from, to) = self.graph.edge_endpoints(edge).expect("contributed edge");
-            let removed = |i: NodeIndex| matches!(&self.graph[i],ResolutionGraphNode::Dist(dist) if &dist.name==project && matches!(&dist.kind,PackageNodeKind::Extra(e) if omit.contains(e)));
+            let removed = |i: NodeIndex| match &self.graph[i] {
+                ResolutionGraphNode::Root => false,
+                ResolutionGraphNode::Dist(dist) => {
+                    &dist.name == project && dist.kind.extra().is_some_and(|e| omit.contains(e))
+                }
+            };
             if removed(from) || removed(to) {
                 continue;
             }

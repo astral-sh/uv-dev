@@ -12246,3 +12246,78 @@ fn redundant_extra_changes_index() -> Result<()> {
     ");
     Ok(())
 }
+
+/// The default fork discovers alpha before beta through parent. When c is
+/// enabled, a reaches beta first through the recursive chain. Dropping c
+/// can therefore change which solution uv prefers even though the set of
+/// external requirements stays the same.
+#[test]
+fn recursive_extra_changes_dependency_order() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.alpha.versions]
+        "1" = { sdist = false }
+        "2" = { requires = ["beta<2"], sdist = false }
+
+        [packages.beta.versions]
+        "1" = { sdist = false }
+        "2" = { requires = ["alpha<2"], sdist = false }
+
+        [packages.parent.versions."1"]
+        requires = ["alpha", "beta"]
+        sdist = false
+        "#,
+    )?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["parent"]
+
+        [project.optional-dependencies]
+        a = ["demo[c]"]
+        c = ["demo[d]"]
+        d = ["beta"]
+        e = ["alpha==2"]
+        f = ["beta==2"]
+        w = []
+        z = []
+
+        [tool.uv]
+        conflicts = [
+            [{{ extra = "d" }}, {{ extra = "w" }}],
+            [{{ extra = "c" }}, {{ extra = "z" }}],
+            [{{ extra = "e" }}, {{ extra = "f" }}],
+        ]
+
+        [[tool.uv.index]]
+        url = "{}"
+        default = true
+    "#, server.index_url()})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .env("RUST_LOG", "uv_resolver::resolver::environment::reuse=debug"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    DEBUG Covered 1 consecutive forks with 1 completions
+    DEBUG Covered 3 consecutive forks with 3 completions
+    DEBUG Covered 7 consecutive forks with 7 completions
+    Resolved 6 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + alpha==2
+     + beta==1
+     + parent==1
+    ");
+    context.assert_installed("alpha", "2");
+    context.assert_installed("beta", "1");
+    Ok(())
+}

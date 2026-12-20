@@ -87,6 +87,14 @@ impl<'i> Reuse<'i> {
         }))
     }
 
+    /// Track which project extras contributed recursively expanded self-requirements.
+    pub(in crate::resolver) fn protected_extras(
+        &mut self,
+        package: &PubGrubPackage,
+    ) -> Option<&mut FxHashSet<ExtraName>> {
+        (package.name() == Some(&self.project)).then_some(&mut self.protected)
+    }
+
     #[inline(never)]
     pub(in crate::resolver) fn cancel(&mut self) {
         self.active = None;
@@ -170,7 +178,7 @@ impl<'i> Reuse<'i> {
                 env: fork.env.clone(),
                 dependencies: fork.dependencies.clone(),
                 older_pending,
-                essential: self.protected.clone(),
+                essential: FxHashSet::default(),
                 prefix: Rc::default(),
                 checkpoints: Vec::new(),
                 leaves: Vec::new(),
@@ -229,14 +237,14 @@ impl<'i> Reuse<'i> {
         if self.disabled {
             return None;
         }
-        if let Some(marker) = solution.env.try_universal_markers() {
+        if let Some(marker) = solution.env.fork_markers() {
             // Completing a fork publishes pins to subsequent solves. Require every
             // pin predicate to have been seen before the representative subtree.
             let mut changed = false;
             for (p, v) in &solution.nodes {
-                changed |=
-                    self.seen
-                        .insert((p.name.clone(), v.clone(), p.index.clone(), marker.pep508()));
+                changed |= self
+                    .seen
+                    .insert((p.name.clone(), v.clone(), p.index.clone(), marker));
             }
             if changed {
                 self.cache.clear();
@@ -291,9 +299,10 @@ impl<'i> Reuse<'i> {
                 .last()
                 .is_some_and(|p| std::ptr::eq(trial.root.as_ptr(), Rc::as_ptr(&p.state)))
             && let Kind::Universal { include, .. } = &trial.env.kind
-            && include
-                .iter()
-                .any(|i| i.extra().is_some_and(|e| !trial.essential.contains(e)))
+            && include.iter().any(|i| {
+                i.extra()
+                    .is_some_and(|e| !trial.essential.contains(e) && !self.protected.contains(e))
+            })
         {
             trial.checkpoints = Vec::new();
             trial.prefix = Rc::default();
@@ -305,11 +314,9 @@ impl<'i> Reuse<'i> {
             self.cache.push(trial);
         }
         for next in pending.iter().rev() {
-            let Some(index) = self
-                .cache
-                .iter()
-                .rposition(|trial| trial.repeat_if_covered(next, &self.project, out))
-            else {
+            let Some(index) = self.cache.iter().rposition(|trial| {
+                trial.repeat_if_covered(next, &self.project, &self.protected, out)
+            }) else {
                 break;
             };
             leaves += self.cache[index].leaves.len();
@@ -329,6 +336,7 @@ impl<'i> Trial<'i> {
         &self,
         next: &PendingFork<'i>,
         project: &PackageName,
+        protected: &FxHashSet<ExtraName>,
         out: &mut ResolutionGraphBuilder<'_>,
     ) -> bool {
         if !std::ptr::eq(self.root.as_ptr(), Rc::as_ptr(&next.state)) {
@@ -367,8 +375,9 @@ impl<'i> Trial<'i> {
             .iter()
             .filter(|i| !yes.contains(*i))
             .map(|i| {
-                i.extra()
-                    .filter(|e| no.contains(i) && !self.essential.contains(*e))
+                i.extra().filter(|e| {
+                    no.contains(i) && !self.essential.contains(*e) && !protected.contains(*e)
+                })
             })
             .collect::<Option<FxHashSet<_>>>()
         else {
