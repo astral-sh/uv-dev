@@ -142,11 +142,19 @@ impl Projections {
             || r.conflicts.is_empty()
             || r.workspace_members.len() != 1
             || !matches!(r.options.resolution_mode, ResolutionMode::Highest)
+            // Wheel coverage depends on the paths discovered at the time of
+            // selection. Dropping an extra can expose a different path first
+            // and require another platform split even for a preferred version.
+            || !r.options.artifact_environments.is_empty()
             || r.tags.is_some()
             || r.recorder.is_some()
             || r.variants_target.is_some()
             || r.dependency_mode.is_direct()
             || !r.indexes.is_empty()
+            // The local-version flag used by the certificate covers releases
+            // from the simple index. Merged find-links releases can also
+            // require a platform split.
+            || r.locations.flat_indexes().next().is_some()
             || uv_preview::is_enabled(PreviewFeature::WheelVariants)
         {
             return None;

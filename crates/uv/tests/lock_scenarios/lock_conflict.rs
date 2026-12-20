@@ -12237,3 +12237,167 @@ fn dropping_the_last_bound_preserves_metadata_prefetch() -> Result<()> {
     ");
     Ok(())
 }
+
+/// The paint extra requests tile directly on Windows. Without the extra,
+/// the first path to tile is unconditional and needs a macOS wheel.
+#[test]
+fn dropping_an_extra_preserves_required_wheel_coverage() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.parent.versions]
+        "1" = { requires = ["bridge"], sdist = false }
+        "2" = { requires = ["bridge"], sdist = false }
+
+        [packages.bridge.versions."1"]
+        requires = ["tile"]
+        sdist = false
+
+        [packages.tile.versions."1"]
+        sdist = false
+
+        [packages.tile.versions."2"]
+        wheel_tags = ["py3-none-win_amd64", "py3-none-manylinux_2_17_x86_64"]
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = [
+            "parent; sys_platform == 'linux'",
+            "parent==1; sys_platform != 'linux'",
+        ]
+
+        [project.optional-dependencies]
+        basic = []
+        paint = [
+            "tile; sys_platform == 'win32'",
+            # Keep separate Python regions in the initial paint lock.
+            "parent==1; sys_platform == 'linux' and python_version < '3.13'",
+            "parent==2; sys_platform == 'linux' and python_version >= '3.13'",
+        ]
+
+        [tool.uv]
+        conflicts = [[{extra = "basic"}, {extra = "paint"}]]
+        required-environments = ["sys_platform == 'darwin'"]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "tile==1"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "tile"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    Updated tile v1 -> v1, v2
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--python-platform", "aarch64-apple-darwin"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + bridge==1
+     + parent==1
+     + tile==1
+    ");
+    Ok(())
+}
+
+/// A local version found only on a find-links page still needs a platform
+/// split. The default install should keep the public version on Linux.
+#[test]
+fn local_version_on_find_links_preserves_platform_split() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let index = PackseServer::from_inline_toml(
+        r#"
+        [packages.client.versions]
+        "1" = { requires = ["tile"] }
+        "2" = { requires = ["tile"] }
+
+        [packages.plugin.versions]
+        "1" = { requires = ["tile>=1"] }
+        "2" = { requires = ["tile==1+cpu"] }
+
+        [packages.tile.versions."1"]
+        "#,
+    )?;
+    let wheels = PackseServer::from_inline_toml(
+        r#"
+        [packages.tile.versions."1+cpu"]
+        wheel_tags = ["py3-none-win_amd64"]
+        sdist = false
+        "#,
+    )?;
+    let url = wheels.file_url("tile-1+cpu-py3-none-win_amd64.whl");
+    context
+        .temp_dir
+        .child("links.html")
+        .write_str(&format!(r#"<a href="{url}">Windows wheel</a>"#))?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = [
+            "client; sys_platform == 'darwin'",
+            "client==1; sys_platform != 'darwin'",
+        ]
+
+        [project.optional-dependencies]
+        basic = []
+        windows = [
+            "plugin",
+            "client==1; sys_platform == 'darwin' and python_version < '3.13'",
+            "client==2; sys_platform == 'darwin' and python_version >= '3.13'",
+        ]
+
+        [tool.uv]
+        find-links = ["links.html"]
+        conflicts = [[{extra = "basic"}, {extra = "windows"}]]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(index.index_url())
+        .args(["-P", "plugin==1", "-P", "tile===1"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(index.index_url())
+        .args(["-P", "plugin", "--refresh"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    Updated plugin v1 -> v2
+    Updated tile v1 -> v1, v1+cpu
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--python-platform", "x86_64-unknown-linux-gnu"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + client==1
+     + tile==1
+    ");
+    Ok(())
+}
