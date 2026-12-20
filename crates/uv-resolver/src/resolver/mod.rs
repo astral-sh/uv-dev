@@ -3029,6 +3029,7 @@ pub(crate) struct ForkState<'index> {
     ///
     /// Per fork, since the index for a package can differ between forks.
     known_versions: KnownVersions,
+    proxy_caches: FxHashMap<PackageName, HotExtras>,
     /// The marker expression that created this state.
     ///
     /// The root state always corresponds to a marker expression that is always
@@ -3064,6 +3065,12 @@ pub(crate) struct ForkState<'index> {
     prefetcher: BatchPrefetcher,
 }
 
+#[derive(Default, Clone, Debug)]
+struct HotExtras {
+    uses: usize,
+    cache: Option<Arc<crate::pubgrub::UnionCache<Version>>>,
+}
+
 impl<'index> ForkState<'index> {
     fn new(
         pubgrub: State<UvDependencyProvider>,
@@ -3083,6 +3090,7 @@ impl<'index> ForkState<'index> {
             pre_visited: FxHashMap::default(),
             selected_versions: FxHashMap::default(),
             known_versions: KnownVersions::default(),
+            proxy_caches: FxHashMap::default(),
             env,
             python_requirement,
             conflict_tracker: ConflictTracker::default(),
@@ -3209,11 +3217,25 @@ impl<'index> ForkState<'index> {
             let base_package_id = self.pubgrub.package_store.alloc(base_package.clone());
             // Constrain the proxy and base to the same version range so conflicts reject the
             // whole range without enumerating each proxy version.
-            self.pubgrub.add_dependency(
-                proxy_package,
-                version.clone(),
-                (base_package_id, version.clone()),
-            );
+            let mut version = version.clone();
+            if version.is_singleton_constraint()
+                && let Some(name) = package.name_no_root()
+                && let Some(known) = self.known_versions.0.get(name)
+                && (8..=4096).contains(&known.len())
+            {
+                let state = self.proxy_caches.entry(name.clone()).or_default();
+                if state.uses < 16 {
+                    state.uses += 1;
+                    if state.uses == 16 {
+                        state.cache = Some(Arc::default());
+                    }
+                }
+                if let Some(g) = &state.cache {
+                    version.share(g);
+                }
+            }
+            self.pubgrub
+                .add_dependency(proxy_package, version.clone(), (base_package_id, version));
         }
 
         // Widen across gaps so rejected adjacent versions merge into contiguous ranges rather

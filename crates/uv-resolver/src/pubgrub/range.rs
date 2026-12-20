@@ -1,6 +1,7 @@
 use std::fmt::{Debug, Display, Formatter};
 use std::hash::{Hash, Hasher};
 use std::ops::{Bound, Deref, RangeBounds};
+use std::sync::Arc;
 
 use pubgrub::{Ranges, SetRelation, VersionSet};
 
@@ -15,20 +16,88 @@ use uv_pep440::{
 /// as the source for a lossy diagnostic projection. `canonical_versions` folds those sentinels
 /// onto their least valid successors. PubGrub uses the canonical representation for equality,
 /// hashing, and set relations.
+#[derive(Clone)]
+pub struct Range<T>(Repr<T>);
+
 #[derive(Clone, Debug)]
-pub struct Range<T> {
-    encoded_versions: Ranges<T>,
-    canonical_versions: Option<Box<Ranges<T>>>,
+enum Repr<T> {
+    Single(Ranges<T>),
+    // When canonicalization changes the bounds, they already need an allocation.
+    // Keep both sets in that allocation so cloning copies neither one.
+    Shared(Option<Arc<UnionCache<T>>>, Arc<MemoEntry<T>>),
+}
+
+#[derive(Copy, Clone, Debug)]
+struct Pair<R> {
+    encoded_versions: R,
+    canonical_versions: Option<R>,
+}
+
+impl<R> Pair<R> {
+    fn as_ref(&self) -> Pair<&R> {
+        Pair {
+            encoded_versions: &self.encoded_versions,
+            canonical_versions: self.canonical_versions.as_ref(),
+        }
+    }
+}
+
+impl<R: Clone> Pair<&R> {
+    fn cloned(self) -> Pair<R> {
+        Pair {
+            encoded_versions: self.encoded_versions.clone(),
+            canonical_versions: self.canonical_versions.cloned(),
+        }
+    }
+}
+
+impl Pair<Ranges<Version>> {
+    fn new(encoded_versions: Ranges<Version>, canonical_versions: Option<Ranges<Version>>) -> Self {
+        let canonical_versions =
+            canonical_versions.filter(|canonical| canonical != &encoded_versions);
+        Self {
+            encoded_versions,
+            canonical_versions,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct MemoEntry<T> {
+    id: u32,
+    pair: Pair<Ranges<T>>,
+}
+
+mod memo;
+pub(crate) use memo::UnionCache;
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Range<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let pair = self.data();
+        f.debug_struct("Range")
+            .field("encoded_versions", &pair.encoded_versions)
+            .field("canonical_versions", &pair.canonical_versions)
+            .finish()
+    }
 }
 
 impl<T> Range<T> {
+    fn data(&self) -> Pair<&Ranges<T>> {
+        match &self.0 {
+            Repr::Single(encoded) => Pair {
+                encoded_versions: encoded,
+                canonical_versions: None,
+            },
+            Repr::Shared(_, entry) => entry.pair.as_ref(),
+        }
+    }
+
     /// Return the canonical set used for identity and set relationships.
     ///
     /// Ranges that do not need canonicalization reuse their encoded representation.
     fn logical_versions(&self) -> &Ranges<T> {
-        self.canonical_versions
-            .as_deref()
-            .unwrap_or(&self.encoded_versions)
+        let pair = self.data();
+        pair.canonical_versions.unwrap_or(pair.encoded_versions)
     }
 }
 
@@ -50,7 +119,7 @@ impl<T> Deref for Range<T> {
     type Target = Ranges<T>;
 
     fn deref(&self) -> &Self::Target {
-        &self.encoded_versions
+        self.data().encoded_versions
     }
 }
 
@@ -60,21 +129,19 @@ impl Range<Version> {
         encoded_versions: Ranges<Version>,
         canonical_versions: Option<Ranges<Version>>,
     ) -> Self {
-        let canonical_versions = canonical_versions
-            .filter(|canonical| canonical != &encoded_versions)
-            .map(Box::new);
-        Self {
-            encoded_versions,
-            canonical_versions,
-        }
+        Self::from_owned(Pair::new(encoded_versions, canonical_versions))
     }
 
-    /// Construct a [`Range`] whose encoded representation is already canonical.
-    fn from_canonical_versions(versions: Ranges<Version>) -> Self {
-        Self {
-            encoded_versions: versions,
-            canonical_versions: None,
+    fn from_owned(pair: Pair<Ranges<Version>>) -> Self {
+        if pair.canonical_versions.is_none() {
+            return Self::from_canonical_versions(pair.encoded_versions);
         }
+        // The ID is only read for operands that belong to the same cache.
+        Self(Repr::Shared(None, Arc::new(MemoEntry { id: 0, pair })))
+    }
+
+    fn from_canonical_versions(versions: Ranges<Version>) -> Self {
+        Self(Repr::Single(versions))
     }
 
     /// Create a range from its internal PEP 440 encoding.
@@ -109,17 +176,17 @@ impl Range<Version> {
 
     /// Widen this range across gaps in the known versions while preserving canonical identity.
     pub(crate) fn widen_versions(&self, versions: &[Version]) -> Self {
-        Self::from_versions(self.encoded_versions.widen_versions(versions))
+        Self::from_versions(self.data().encoded_versions.widen_versions(versions))
     }
 
     /// Narrow this range onto the known versions while preserving canonical identity.
     pub(crate) fn narrow_versions(&self, versions: &[Version]) -> Self {
-        Self::from_versions(self.encoded_versions.narrow_versions(versions))
+        Self::from_versions(self.data().encoded_versions.narrow_versions(versions))
     }
 
     /// Return the internal PEP 440 bounds used for candidate iteration.
     pub(crate) fn encoded_versions(&self) -> &Ranges<Version> {
-        &self.encoded_versions
+        self.data().encoded_versions
     }
 
     /// Return `true` if this range represents a single PEP 440 version constraint.
@@ -128,13 +195,13 @@ impl Range<Version> {
     /// is not a singleton even though it should be prioritized like a pinned requirement.
     #[inline]
     pub(crate) fn is_singleton_constraint(&self) -> bool {
-        self.encoded_versions.as_singleton().is_some() || self.is_local_version_sentinel()
+        self.data().encoded_versions.as_singleton().is_some() || self.is_local_version_sentinel()
     }
 
     /// Return `true` if this range represents one or more exact public-version constraints.
     #[inline]
     fn is_local_version_sentinel(&self) -> bool {
-        self.encoded_versions.iter().all(|(lower, upper)| {
+        self.data().encoded_versions.iter().all(|(lower, upper)| {
             let (Bound::Included(lower), Bound::Excluded(upper)) = (lower, upper) else {
                 return false;
             };
@@ -150,7 +217,7 @@ impl Range<Version> {
 
     /// Return `true` if this range contains only local versions of the same public version.
     pub(crate) fn is_local_version_complement(&self) -> bool {
-        self.encoded_versions.iter().all(|(lower, upper)| {
+        self.data().encoded_versions.iter().all(|(lower, upper)| {
             let (Bound::Excluded(lower), Bound::Excluded(upper)) = (lower, upper) else {
                 return false;
             };
@@ -162,13 +229,13 @@ impl Range<Version> {
 
     /// Rewrite internal local-version sentinels into bounds suitable for diagnostics.
     pub(crate) fn without_local_version_sentinels(&self) -> Self {
-        Self::from_versions(strip_local_version_sentinels(&self.encoded_versions))
+        Self::from_versions(strip_local_version_sentinels(self.data().encoded_versions))
     }
 
     pub(crate) fn complement(&self) -> Self {
         Self::from_parts(
-            self.encoded_versions.complement(),
-            self.canonical_versions.as_deref().map(Ranges::complement),
+            self.data().encoded_versions.complement(),
+            self.data().canonical_versions.map(Ranges::complement),
         )
     }
 
@@ -181,6 +248,10 @@ impl Range<Version> {
     }
 
     pub(crate) fn union(&self, other: &Self) -> Self {
+        self.reused_union(other)
+            .unwrap_or_else(|| self.compute_union(other))
+    }
+    fn compute_union(&self, other: &Self) -> Self {
         self.binary_op(other, Ranges::union)
     }
 
@@ -194,11 +265,20 @@ impl Range<Version> {
         other: &Self,
         operation: impl Fn(&Ranges<Version>, &Ranges<Version>) -> Ranges<Version>,
     ) -> Self {
-        let encoded_versions = operation(&self.encoded_versions, &other.encoded_versions);
-        let canonical_versions = (self.canonical_versions.is_some()
-            || other.canonical_versions.is_some())
+        Self::from_owned(self.operation_parts(other, operation))
+    }
+
+    fn operation_parts(
+        &self,
+        other: &Self,
+        operation: impl Fn(&Ranges<Version>, &Ranges<Version>) -> Ranges<Version>,
+    ) -> Pair<Ranges<Version>> {
+        let encoded_versions =
+            operation(self.data().encoded_versions, other.data().encoded_versions);
+        let canonical_versions = (self.data().canonical_versions.is_some()
+            || other.data().canonical_versions.is_some())
         .then(|| operation(self.logical_versions(), other.logical_versions()));
-        Self::from_parts(encoded_versions, canonical_versions)
+        Pair::new(encoded_versions, canonical_versions)
     }
 }
 
@@ -244,7 +324,7 @@ impl VersionSet for Range<Version> {
     }
 
     fn contains(&self, version: &Self::V) -> bool {
-        self.encoded_versions.contains(version)
+        self.data().encoded_versions.contains(version)
     }
 
     fn full() -> Self {
@@ -271,7 +351,10 @@ impl VersionSet for Range<Version> {
 
 impl Display for Range<Version> {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        Display::fmt(&display_version_ranges(&self.encoded_versions), formatter)
+        Display::fmt(
+            &display_version_ranges(self.data().encoded_versions),
+            formatter,
+        )
     }
 }
 
@@ -408,8 +491,8 @@ mod tests {
     }
 
     fn assert_matches_recanonicalized(range: &Range<Version>) {
-        let canonical_versions = canonicalize_version_ranges(&range.encoded_versions)
-            .unwrap_or_else(|| range.encoded_versions.clone());
+        let canonical_versions = canonicalize_version_ranges(range.data().encoded_versions)
+            .unwrap_or_else(|| range.data().encoded_versions.clone());
         assert_eq!(range.logical_versions(), &canonical_versions);
     }
 

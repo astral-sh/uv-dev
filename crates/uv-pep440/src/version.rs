@@ -250,7 +250,7 @@ pub struct Version {
     inner: VersionInner,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
     feature = "rkyv",
     derive(rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)
@@ -262,6 +262,11 @@ enum VersionInner {
 }
 
 impl Version {
+    /// Whether two versions have identical components and encodings, including release lengths.
+    pub fn same_encoding(&self, other: &Self) -> bool {
+        self.inner == other.inner
+    }
+
     /// Create a new version from an iterator of segments in the release part
     /// of a version.
     ///
@@ -1158,7 +1163,7 @@ pub enum BumpCommand {
 ///
 /// Thankfully, such versions are incredibly rare. Virtually all versions have
 /// zero or one pre, dev or post release components.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
     feature = "rkyv",
     derive(rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)
@@ -1522,7 +1527,7 @@ impl VersionSmall {
 ///
 /// In general, the "full" representation is rarely used in practice since most
 /// versions will fit into the "small" representation.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
     feature = "rkyv",
     derive(rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)

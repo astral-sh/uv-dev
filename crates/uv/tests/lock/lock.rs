@@ -2012,6 +2012,66 @@ fn lock_wheel_url() -> Result<()> {
     Ok(())
 }
 
+/// Reject the newer releases through overlapping extra constraints. The
+/// same version pin must admit the local release on Linux.
+#[cfg(feature = "test-universal")]
+#[test]
+fn overlapping_extra_pins_with_local_version() -> Result<()> {
+    let mut registry = indoc! {r#"
+        [packages.cap.versions."1"]
+        [packages.cap.versions."2"]
+        [packages.codec.versions."1.1"]
+        extras.decode = ["cap>=2; sys_platform == 'linux'"]
+        [packages.codec.versions."1.1+cpu"]
+        extras.decode = ["cap>=2; sys_platform != 'linux'"]
+        [packages.router.versions."1"]
+        requires = ["codec[decode]==1.1.0"]
+    "#}
+    .to_owned();
+    for i in 2..=24 {
+        writeln!(
+            registry,
+            r#"
+            [packages.router.versions."{i}"]
+            requires = ["codec[encode,decode]=={i}", "codec[encode,decode]=={i}.0"]
+            [packages.codec.versions."{i}"]
+            extras.encode = ["cap>=2"]
+            extras.decode = ["cap>=1"]
+        "#
+        )?;
+    }
+    let server = PackseServer::from_inline_toml(&registry)?;
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["cap==1", "router"]
+        [tool.uv]
+        environments = ["sys_platform == 'linux'", "sys_platform != 'linux'"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--no-hashes", "--no-header", "--no-annotate", "--index-url"])
+        .arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    cap==1
+    codec==1.1 ; sys_platform != 'linux'
+    codec==1.1+cpu ; sys_platform == 'linux'
+    router==1
+
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Lock a requirement from a direct URL to a source distribution.
 #[cfg(feature = "test-universal")]
 #[test]
