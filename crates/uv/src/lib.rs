@@ -131,6 +131,13 @@ impl uv_errors::Hinted for ExternallyInstalledError {
     }
 }
 
+/// Let the stack space used to initialize the main future be released
+/// before the runtime starts polling it.
+#[inline(never)]
+fn boxed_run(cli: Cli) -> impl Future<Output = Result<ExitStatus>> {
+    Box::pin(run(cli, GlobalInitialization::Initialize))
+}
+
 #[instrument(skip_all)]
 #[doc(hidden)]
 pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Result<ExitStatus> {
@@ -3094,8 +3101,7 @@ where
             .thread_stack_size(min_stack_size)
             .build()
             .expect("Failed building the Runtime");
-        // Box the large main future to avoid stack overflows.
-        let result = runtime.block_on(Box::pin(run(cli, GlobalInitialization::Initialize)));
+        let result = runtime.block_on(boxed_run(cli));
         // Avoid waiting for pending tasks to complete.
         //
         // The resolver may have kicked off HTTP requests during resolution that

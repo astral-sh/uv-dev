@@ -1,12 +1,13 @@
 use std::str::FromStr;
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 use tracing::trace;
 
 use uv_distribution_types::{IndexUrl, InstalledDist, InstalledDistKind};
 use uv_normalize::PackageName;
 use uv_pep440::{Operator, Version};
-use uv_pep508::{MarkerTree, VersionOrUrl};
+use uv_pep508::{MarkerTree, MarkerTreeKind, VersionOrUrl};
 use uv_pypi_types::{HashDigest, HashDigests, HashError};
 use uv_requirements_txt::{RequirementEntry, RequirementsTxtRequirement};
 
@@ -128,7 +129,7 @@ impl Preference {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PreferenceIndex {
     /// The preference should match to any index.
     Any,
@@ -176,6 +177,11 @@ pub(crate) enum PreferenceSource {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
+    /// Index of a preference to include in the candidate ranking.
+    ///
+    /// The first candidate is always included, so its field holds the
+    /// number of indices instead. Zero means rank the original list.
+    rank: u32,
     marker: UniversalMarker,
     index: PreferenceIndex,
     pin: Pin,
@@ -183,6 +189,73 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    #[inline(never)]
+    pub(crate) fn for_ranking(rows: &[Self]) -> SmallVec<[&Self; 3]> {
+        let count = rows.first().map_or(0, |first| first.rank as usize);
+        if count == 0 || count == rows.len() {
+            return rows.iter().collect();
+        }
+        Self::retained(rows, count).collect()
+    }
+
+    fn retained(rows: &[Self], count: usize) -> impl Iterator<Item = &Self> {
+        std::iter::once(&rows[0]).chain(rows[1..count].iter().map(|slot| &rows[slot.rank as usize]))
+    }
+
+    /// Append in insertion order for hash and yank lookups. For ranking,
+    /// index the first occurrence of each preference. Conflict groups often
+    /// differ even when the PEP 508 marker, pin, index and source all agree.
+    ///
+    /// Keep two rows per index so sorting still compares each marker.
+    /// These comparisons populate the marker interner. Preserve comparison
+    /// order as well if any marker might need deep recursion.
+    #[inline(never)]
+    fn push(rows: &mut Vec<Self>, mut entry: Self) {
+        let len = rows.len();
+        if len == 7 && rows.iter().all(|row| simple_ranges(row.marker.pep508())) {
+            // Start with the identity mapping for the short original list.
+            rows[0].rank = 7;
+            for (i, row) in (1u32..).zip(&mut rows[1..]) {
+                row.rank = i;
+            }
+        }
+        let count = rows.first().map_or(0, |first| first.rank as usize);
+        if count > 0 {
+            let mut index_count = 0;
+            let mut known_marker = false;
+            let mut duplicate = false;
+            for row in Self::retained(rows, count) {
+                let same_marker = row.marker.pep508() == entry.marker.pep508();
+                known_marker |= same_marker;
+                if row.index == entry.index {
+                    index_count += 1;
+                    duplicate |= same_marker
+                        && row.source == entry.source
+                        && row.pin.version == entry.pin.version
+                        && row.pin.version.release().len() == entry.pin.version.release().len();
+                    if duplicate && index_count >= 2 {
+                        break;
+                    }
+                }
+            }
+            if !duplicate || index_count < 2 {
+                // Stop indexing if we encounter a complex marker or too many
+                // distinct candidates. All original preferences are still available.
+                if let Ok(ordinal) = u32::try_from(len)
+                    && count < 256
+                    && (known_marker || simple_ranges(entry.marker.pep508()))
+                {
+                    let slot = rows.get_mut(count).unwrap_or(&mut entry);
+                    slot.rank = ordinal;
+                    rows[0].rank += 1;
+                } else {
+                    rows[0].rank = 0;
+                }
+            }
+        }
+        rows.push(entry);
+    }
+
     /// Return the [`UniversalMarker`] associated with the entry.
     pub(crate) fn marker(&self) -> &UniversalMarker {
         &self.marker
@@ -202,6 +275,34 @@ impl Entry {
     pub(crate) fn source(&self) -> PreferenceSource {
         self.source
     }
+}
+
+/// In decision order, the finite set of range variables comes before the
+/// unbounded Boolean variables (`in`, extras, etc.). When one operand is
+/// range-only, comparing it with any other marker has bounded depth.
+#[inline(never)]
+fn simple_ranges(root: MarkerTree) -> bool {
+    let mut pending = SmallVec::<[MarkerTree; 8]>::new();
+    pending.push(root);
+    for _ in 0..128 {
+        let Some(node) = pending.pop() else {
+            return true;
+        };
+        match node.kind() {
+            MarkerTreeKind::True | MarkerTreeKind::False => {}
+            MarkerTreeKind::Version(marker) if marker.edges().len() <= 8 => {
+                pending.extend(marker.edges().map(|(_, child)| child));
+            }
+            MarkerTreeKind::VersionString(marker) if marker.edges().len() <= 8 => {
+                pending.extend(marker.edges().map(|(_, child)| child));
+            }
+            MarkerTreeKind::String(marker) if marker.children().len() <= 8 => {
+                pending.extend(marker.children().map(|(_, child)| child));
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// A set of pinned packages that should be preserved during resolution, if possible.
@@ -247,26 +348,34 @@ impl Preferences {
 
             // Flatten the list of markers into individual entries.
             if preference.fork_markers.is_empty() {
-                map.entry(preference.name).or_default().push(Entry {
-                    marker: UniversalMarker::TRUE,
-                    index: preference.index,
-                    pin: Pin {
-                        version: preference.version,
-                        hashes: preference.hashes,
-                    },
-                    source: preference.source,
-                });
-            } else {
-                for fork_marker in preference.fork_markers {
-                    map.entry(preference.name.clone()).or_default().push(Entry {
-                        marker: fork_marker,
-                        index: preference.index.clone(),
+                Entry::push(
+                    map.entry(preference.name).or_default(),
+                    Entry {
+                        rank: 0,
+                        marker: UniversalMarker::TRUE,
+                        index: preference.index,
                         pin: Pin {
-                            version: preference.version.clone(),
-                            hashes: preference.hashes.clone(),
+                            version: preference.version,
+                            hashes: preference.hashes,
                         },
                         source: preference.source,
-                    });
+                    },
+                );
+            } else {
+                for fork_marker in preference.fork_markers {
+                    Entry::push(
+                        map.entry(preference.name.clone()).or_default(),
+                        Entry {
+                            rank: 0,
+                            marker: fork_marker,
+                            index: preference.index.clone(),
+                            pin: Pin {
+                                version: preference.version.clone(),
+                                hashes: preference.hashes.clone(),
+                            },
+                            source: preference.source,
+                        },
+                    );
                 }
             }
         }
@@ -283,12 +392,16 @@ impl Preferences {
         pin: impl Into<Pin>,
         source: PreferenceSource,
     ) {
-        self.0.entry(package_name).or_default().push(Entry {
-            marker: markers,
-            index: PreferenceIndex::from(index),
-            pin: pin.into(),
-            source,
-        });
+        Entry::push(
+            self.0.entry(package_name).or_default(),
+            Entry {
+                rank: 0,
+                marker: markers,
+                index: PreferenceIndex::from(index),
+                pin: pin.into(),
+                source,
+            },
+        );
     }
 
     /// Returns an iterator over the preferences.

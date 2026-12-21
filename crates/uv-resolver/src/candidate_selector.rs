@@ -3,7 +3,6 @@ use std::ops::Bound;
 
 use either::Either;
 use itertools::Itertools;
-use smallvec::SmallVec;
 use tracing::{debug, trace};
 
 use uv_configuration::IndexStrategy;
@@ -208,9 +207,7 @@ impl CandidateSelector {
                 Either::Left(std::iter::once((entry.pin().version(), entry.source())))
             }
             [..] => {
-                type Entries<'a> = SmallVec<[&'a Entry; 3]>;
-
-                let mut preferences = preferences.iter().collect::<Entries>();
+                let mut preferences = Entry::for_ranking(preferences);
 
                 // Filter out preferences that map to a conflicting index.
                 preferences.retain(|entry| index.is_none_or(|index| entry.index().matches(index)));
