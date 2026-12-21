@@ -150,6 +150,11 @@ pub enum ScopedOverrideSourceError {
 }
 
 impl Overrides {
+    /// Whether no global or scoped rules are configured.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.global.is_empty() && self.scoped.is_empty()
+    }
+
     /// Record which settings are consulted while resolving runtime dependencies.
     #[must_use]
     pub(crate) fn with_recorder(mut self, recorder: Option<ResolutionRecorder>) -> Self {

@@ -12,7 +12,7 @@ use uv_pep440::Version;
 use uv_platform_tags::Tags;
 use uv_types::InstalledPackagesProvider;
 
-use crate::preferences::{PreferenceSource, Preferences};
+use crate::preferences::Preferences;
 use crate::prerelease::{PrereleaseSelection, PrereleaseStrategy};
 use crate::prioritized_distribution::{
     CompatibleDist, IncompatibleDist, IncompatibleSource, IncompatibleWheel, PrioritizedDist,
@@ -239,22 +239,8 @@ impl CandidateSelector {
             }
 
             // Respect the pre-release strategy for this fork.
-            if version.any_prerelease() {
-                let allow = match prerelease_selection {
-                    PrereleaseSelection::Allow => true,
-                    PrereleaseSelection::Disallow => false,
-                    // If the pre-release was provided via an existing file, rather than from the
-                    // current solve, accept it unless pre-releases are completely banned.
-                    PrereleaseSelection::PreferStable => match source {
-                        PreferenceSource::Resolver => false,
-                        PreferenceSource::Lock
-                        | PreferenceSource::Environment
-                        | PreferenceSource::RequirementsTxt => true,
-                    },
-                };
-                if !allow {
-                    continue;
-                }
+            if version.any_prerelease() && !prerelease_selection.allows_preference(source) {
+                continue;
             }
 
             // Check for a remote distribution that matches the preferred version
