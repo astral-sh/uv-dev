@@ -22,6 +22,10 @@ A dedicated flag would let you update the baseline with the environment and targ
 
 The request adds a write operation to the experimental `uv check` command. Ty 1.5.0 documents baseline updates through `ty check`, and both uv 0.14.0 and the checkout lack the `--update-baseline` option. The report’s root-only sync is consistent with documented `uv run` behavior, and no earlier item tracks writing the baseline with `uv check`’s selection.
 
+## Maintainer status
+
+A maintainer declined the proposed implementation PR with an `--all-packages` test because the team has yet to agree on the design for baseline updates.
+
 ## Related
 
 - astral-sh/uv#20793 (PR, merged), Add `--fix` to `uv check`. Adds a dedicated uv flag that invokes ty’s safe fixes through the existing check path, with coverage for `--all-packages`. It is a precedent for an explicit operation that changes files. Baseline generation is a separate operation.
