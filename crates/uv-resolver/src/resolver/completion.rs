@@ -246,47 +246,10 @@ type Release = (PackageName, Version);
 type Section = (Release, PackageNodeKind);
 type Cell = (ResolverEnvironment, PythonRequirement);
 
-/// Incrementally grow section masks. Revisit a section only with the delta.
-struct Worklist<K> {
-    queue: VecDeque<K>,
-    pending: FxHashMap<K, CellSet>,
-    done: FxHashMap<K, CellSet>,
-}
-impl<K: Eq + std::hash::Hash + Clone> Worklist<K> {
-    fn new() -> Self {
-        Self {
-            queue: VecDeque::default(),
-            pending: FxHashMap::default(),
-            done: FxHashMap::default(),
-        }
-    }
-    fn reach(&mut self, key: K, cells: &CellSet) {
-        let delta = self
-            .done
-            .get(&key)
-            .map_or_else(|| cells.clone(), |done| cells.without(done));
-        if !delta.empty() {
-            self.pending
-                .entry(key.clone())
-                .and_modify(|cells| cells.unite(&delta))
-                .or_insert_with(|| {
-                    self.queue.push_back(key);
-                    delta
-                });
-        }
-    }
-    fn pop(&mut self) -> Option<(K, CellSet)> {
-        let key = self.queue.pop_front()?;
-        let delta = self
-            .pending
-            .remove(&key)
-            .expect("queued keys have pending regions");
-        self.done
-            .entry(key.clone())
-            .and_modify(|cells| cells.unite(&delta))
-            .or_insert_with(|| delta.clone());
-        Some((key, delta))
-    }
+/// For each section, propagate only the cells newly reached.
+struct Coverage {
+    reached: CellSet,
+    pending: Option<CellSet>,
 }
 
 /// Positive evidence from a completed fork. Avoid consulting pending
@@ -314,6 +277,7 @@ pub(super) struct Completion<'index> {
     tiers: Vec<Window>,
     hints: Hints,
     checks: ConflictChecks,
+    boundaries: Boundaries<'index>,
     failures: u8,
     remaining: usize,
     retry: usize,
@@ -321,8 +285,13 @@ pub(super) struct Completion<'index> {
 }
 
 impl<'index> Completion<'index> {
+    const MIN_BATCH: usize = 4;
+    fn exhausted(&self) -> bool {
+        self.failures >= 4 || self.remaining < Self::MIN_BATCH
+    }
+
     pub(super) fn new<Installed: InstalledPackagesProvider>(
-        state: &ResolverState<Installed>,
+        state: &'index ResolverState<Installed>,
         forks: &[ForkState<'_>],
     ) -> Option<Box<Self>> {
         if !state.options.complete_inherited_forks {
@@ -358,6 +327,11 @@ impl<'index> Completion<'index> {
         {
             return None;
         }
+        // Reject unsupported Python cuts before allocating a mask per target.
+        let mut boundaries = Boundaries::new(state.python_requirement.target());
+        for fork in forks {
+            boundaries.check(fork.env.fork_markers()?)?;
+        }
         let mut tiers = Vec::with_capacity(forks.len());
         for tier in forks
             .chunk_by(|a, b| super::cmp_requires_python(&a.env, &b.env).is_eq())
@@ -390,6 +364,7 @@ impl<'index> Completion<'index> {
             tiers,
             hints,
             checks,
+            boundaries,
             failures: 0,
             // Across the entire solve, bound speculative work even when
             // every attempt discovers a new release or emits a small batch.
@@ -408,6 +383,9 @@ impl<'index> Completion<'index> {
         resolution: &Resolution,
         pins: &FilePins<'index>,
     ) -> Option<()> {
+        if self.exhausted() {
+            return None;
+        }
         for (package, version) in &resolution.nodes {
             if !package.kind.is_base() {
                 continue;
@@ -579,9 +557,9 @@ struct Solution {
 }
 
 struct Layout {
-    sections: indexmap::IndexSet<Section>,
+    sections: indexmap::IndexMap<Section, Coverage>,
     bounds: rank::Bounds,
-    walk: Worklist<Section>,
+    queue: VecDeque<ResolutionNodeId>,
     edges: FxHashMap<ResolutionDependencyEdge, CellSet>,
 }
 
@@ -596,13 +574,33 @@ impl Layout {
         if area.empty() {
             return;
         }
-        let to = ResolutionNodeId(self.sections.insert_full(target.clone()).0);
+        let section = self.sections.entry(target);
+        let to = ResolutionNodeId(section.index());
+        section
+            .and_modify(|coverage| {
+                let delta = area.without(&coverage.reached);
+                if !delta.empty() {
+                    coverage.reached.unite(&delta);
+                    if let Some(pending) = &mut coverage.pending {
+                        pending.unite(&delta);
+                    } else {
+                        self.queue.push_back(to);
+                        coverage.pending = Some(delta);
+                    }
+                }
+            })
+            .or_insert_with(|| {
+                self.queue.push_back(to);
+                Coverage {
+                    reached: area.clone(),
+                    pending: Some(area.clone()),
+                }
+            });
         let edge = ResolutionDependencyEdge { from, to, marker };
         self.edges
             .entry(edge)
             .and_modify(|scope| scope.unite(area))
             .or_insert_with(|| area.clone());
-        self.walk.reach(target, area);
     }
 }
 
@@ -621,10 +619,7 @@ impl Completion<'_> {
         if modifiers.is_excluded(&root.0) {
             return None;
         }
-        let mut boundaries = Boundaries::new(state.python_requirement.target());
-        for (env, _) in &self.cells {
-            boundaries.check(env.fork_markers()?)?;
-        }
+        let mut boundaries = self.boundaries.clone();
         let expander = RequirementExpander::new(
             &state.constraints,
             &modifiers,
@@ -632,9 +627,9 @@ impl Completion<'_> {
             &state.python_requirement,
         );
         let mut layout = Layout {
-            sections: indexmap::IndexSet::new(),
+            sections: indexmap::IndexMap::new(),
             bounds: rank::Bounds::new(preferences),
-            walk: Worklist::new(),
+            queue: VecDeque::new(),
             edges: FxHashMap::default(),
         };
         for requirement in expander.expand(&state.requirements, RequirementContext::Root) {
@@ -646,8 +641,14 @@ impl Completion<'_> {
         }
         let mut missing = CellSet::matching(&regions.cells, |_| false);
         let mut expanded = FxHashMap::default();
-        while let Some((section, scope)) = layout.walk.pop() {
-            let from = Some(ResolutionNodeId(layout.sections.get_index_of(&section)?));
+        while let Some(id) = layout.queue.pop_front() {
+            let (key, coverage) = layout.sections.get_index_mut(id.0)?;
+            let section = key.clone();
+            let scope = coverage
+                .pending
+                .take()
+                .expect("queued sections have pending regions");
+            let from = Some(id);
             let (key, kind) = &section;
             let (name, version) = key;
             let Some(metadata) = self.selected.get(key).and_then(Selected::metadata) else {
@@ -668,7 +669,7 @@ impl Completion<'_> {
                     return None;
                 }
             }
-            let requirements = expanded.entry(section.clone()).or_insert_with(|| {
+            let requirements = expanded.entry(id).or_insert_with(|| {
                 expander
                     .expand(raw, role)
                     .map(std::borrow::Cow::into_owned)
@@ -785,7 +786,8 @@ impl Completion<'_> {
             return Some(Proof::Needs(missing));
         }
         let mut assignments = Assignments::default();
-        for ((key, kind), scope) in &layout.walk.done {
+        for ((key, kind), coverage) in &layout.sections {
+            let scope = &coverage.reached;
             if kind.is_base() {
                 self.files(key, regions, scope, state, preferences)?;
                 let versions = assignments.entry(key.0.clone()).or_default();
@@ -811,14 +813,12 @@ impl Completion<'_> {
         let nodes = layout
             .sections
             .into_iter()
-            .map(|section| {
-                let scope = layout.walk.done.remove(&section)?;
-                let (id, kind) = section;
+            .map(|((id, kind), coverage)| {
                 let package = ResolutionPackage {
                     kind,
                     ..self.selected.get(&id)?.package.clone()
                 };
-                Some(((package, id.1), scope))
+                Some(((package, id.1), coverage.reached))
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Proof::Complete(Solution {
@@ -913,7 +913,7 @@ impl Completion<'_> {
     ) -> Option<Batch> {
         let start = self.cells.len().checked_sub(pending)?;
         let known = self.selected.len();
-        if self.failures >= 4
+        if self.exhausted()
             || start < self.retry
             || self
                 .declined
@@ -924,7 +924,7 @@ impl Completion<'_> {
         let tier = self.tiers.get(start)?.end;
         let mut end = self.cells.len();
         for _ in 0..3 {
-            if end - start < 4 {
+            if end - start < Self::MIN_BATCH {
                 return None;
             }
             self.remaining = self.remaining.checked_sub(end - start)?;

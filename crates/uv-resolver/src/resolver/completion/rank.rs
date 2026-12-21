@@ -145,9 +145,22 @@ impl Bounds {
         }
         let mut cache = FxHashMap::default();
         let mut union = |marker: Marker<'id>, set: &mut CellSet| {
-            set.unite(cache.entry(marker).or_insert_with(|| {
-                CellSet::matching(&raw, |&cell| !arena.is_disjoint(cell, marker))
-            }));
+            // Each new marker compares against every fork. Limit this table
+            // to one word of masks per fork.
+            let size = cache.len();
+            let mask = match cache.entry(marker) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    if size >= u64::BITS as usize {
+                        return None;
+                    }
+                    e.insert(CellSet::matching(&raw, |&cell| {
+                        !arena.is_disjoint(cell, marker)
+                    }))
+                }
+            };
+            set.unite(mask);
+            Some(())
         };
         let empty = CellSet::matching(&raw, |_| false);
         let mut ambiguous = empty.clone();
@@ -170,7 +183,10 @@ impl Bounds {
                 let scope = possible
                     .entry(e.pin().version())
                     .or_insert_with(|| empty.clone());
-                union(arena.import(e.marker().pep508()), scope);
+                union(arena.import(e.marker().pep508()), scope)?;
+                if possible.len() > u64::BITS as usize {
+                    return None;
+                }
             }
             for (version, area) in versions {
                 // A previously completed fork also contributes preferences.
@@ -178,7 +194,7 @@ impl Bounds {
                 let scope = possible.get_mut(version)?;
                 for (i, &published) in published.iter().enumerate() {
                     if area.contains(i) {
-                        union(published, scope);
+                        union(published, scope)?;
                     }
                 }
             }
@@ -196,7 +212,7 @@ impl Bounds {
                     union(
                         arena.import(e.marker().pep508()).negate(),
                         &mut counterexamples,
-                    );
+                    )?;
                     unmatched = unmatched.intersect(&counterexamples);
                     if unmatched.empty() {
                         break;

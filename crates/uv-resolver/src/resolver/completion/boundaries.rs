@@ -19,6 +19,7 @@ enum Key {
     Version(CanonicalMarkerValueVersion),
 }
 
+#[derive(Clone)]
 pub(super) struct Boundaries<'scope> {
     python: &'scope RequiresPython,
     cuts: FxHashMap<Key, Bound<Version>>,

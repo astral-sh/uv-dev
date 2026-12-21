@@ -17169,13 +17169,14 @@ fn targeted_upgrade_respects_excluded_recursive_extra() -> Result<()> {
 #[test]
 fn targeted_upgrade_across_conflicting_extras() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
-    let project = THREE_CONFLICT_SETS;
+    let project =
+        THREE_CONFLICT_SETS.replace("modern = [", r#"modern = ["markdown-it-py==3.0.0", "#);
     let pyproject = context.temp_dir.child("pyproject.toml");
     pyproject.write_str(&project.replace("six>=", "six=="))?;
     uv_snapshot!(context.filters(),context.lock(),@"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolved 8 packages in [TIME]
+    Resolved 10 packages in [TIME]
     ");
     // Each conflict allows neither feature, the unconditional feature,
     // or either marker branch of the conditional feature.
@@ -17211,6 +17212,8 @@ fn targeted_upgrade_across_conflicting_extras() -> Result<()> {
     uv_snapshot!(context.filters(), context.export().args(["--frozen","--no-header","--no-annotate","--no-hashes","--extra","modern"]),@"
     exit_code: 0 (success)
     ----- stdout -----
+    markdown-it-py==3.0.0
+    mdurl==0.1.2
     six==1.17.0
     sniffio==1.3.1
     ");
