@@ -312,6 +312,7 @@ serde_json = { version = "1.0.128", default-features = false, features = ["std"]
 sha2 = { version = "0.11.0", default-features = false }
 smallvec = { version = "1.13.2", default-features = false }
 spdx = { version = "0.13.0", default-features = false }
+stacker = { version = "0.1.25", default-features = false }
 syn = { version = "3.0.0", default-features = false, features = [
   "clone-impls",
   "derive",
