@@ -22,7 +22,9 @@ This changes TLS trust, not routing. The release does not add PAC evaluation, so
 
 ## Classification
 
-The requested capability is automatic routing through Windows PAC. In uv 0.13.15 both commands inherit the same proxy and certificate settings, but they contact different hosts, and the Windows system-proxy backend reads static settings without evaluating PAC scripts. The report does not establish ignored settings, an audit-specific defect, or a regression of the earlier static-proxy fix. The observed routing and TLS failures are consistent with the missing PAC capability and use of bundled roots by default, respectively; the corporate network itself was not reproduced. The maintainer did not identify a uv defect, and the issue remains open.
+The requested capability is automatic routing through Windows PAC. In uv 0.13.15 both commands inherit the same proxy and certificate settings, but they contact different hosts, and the Windows system-proxy backend reads static settings without evaluating PAC scripts. The report does not establish ignored settings, an audit-specific defect, or a regression of the earlier static-proxy fix. The observed routing and TLS failures are consistent with the missing PAC capability and use of bundled roots by default, respectively; the corporate network itself was not reproduced.
+
+The maintainer considers the separation intentional: package-index settings do not control OSV requests, and standard proxy environment variables are the supported way to route those requests through a corporate proxy. Treating configured package indexes as implicit `NO_PROXY` entries was raised as a possible improvement, with no decision on whether that behavior makes sense generally. It is not current behavior and would address bypassing the proxy for indexes, not discovering a proxy for OSV. The issue remains open.
 
 ## Related
 
