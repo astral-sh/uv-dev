@@ -17018,6 +17018,96 @@ fn lock_upgrade_package() -> Result<()> {
     Ok(())
 }
 
+/// After an upgrade, regions that agree on the workspace dependencies can
+/// still require different versions of the same transitive dependency.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_upgrade_with_inherited_marker_regions() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheel = |name: &str, version: &str, requires: &[uv_pep508::Requirement]| -> Result<()> {
+        let (filename, bytes) = WheelBuilder::new(&name.parse()?, &version.parse()?)
+            .requires(requires)
+            .build();
+        context.temp_dir.child(filename).write_binary(&bytes)?;
+        Ok(())
+    };
+    // Parent 1 splits each of the two sys_platform regions in the manifest
+    // into sixteen. Parent 2 keeps just one dependency and changes its marker.
+    let mut old = Vec::new();
+    for (name, field, value) in [
+        ("target", "platform_machine", "x86_64"),
+        ("runtime", "implementation_name", "cpython"),
+        ("desktop", "os_name", "nt"),
+        ("release", "platform_release", "10"),
+    ] {
+        wheel(name, "1", &[])?;
+        wheel(name, "2", &[])?;
+        old.push(format!("{name}==1 ; {field} == '{value}'").parse()?);
+        old.push(format!("{name}==2 ; {field} != '{value}'").parse()?);
+    }
+    wheel("direct", "1", &[])?;
+    wheel("direct", "2", &[])?;
+    wheel("parent", "1", &old)?;
+    wheel(
+        "parent",
+        "2",
+        &[
+            "target==2 ; implementation_name == 'cpython'".parse()?,
+            "target==1 ; implementation_name != 'cpython'".parse()?,
+        ],
+    )?;
+
+    let root = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "member",
+            "direct==1 ; sys_platform == 'win32'",
+            "direct==2 ; sys_platform != 'win32'",
+        ]
+
+        [tool.uv]
+        no-index = true
+        find-links = ["."]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        member = { workspace = true }
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
+    let manifest = indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["parent>=1"]
+    "#};
+    let pyproject = context.temp_dir.child("member/pyproject.toml");
+    pyproject.write_str(&manifest.replace("parent>=1", "parent==1"))?;
+    context.lock().assert().success();
+    pyproject.write_str(manifest)?;
+    context
+        .lock()
+        .args(["--upgrade-package", "parent"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.export().args(["--frozen", "--no-header", "--no-annotate", "--no-hashes", "--no-emit-workspace"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    direct==1 ; sys_platform == 'win32'
+    direct==2 ; sys_platform != 'win32'
+    parent==2
+    target==1 ; implementation_name != 'cpython'
+    target==2 ; implementation_name == 'cpython'
+    ");
+    Ok(())
+}
+
 /// Upgrade all packages in a dependency group with `--upgrade-group`.
 #[cfg(feature = "test-universal")]
 #[test]
