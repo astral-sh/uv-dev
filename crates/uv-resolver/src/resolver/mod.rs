@@ -73,6 +73,7 @@ pub(crate) use crate::resolver::availability::{
     UnsatisfiableRequirement,
 };
 use crate::resolver::batch_prefetch::BatchPrefetcher;
+use crate::resolver::completed::{RegistryPhase, RegistrySolutions, ReusedDecisions};
 use crate::resolver::derivation::DerivationChainBuilder;
 pub use crate::resolver::environment::ResolverEnvironment;
 use crate::resolver::environment::{fork_by_marker, fork_version_by_python_requirement};
@@ -104,6 +105,7 @@ use uv_configuration::ForkStrategy;
 
 mod availability;
 mod batch_prefetch;
+mod completed;
 mod derivation;
 mod environment;
 mod fork_map;
@@ -390,6 +392,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         // Pending forks keep solver checkpoints; the active branch exclusively owns the arena.
         let mut incompatibility_arena = state.pubgrub.take_incompatibility_arena();
         let mut preferences = self.preferences.clone();
+        let mut registry_solutions = RegistrySolutions::new(&self);
+        if registry_solutions.is_some() {
+            state.phase.start(state.pubgrub.root_package);
+        }
         let mut forked_states = self.env.initial_forked_states(state)?;
 
         // Fork before choosing an index, but only if the unpinned requirement spans
@@ -452,6 +458,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 debug!("Solving {split} (requires-python: {requires_python:?})");
             }
             let start = Instant::now();
+            if let Some(cache) = &mut registry_solutions {
+                cache.begin(forked_states.len());
+            }
             loop {
                 let continuation = mem::take(&mut state.continuation);
                 let (highest_priority_pkg, initial_version) = match continuation {
@@ -474,7 +483,20 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 ));
                             }
                             Ok(conflicts) => {
-                                for (affected, incompatibility) in conflicts {
+                                for (i, (affected, incompatibility)) in
+                                    conflicts.into_iter().enumerate()
+                                {
+                                    if i == 0 {
+                                        state
+                                            .phase
+                                            .backjump(&state.pubgrub, &self.workspace_members);
+                                    }
+                                    state.phase.check_reason(
+                                        &state.pubgrub,
+                                        &self.workspace_members,
+                                        affected,
+                                        &incompatibility,
+                                    );
                                     // Conflict tracking: If there was a conflict, track affected and
                                     // culprit for all root cause incompatibilities
                                     state.record_conflict(affected, None, &incompatibility);
@@ -496,7 +518,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             )?;
                         }
 
-                        state.reprioritize_conflicts();
+                        state.reprioritize_conflicts(&self.workspace_members);
 
                         trace!(
                             "Assigned packages: {}",
@@ -511,12 +533,21 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         // Choose a package.
                         // We aren't allowed to use the term intersection as it would extend the
                         // mutable borrow of `state`.
-                        let Some((highest_priority_pkg, _)) =
-                            state.pubgrub.partial_solution.pick_highest_priority_pkg(
-                                |id, _range| state.priorities.get(&state.pubgrub.package_store[id]),
-                            )
-                        else {
-                            // All packages have been assigned, the fork has been successfully resolved
+                        let next = state
+                            .pubgrub
+                            .partial_solution
+                            .pick_highest_priority_pkg(|id, _range| {
+                                state.priorities.get(&state.pubgrub.package_store[id])
+                            })
+                            .map(|(id, _)| id);
+                        let reuse = if let (Some(id), Some(cache)) = (next, &mut registry_solutions)
+                        {
+                            cache.restore(&self, &state, &preferences, id)
+                        } else {
+                            None
+                        };
+
+                        let Some(highest_priority_pkg) = next.filter(|_| reuse.is_none()) else {
                             if tracing::enabled!(Level::DEBUG) {
                                 state.prefetcher.log_tried_versions();
                             }
@@ -526,7 +557,64 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
-                            let (resolution, mut arena) = state.into_resolution();
+                            if let Some(cache) = &mut registry_solutions {
+                                cache.remember(&self, &state, &preferences);
+                            }
+                            let restored = reuse.is_some();
+                            let mut finish =
+                                |resolution: Resolution<'_>| -> Result<(), ResolveError> {
+                                    // Let later forks reuse these versions, giving pins from the lockfile
+                                    // precedence when the preferences would otherwise tie.
+                                    //
+                                    // With `lowest-direct`, a transitive dependency in this fork could be a
+                                    // direct dependency in the next, where we'd prefer the lowest version.
+                                    if matches!(
+                                        self.options.resolution_mode,
+                                        ResolutionMode::Lowest | ResolutionMode::Highest
+                                    ) {
+                                        let marker = resolution
+                                            .env
+                                            .try_universal_markers()
+                                            .unwrap_or(UniversalMarker::TRUE);
+                                        for (package, version) in &resolution.nodes {
+                                            // The cache only returns solutions whose registry
+                                            // preferences were already present.
+                                            if restored
+                                                && !self.workspace_members.contains(&package.name)
+                                            {
+                                                continue;
+                                            }
+                                            preferences.insert_fork(
+                                                package.name.clone(),
+                                                package.index.clone(),
+                                                marker,
+                                                version,
+                                            );
+                                        }
+                                    }
+
+                                    if tracing::enabled!(Level::DEBUG)
+                                        && let Some(env) = resolution.env.end_user_fork_display()
+                                    {
+                                        let packages: FxHashSet<_> = resolution
+                                            .nodes
+                                            .iter()
+                                            .map(|(package, _)| &package.name)
+                                            .collect();
+                                        debug!(
+                                            "Distinct solution for {env} with {} package(s)",
+                                            packages.len()
+                                        );
+                                    }
+                                    resolution.trace_resolution();
+                                    resolutions.push(resolution)?;
+                                    Ok(())
+                                };
+                            let decisions = reuse
+                                .as_ref()
+                                .map(|hit| hit.emit(&mut state, &mut finish))
+                                .transpose()?;
+                            let (resolution, mut arena) = state.into_resolution(decisions.as_ref());
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);
                             } else {
@@ -535,44 +623,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             incompatibility_arena = arena;
 
-                            // Let later forks reuse these versions, giving pins from the lockfile
-                            // precedence when the preferences would otherwise tie.
-                            //
-                            // With `lowest-direct`, a transitive dependency in this fork could be a
-                            // direct dependency in the next, where we'd prefer the lowest version.
-                            if matches!(
-                                self.options.resolution_mode,
-                                ResolutionMode::Lowest | ResolutionMode::Highest
-                            ) {
-                                let marker = resolution
-                                    .env
-                                    .try_universal_markers()
-                                    .unwrap_or(UniversalMarker::TRUE);
-                                for (package, version) in &resolution.nodes {
-                                    preferences.insert_fork(
-                                        package.name.clone(),
-                                        package.index.clone(),
-                                        marker,
-                                        version,
-                                    );
-                                }
-                            }
-
-                            if tracing::enabled!(Level::DEBUG)
-                                && let Some(env) = resolution.env.end_user_fork_display()
-                            {
-                                let packages: FxHashSet<_> = resolution
-                                    .nodes
-                                    .iter()
-                                    .map(|(package, _)| &package.name)
-                                    .collect();
-                                debug!(
-                                    "Distinct solution for {env} with {} package(s)",
-                                    packages.len()
-                                );
-                            }
-                            resolution.trace_resolution();
-                            resolutions.push(resolution)?;
+                            finish(resolution)?;
                             continue 'FORK;
                         };
                         trace!(
@@ -592,6 +643,12 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 };
 
                 state.next = highest_priority_pkg;
+                if registry_solutions.is_some() {
+                    state.phase.visit(
+                        &state.pubgrub.package_store[state.next],
+                        &self.workspace_members,
+                    );
+                }
 
                 // TODO(charlie): Remove as many usages of `next_package` as we can.
                 let next_id = state.next;
@@ -673,6 +730,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         if let PubGrubPackageInner::Package { name, .. } = &**next_package {
                             // Check if the decision was due to the package being unavailable
                             if let Some(reason) = self.unavailable_packages.pin().get(name) {
+                                state.phase.disable();
                                 state.pubgrub.add_unavailable(
                                     next_id,
                                     range.clone(),
@@ -682,6 +740,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                         }
 
+                        state.phase.disable();
                         state.pubgrub.add_no_versions(next_id, range.clone());
                         continue;
                     };
@@ -762,6 +821,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             &self.index,
                             &self.installed_packages,
                         );
+                        state.phase.disable();
                         state.pubgrub.add_unavailable(
                             next_id,
                             versions,
@@ -907,6 +967,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             &self.index,
                             &self.installed_packages,
                         );
+                        state.phase.disable();
                         state.pubgrub.add_unavailable(
                             next_id,
                             versions,
@@ -969,9 +1030,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
     /// Queue version forks against one immutable checkpoint.
     fn version_forks_to_fork_states(
-        current_state: ForkState<'_>,
+        mut current_state: ForkState<'_>,
         forks: Vec<VersionFork>,
     ) -> impl Iterator<Item = PendingFork<'_>> {
+        current_state.phase.disable();
         let state = Rc::new(current_state);
         forks.into_iter().map(move |fork| PendingFork {
             state: Rc::clone(&state),
@@ -3016,6 +3078,7 @@ enum ForkAction {
 /// State that is used during unit propagation in the resolver, one instance per fork.
 #[derive(Clone)]
 pub(crate) struct ForkState<'index> {
+    phase: RegistryPhase,
     /// The internal state used by the resolver.
     ///
     /// Note that not all parts of this state are strictly internal. For
@@ -3110,6 +3173,7 @@ impl<'index> ForkState<'index> {
         Self {
             continuation: ForkContinuation::Propagate,
             next: pubgrub.root_package,
+            phase: RegistryPhase::default(),
             pubgrub,
             pins: FilePins::default(),
             fork_urls: ForkUrls::default(),
@@ -3243,6 +3307,7 @@ impl<'index> ForkState<'index> {
 
             let proxy_package = self.pubgrub.package_store.alloc(package.clone());
             let base_package_id = self.pubgrub.package_store.alloc(base_package.clone());
+            self.phase.proxy(proxy_package, base_package_id);
             // Constrain the proxy and base to the same version range so conflicts reject the
             // whole range without enumerating each proxy version.
             self.pubgrub.add_dependency(
@@ -3255,6 +3320,7 @@ impl<'index> ForkState<'index> {
         // Widen across gaps so rejected adjacent versions merge into contiguous ranges rather
         // than leaving one hole per version.
         let versions = self.widen_version_to_gap(for_version, index, installed_packages);
+        self.phase.intern(&mut self.pubgrub, &dependencies);
         let conflict = self.pubgrub.add_package_version_dependencies(
             self.next,
             for_version.clone(),
@@ -3305,7 +3371,11 @@ impl<'index> ForkState<'index> {
         version: Option<&Version>,
         conflict: &ConflictId<UvDependencyProvider>,
     ) {
+        self.phase.conflict();
+
         let mut culprit_is_real = false;
+        let mut queued = false;
+
         for incompatible in self.pubgrub.conflict_packages(conflict) {
             if incompatible == affected {
                 continue;
@@ -3325,6 +3395,13 @@ impl<'index> ForkState<'index> {
                 .or_default();
             *culprit_count += 1;
             if *culprit_count == CONFLICT_THRESHOLD {
+                // Learned clauses can visit their terms in package-ID order.
+                // With one culprit reaching the threshold, we can reproduce
+                // the backtrack regardless of traversal order.
+                if queued {
+                    self.phase.disable();
+                }
+                queued = true;
                 self.conflict_tracker.deprioritize.push(incompatible);
             }
         }
@@ -3361,7 +3438,7 @@ impl<'index> ForkState<'index> {
     /// Change the priority of often conflicting packages and backtrack.
     ///
     /// To be called after unit propagation.
-    fn reprioritize_conflicts(&mut self) {
+    fn reprioritize_conflicts(&mut self, workspace: &BTreeSet<PackageName>) {
         for package in self.conflict_tracker.prioritize.drain(..) {
             let changed = self
                 .priorities
@@ -3391,6 +3468,7 @@ impl<'index> ForkState<'index> {
                 );
                 let backtrack_level = self.pubgrub.backtrack_package(package);
                 if let Some(backtrack_level) = backtrack_level {
+                    self.phase.backjump(&self.pubgrub, workspace);
                     debug!("Backtracked {backtrack_level} decisions");
                 } else {
                     debug!(
@@ -3422,6 +3500,7 @@ impl<'index> ForkState<'index> {
         index: &InMemoryIndex,
         installed_packages: &InstalledPackages,
     ) {
+        self.phase.disable();
         let versions = self.widen_version_to_gap(&version, index, installed_packages);
 
         // Incompatible requires-python versions are special in that we track
@@ -3476,11 +3555,16 @@ impl<'index> ForkState<'index> {
     /// Returns the URL or index for a package and version.
     ///
     /// In practice, exactly one of the returned values will be `Some`.
-    fn source(
-        &self,
+    fn source<'r>(
+        &'r self,
+        package: Id<PubGrubPackage>,
         name: &PackageName,
         version: &Version,
-    ) -> (Option<&Arc<VerbatimParsedUrl>>, Option<&IndexUrl>) {
+        replay: Option<&'r ReusedDecisions<'_>>,
+    ) -> (Option<&'r Arc<VerbatimParsedUrl>>, Option<&'r IndexUrl>) {
+        if let Some(index) = replay.and_then(|r| r.index(package)) {
+            return (None, Some(index));
+        }
         let url = self.fork_urls.get(name);
         let index = url
             .is_none()
@@ -3496,11 +3580,31 @@ impl<'index> ForkState<'index> {
 
     fn into_resolution(
         mut self,
+        replay: Option<&ReusedDecisions<'_>>,
     ) -> (
         Resolution<'index>,
         IncompatibilityArena<UvDependencyProvider>,
     ) {
-        let solution: FxHashMap<_, _> = self.pubgrub.partial_solution.extract_solution().collect();
+        let ResolvedGraph { nodes, edges } = self.resolved_graph(replay);
+        let arena = self.pubgrub.take_incompatibility_arena();
+        (
+            Resolution {
+                nodes,
+                edges,
+                pins: self.pins,
+                env: self.env,
+            },
+            arena,
+        )
+    }
+
+    fn resolved_graph(&self, replay: Option<&ReusedDecisions<'_>>) -> ResolvedGraph {
+        let solution: FxHashMap<_, _> = self
+            .pubgrub
+            .partial_solution
+            .extract_solution()
+            .chain(ReusedDecisions::choices(replay))
+            .collect();
         // Node order can affect diagnostic order and which artifact hashes `requirements.txt`
         // emits when it merges the same package version from different sources.
         let nodes: FxHashMap<_, _> = solution
@@ -3512,7 +3616,7 @@ impl<'index> ForkState<'index> {
                     marker: MarkerTree::TRUE,
                 } = &*self.pubgrub.package_store[package]
                 {
-                    let (url, index) = self.source(name, version);
+                    let (url, index) = self.source(package, name, version, replay);
                     Some((
                         ResolutionPackage {
                             name: name.clone(),
@@ -3561,27 +3665,17 @@ impl<'index> ForkState<'index> {
                 | PubGrubPackageInner::Group { .. } => continue,
             };
             let from = self_name.map(|name| {
-                let (url, index) = self.source(name, self_version);
+                let (url, index) = self.source(*package, name, self_version, replay);
                 node_indices[&(name, self_kind, url, index, self_version)]
             });
-            for dependency in self.pubgrub.dependencies(*package) {
-                if *package != dependency.dependent {
-                    continue;
-                }
-                if !dependency.dependent_versions.contains(self_version) {
-                    continue;
-                }
-                let Some(dependency_range) = dependency.dependency_versions else {
-                    continue;
-                };
-                let Some(dependency_version) = solution.get(&dependency.dependency) else {
-                    continue;
-                };
-                if !dependency_range.contains(dependency_version) {
-                    continue;
-                }
-
-                let dependency_package = &self.pubgrub.package_store[dependency.dependency];
+            for (target, dependency_version) in ReusedDecisions::dependencies(
+                replay,
+                &self.pubgrub,
+                &solution,
+                *package,
+                self_version,
+            ) {
+                let dependency_package = &self.pubgrub.package_store[target];
 
                 let (name, kind, marker) = match &**dependency_package {
                     PubGrubPackageInner::Package { name, kind, marker } => {
@@ -3622,7 +3716,7 @@ impl<'index> ForkState<'index> {
                     | PubGrubPackageInner::Python(_)
                     | PubGrubPackageInner::System(_) => continue,
                 };
-                let (url, index) = self.source(name, dependency_version);
+                let (url, index) = self.source(target, name, dependency_version, replay);
                 edges.push(ResolutionDependencyEdge {
                     from,
                     to: node_indices[&(name, &kind, url, index, dependency_version)],
@@ -3642,18 +3736,13 @@ impl<'index> ForkState<'index> {
             }
         }
 
-        // The owned result contains no solver IDs or borrowed incompatibility records.
-        let arena = self.pubgrub.take_incompatibility_arena();
-        (
-            Resolution {
-                nodes,
-                edges,
-                pins: self.pins,
-                env: self.env,
-            },
-            arena,
-        )
+        ResolvedGraph { nodes, edges }
     }
+}
+
+struct ResolvedGraph {
+    nodes: Vec<(ResolutionPackage, Version)>,
+    edges: Vec<ResolutionDependencyEdge>,
 }
 
 /// Apply one dependency's canonical URL and explicit index constraints to a fork.

@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
+use assert_cmd::assert::OutputAssertExt;
 use assert_fs::prelude::*;
 use indoc::{formatdoc, indoc};
 use insta::assert_snapshot;
@@ -12143,5 +12144,435 @@ fn conflicting_extras_reuse_pin_from_same_index() -> Result<()> {
     Resolved 3 packages in [TIME]
     ");
 
+    Ok(())
+}
+
+const BRUSH: &str = indoc! {r#"
+    [packages.brush.versions."1"]
+    requires = [
+        "pigment==1; sys_platform != 'win32'",
+        "pigment==3; sys_platform == 'win32'",
+    ]
+    [packages.brush.versions."2"]
+    requires = ["pigment==2"]
+    [packages.brush.versions."3"]
+    requires = ["pigment==3"]
+"#};
+
+const PIGMENT: &str = indoc! {r#"
+    [packages.pigment.versions."1"]
+    [packages.pigment.versions."2"]
+    [packages.pigment.versions."3"]
+"#};
+
+const CHART: &str = indoc! {r#"
+    [project]
+    name = "chart"
+    version = "1"
+    requires-python = ">=3.12"
+
+    [project.optional-dependencies]
+    auto = ["brush"]
+    dark = ["brush==3"]
+    light = ["brush"]
+    matte = ["brush==2"]
+    pdf = ["brush==1"]
+    png = ["brush==1"]
+    screen = ["brush==1"]
+    svg = ["brush==1"]
+    tiff = ["brush==1"]
+    webp = ["brush==1"]
+
+    [tool.uv]
+    conflicts = [[
+        {extra = "auto"}, {extra = "dark"}, {extra = "light"}, {extra = "matte"},
+        {extra = "pdf"}, {extra = "png"}, {extra = "screen"},
+        {extra = "svg"}, {extra = "tiff"}, {extra = "webp"},
+    ]]
+"#};
+
+fn check_chart_indexes(lock: &str, brush: &PackseServer, pigment: &PackseServer) -> Result<()> {
+    let lock: toml::Value = toml::from_str(lock)?;
+    let packages = lock["package"]
+        .as_array()
+        .ok_or_else(|| anyhow!("Missing locked packages"))?;
+    for (name, server) in [("brush", brush), ("pigment", pigment)] {
+        let sources = packages
+            .iter()
+            .filter(|row| row["name"].as_str() == Some(name))
+            .map(|row| row["source"]["registry"].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            sources,
+            [Some(server.index_url().as_str()); 3],
+            "locked {name} sources"
+        );
+    }
+    Ok(())
+}
+
+/// The light and auto extras have the same requirements. By the time
+/// we resolve auto, the dark extra has made brush 3 the preferred version.
+/// A solution from light must not carry the earlier preference over to auto.
+#[test]
+fn conflicting_extras_respect_preferences_from_previous_solutions() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let brush = PackseServer::from_inline_toml(&format!("{BRUSH}\n{PIGMENT}"))?;
+    context.temp_dir.child("pyproject.toml").write_str(CHART)?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(brush.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 7 packages in [TIME]
+    ");
+    check_chart_indexes(&context.read("uv.lock"), &brush, &brush)?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--extra=light"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + brush==2
+     + pigment==2
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--extra=auto"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 2 packages in [TIME]
+    Uninstalled 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     - brush==2
+     + brush==3
+     - pigment==2
+     + pigment==3
+    ");
+
+    // Both pdf and png split again after choosing brush 1.
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--extra=pdf")
+        .arg("--python-platform=windows"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - brush==3
+     + brush==1
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--extra=png")
+        .arg("--python-platform=linux"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - pigment==3
+     + pigment==1
+    ");
+    Ok(())
+}
+
+/// These extras make the same selections. Each solution includes packages
+/// from both implicit indexes, so it cannot be saved with a single registry.
+#[test]
+fn conflicting_extras_can_select_from_different_implicit_indexes() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let brush = PackseServer::from_inline_toml(BRUSH)?;
+    let pigment = PackseServer::from_inline_toml(PIGMENT)?;
+    context.temp_dir.child("pyproject.toml").write_str(CHART)?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(brush.index_url())
+        .arg("--index").arg(pigment.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 7 packages in [TIME]
+    ");
+    check_chart_indexes(&context.read("uv.lock"), &brush, &pigment)?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--extra=pdf")
+        .arg("--python-platform=windows"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + brush==1
+     + pigment==3
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--extra=png")
+        .arg("--python-platform=linux"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - pigment==3
+     + pigment==1
+    ");
+    Ok(())
+}
+
+/// Light and auto have the same requirements. Only the Windows solution uses colour,
+/// whose preferred version changes from 1 to 2 when dark is resolved. Rechecking just
+/// the non-Windows solution would leave auto with colour 1. Solving matte, linen
+/// and light first gives the resolver a pair of completed solutions to reuse.
+#[test]
+fn conflicting_extras_change_a_preference_on_one_platform() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let index = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.palette.versions."1"]
+        requires = [
+            "channel==1; sys_platform != 'win32'",
+            "channel==2; sys_platform == 'win32'",
+        ]
+
+        [packages.channel.versions."1"]
+
+        [packages.channel.versions."2"]
+        requires = ["colour"]
+
+        [packages.colour.versions."1"]
+        [packages.colour.versions."2"]
+    "#})?;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "chart"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        auto = ["palette"]
+        dark = ["palette", "colour==2; sys_platform == 'win32'"]
+        light = ["palette"]
+        linen = ["palette"]
+        matte = ["palette", "colour==1; sys_platform == 'win32'"]
+
+        [tool.uv]
+        conflicts = [[
+            {extra = "auto"}, {extra = "dark"}, {extra = "light"},
+            {extra = "linen"}, {extra = "matte"},
+        ]]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(index.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--python-platform=windows")
+        .arg("--extra=light"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + channel==2
+     + colour==1
+     + palette==1
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--python-platform=windows")
+        .arg("--extra=auto"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - colour==1
+     + colour==2
+    ");
+    Ok(())
+}
+
+/// The Windows parser needs codec 2. Trying the locked engine first rejects
+/// enough parser releases to trigger a manual backtrack. Each extra repeats
+/// that search. The engine pin should change only for Windows on toolkit 2.
+#[test]
+fn conflicting_extras_backtrack_after_a_platform_split() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let index = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.toolkit.versions."1"]
+        requires = ["engine"]
+
+        [packages.toolkit.versions."2"]
+        requires = [
+            "engine", "parser",
+            "format==1; sys_platform != 'win32'",
+            "format==2; sys_platform == 'win32'",
+        ]
+
+        [packages.format.versions]
+        1 = { requires = ["parser==0"] }
+        2 = { requires = ["parser>=1"] }
+
+        [packages.engine.versions]
+        1 = { requires = ["codec==2"] }
+        2 = { requires = ["codec==1"] }
+
+        [packages.parser.versions]
+        0 = {}
+        1 = { requires = ["codec>=2"] }
+        2 = { requires = ["codec>=2"] }
+        3 = { requires = ["codec>=2"] }
+        4 = { requires = ["codec>=2"] }
+        5 = { requires = ["codec>=2"] }
+        6 = { requires = ["codec>=2"] }
+        7 = { requires = ["codec>=2"] }
+
+        [packages.codec.versions]
+        1 = {}
+        2 = {}
+    "#})?;
+
+    let manifest = indoc! {r#"
+        [project]
+        name = "draw"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        api = ["toolkit==2"]
+        console = ["toolkit==2"]
+        gui = ["toolkit==2"]
+        legacy = ["toolkit==1"]
+        print = ["toolkit==2"]
+        web = ["toolkit==2"]
+
+        [tool.uv]
+        conflicts = [[
+            {extra = "api"}, {extra = "console"}, {extra = "gui"},
+            {extra = "legacy"}, {extra = "print"}, {extra = "web"},
+        ]]
+    "#};
+    let project = context.temp_dir.child("pyproject.toml");
+    let lock = || {
+        context
+            .lock()
+            .arg("--default-index")
+            .arg(index.index_url())
+            .assert()
+            .success();
+    };
+    project.write_str(&manifest.replace("toolkit==2", "toolkit==1"))?;
+    lock();
+    project.write_str(manifest)?;
+    lock();
+
+    let export = |extra: &str| {
+        let mut command = context.export();
+        command.args([
+            "--frozen",
+            "--no-header",
+            "--no-hashes",
+            "--no-annotate",
+            "--no-emit-project",
+            "--extra",
+            extra,
+        ]);
+        command
+    };
+    uv_snapshot!(context.filters(), export("api"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    codec==1 ; sys_platform != 'win32'
+    codec==2 ; sys_platform == 'win32'
+    engine==1 ; sys_platform == 'win32'
+    engine==2 ; sys_platform != 'win32'
+    format==1 ; sys_platform != 'win32'
+    format==2 ; sys_platform == 'win32'
+    parser==0 ; sys_platform != 'win32'
+    parser==7 ; sys_platform == 'win32'
+    toolkit==2
+    ");
+    uv_snapshot!(context.filters(), export("legacy"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    codec==1
+    engine==2
+    toolkit==1
+    ");
+    Ok(())
+}
+
+/// Existing locks can contain filters for registry extras absent from
+/// `tool.uv.conflicts`. In one partition the wheel's requirement on pigment
+/// is excluded. In the other it makes the new project unsatisfiable.
+#[test]
+fn registry_extra_in_initial_forks() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.brush.versions."1".extras]
+        dark = ["pigment>=2"]
+        [packages.pigment.versions."1"]
+    "#})?;
+    let project = indoc! {r#"
+        [project]
+        name = "chart"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["brush", "pigment==1"]
+        [dependency-groups]
+        svg = []
+        pdf = []
+        screen = []
+        print = []
+        [tool.uv]
+        conflicts = [
+            [{group="svg"}, {group="pdf"}],
+            [{group="screen"}, {group="print"}],
+        ]
+    "#};
+    let path = context.temp_dir.child("pyproject.toml");
+    path.write_str(project)?;
+    let run = || {
+        context
+            .lock()
+            .arg("--default-index")
+            .arg(server.index_url())
+            .output()
+    };
+    let output = run()?;
+    assert!(output.status.success(), "{output:?}");
+
+    path.write_str(&project.replace("brush", "brush[dark]"))?;
+    let mut seed: toml::Table = toml::from_str(&context.read("uv.lock"))?;
+    let included = "extra == 'extra-7-pigment-dark'";
+    let excluded = "extra != 'extra-7-pigment-dark'";
+    for order in [[excluded, included], [included, excluded]] {
+        seed.insert(
+            "resolution-markers".into(),
+            toml::Value::Array(order.into_iter().map(toml::Value::from).collect()),
+        );
+        let input = toml::to_string(&seed)?;
+        context.temp_dir.child("uv.lock").write_str(&input)?;
+        let output = run()?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("unsatisfiable"),
+            "{output:?}"
+        );
+        assert_eq!(input, context.read("uv.lock"));
+    }
     Ok(())
 }

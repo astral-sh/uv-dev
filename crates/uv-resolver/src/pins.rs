@@ -154,4 +154,9 @@ impl<'index> FilePins<'index> {
             FilePin::Url(_) => None,
         }
     }
+
+    /// Packages with a source already selected in this fork.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &PackageName> {
+        self.0.keys().map(|(name, _)| name)
+    }
 }
