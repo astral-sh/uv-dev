@@ -10,15 +10,23 @@ The reporter sees intermittent stack overflows while building dependencies from 
 
 A 0.14.0 debug build aborts during forced dependency source builds. The closest related work covers a fixed Windows wheel-unpacking overflow and an open change for deeply nested marker comparisons.
 
-## Draft response
+## Reproduction
 
-Your NixOS log shows uv’s `main2` thread overflowing while `uv run --no-binary` builds dependencies. The logged 0.14.0 binary was built with Cargo’s unoptimized `dev` profile. Could you run `uv run --no-binary -- pre-commit --version` from the reproduction directory with the published uv 0.14.0 binary and let us know whether it also crashes? That would tell us whether the regression you saw after 0.13.17 also affects the published build.
+The maintainer reported difficulty browsing the Codeberg example and asked which part is required to trigger the crash. The discussion has yet to isolate a required dependency or setting.
+
+The example declares Python `>=3.15` and has one direct dependency, `pre-commit`. The NixOS log records this command from the example’s `subtrees/uv` checkout, with the project root two directories above.
+
+```sh
+cargo run -- --verbose --directory ../.. run --no-binary -- pre-commit --version
+```
+
+Cargo ran an unoptimized uv 0.14.0 binary. The `--no-binary` flag forces dependency builds from source. The reproducer was reviewed as text and was not executed.
+
+The remaining checks are to isolate the smallest dependency set and settings that still trigger the overflow, and to check whether the published uv 0.14.0 binary also crashes with `uv run --no-binary -- pre-commit --version` from the example’s project root.
 
 ## Classification
 
 uv aborts on its CLI thread during dependency source builds. The reported 0.13.17-to-0.14.0 change indicates a regression in the tested setup. The attached log confirms an unoptimized 0.14.0 build, so the published binary’s behavior remains unverified. The closest existing cases have different demonstrated triggers.
-
-A comparison using the published 0.14.0 binary would establish whether the reported failure extends to that build. The reproducer was reviewed as text and was not executed.
 
 ## Related
 
