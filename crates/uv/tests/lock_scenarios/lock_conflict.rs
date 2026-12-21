@@ -12284,18 +12284,17 @@ fn dropping_the_last_bound_keeps_the_learned_preference() -> Result<()> {
         conflicts = [[{ extra = "dark" }, { extra = "light" }]]
         "#,
     )?;
-    let index = server.index_url();
-    let upgrade = |package: &str| {
-        let mut command = context.lock();
-        command.args(["--default-index", &index, "--upgrade-package", package]);
-        command
-    };
-    uv_snapshot!(context.filters(), upgrade("anchor==1").arg("--no-cache"), @"
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "anchor==1", "--no-cache"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 3 packages in [TIME]
     ");
-    uv_snapshot!(context.filters(), upgrade("anchor"), @"
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "anchor"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 3 packages in [TIME]
