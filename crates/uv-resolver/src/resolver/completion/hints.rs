@@ -47,19 +47,24 @@ impl Hints {
                         unmarked = unmarked.max(Some(v));
                         continue;
                     }
-                    let scope = marked.entry(v).or_insert_with(|| empty.clone());
+                    let (scope, outside) = marked.entry(v).or_insert_with(|| (empty.clone(), None));
                     if let Some(cell) = initial.get(&m) {
                         scope.unite(cell);
                     } else {
-                        let m = r.arena.import(m);
-                        scope.unite(r.touches(m));
+                        let excluded = r.arena.import(m).negate();
+                        *outside =
+                            Some(outside.map_or(excluded, |prior| r.arena.and(prior, excluded)));
                     }
                 }
                 let mut proposals = Vec::new();
                 let mut remainder = r.all.clone();
                 let mut marked: Vec<_> = marked.into_iter().collect();
                 marked.sort_unstable_by(|(x, _), (y, _)| y.cmp(x));
-                for (v, scope) in marked {
+                for (v, (mut scope, outside)) in marked {
+                    if let Some(excluded) = outside {
+                        // Find the regions touched by any marker for this version in one pass.
+                        scope.unite(r.touches(excluded.negate()));
+                    }
                     let assign = remainder.intersect(&scope);
                     if !assign.empty() {
                         proposals.push((v.clone(), assign));

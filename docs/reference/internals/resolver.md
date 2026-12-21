@@ -127,11 +127,11 @@ For a targeted upgrade, preferences from the lock suggest which versions to try.
 workspace member, uv tracks which forks could need each dependency. For each such fork the
 requirements must agree on one release. Its selected files must be usable throughout that fork.
 
-The resolver also checks that it would honor the preference order. For example, an earlier decision might
-require a version range that excludes a higher preference. Only decisions that have already passed
-this check can exclude a preference. The excluding requirement must apply throughout the fork.
-If it applies only on Linux and the fork includes other platforms, uv still needs to find another
-reason to exclude that preference.
+The resolver also checks that it would honor the preference order. For example, an earlier decision
+might require a version range that excludes a higher preference. Only decisions that have already
+passed this check can exclude a preference. The excluding requirement must apply throughout the
+fork. If it applies only on Linux and the fork includes other platforms, uv still needs to find
+another reason to exclude that preference.
 
 The resolver keeps the original markers in the result. If these checks are inconclusive, it
 resolves the fork individually.
