@@ -86,6 +86,7 @@ pub use crate::resolver::provider::{
     VariantsJsonResponse, VersionsResponse, WheelMetadataResult,
 };
 use crate::resolver::provider::{classify_metadata_error, classify_wheel_metadata_error};
+use crate::resolver::replay::ForkCache;
 pub use crate::resolver::reporter::Reporter;
 use crate::resolver::requests::{MetadataRequest, MetadataRequests};
 pub(crate) use crate::resolver::requests::{RegisteredMetadata, RegisteredVariantsJson};
@@ -111,10 +112,12 @@ mod index;
 mod indexes;
 mod package_source;
 mod provider;
+mod replay;
 mod reporter;
 mod requests;
 mod requirements;
 mod resolution;
+mod source_checks;
 mod system;
 mod urls;
 
@@ -124,6 +127,7 @@ const CONFLICT_THRESHOLD: usize = 5;
 pub struct Resolver<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider> {
     state: ResolverState<InstalledPackages>,
     provider: Provider,
+    urls: Urls,
 }
 
 /// State that is shared between the prefetcher and the PubGrub solver during
@@ -135,11 +139,9 @@ struct ResolverState<InstalledPackages: InstalledPackagesProvider> {
     constraints: Constraints,
     modifiers: DependencyModifiers,
     preferences: Preferences,
-    git: GitResolver,
     capabilities: IndexCapabilities,
     locations: IndexLocations,
     exclusions: Exclusions,
-    urls: Urls,
     indexes: Indexes,
     dependency_mode: DependencyMode,
     hasher: HashStrategy,
@@ -265,13 +267,12 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
         provider: Provider,
         installed_packages: InstalledPackages,
     ) -> Self {
+        let urls = Urls::from_manifest(&manifest, &env, git, options.dependency_mode);
         let state = ResolverState {
             index: index.clone(),
-            git: git.clone(),
             capabilities: capabilities.clone(),
             selector: CandidateSelector::for_resolution(&options, &manifest, &env),
             dependency_mode: options.dependency_mode,
-            urls: Urls::from_manifest(&manifest, &env, git, options.dependency_mode),
             indexes: Indexes::from_manifest(
                 &manifest,
                 &env,
@@ -306,7 +307,11 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
             options,
             reporter: None,
         };
-        Self { state, provider }
+        Self {
+            state,
+            provider,
+            urls,
+        }
     }
 
     /// Set the [`Reporter`] to use for this installer.
@@ -320,6 +325,7 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
             provider: self
                 .provider
                 .with_reporter(reporter.into_distribution_reporter()),
+            urls: self.urls,
         }
     }
 
@@ -339,7 +345,10 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
         let requests_fut = state.clone().fetch(provider.clone(), request_stream).fuse();
 
         // Spawn the PubGrub solver on a dedicated thread.
-        let solver = state.clone();
+        let solver = Solver {
+            shared: state.clone(),
+            urls: self.urls,
+        };
         let (tx, rx) = oneshot::channel();
         thread::Builder::new()
             .name("uv-resolver".into())
@@ -361,9 +370,23 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
     }
 }
 
-impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackages> {
+/// The blocking solver owns URL policy. The remaining state is shared with
+/// the asynchronous metadata fetcher.
+struct Solver<InstalledPackages: InstalledPackagesProvider> {
+    urls: Urls,
+    shared: Arc<ResolverState<InstalledPackages>>,
+}
+
+impl<InstalledPackages: InstalledPackagesProvider> std::ops::Deref for Solver<InstalledPackages> {
+    type Target = ResolverState<InstalledPackages>;
+    fn deref(&self) -> &Self::Target {
+        &self.shared
+    }
+}
+
+impl<InstalledPackages: InstalledPackagesProvider> Solver<InstalledPackages> {
     #[instrument(skip_all)]
-    fn solve(self: Arc<Self>, requests: &MetadataRequests) -> Result<ResolverOutput, ResolveError> {
+    fn solve(self, requests: &MetadataRequests) -> Result<ResolverOutput, ResolveError> {
         debug!(
             "Solving with installed Python version: {}",
             self.python_requirement.exact()
@@ -441,10 +464,43 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.preferences,
             &self.hasher,
             &self.index,
-            &self.git,
+            &self.urls,
         );
 
+        // With `lowest-direct`, a transitive dependency in this fork could be a direct
+        // dependency in the next, where we'd prefer the lowest version.
+        let share_preferences = matches!(
+            self.options.resolution_mode,
+            ResolutionMode::Lowest | ResolutionMode::Highest
+        );
+        let mut cache = if share_preferences && self.tags.is_none() {
+            ForkCache::new(&forked_states)
+        } else {
+            None
+        };
+        let mut reused = 0;
         'FORK: while let Some(fork) = forked_states.pop() {
+            if matches!(fork.action, ForkAction::Initial) {
+                // Registry misses can change the available versions for later solves.
+                if cache.is_some() && !self.unavailable_packages.pin().is_empty() {
+                    self.urls.checks.discard();
+                    cache = None;
+                }
+                if let Some(cache) = &mut cache
+                    && let Some(range) = cache.begin(
+                        forked_states.len(),
+                        resolutions.num_forks(),
+                        &self.urls.checks,
+                    )
+                {
+                    reused += range.len();
+                    resolutions.repeat_forks(range);
+                    if let Some(next) = forked_states.last() {
+                        incompatibility_arena.rewind_to(&next.state.pubgrub);
+                    }
+                    continue;
+                }
+            }
             let mut directories = SelectedDirectories::default();
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
@@ -537,19 +593,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                             // Let later forks reuse these versions, giving pins from the lockfile
                             // precedence when the preferences would otherwise tie.
-                            //
-                            // With `lowest-direct`, a transitive dependency in this fork could be a
-                            // direct dependency in the next, where we'd prefer the lowest version.
-                            if matches!(
-                                self.options.resolution_mode,
-                                ResolutionMode::Lowest | ResolutionMode::Highest
-                            ) {
+                            let mut preferences_changed = false;
+                            if share_preferences {
                                 let marker = resolution
                                     .env
                                     .try_universal_markers()
                                     .unwrap_or(UniversalMarker::TRUE);
                                 for (package, version) in &resolution.nodes {
-                                    preferences.insert_fork(
+                                    preferences_changed |= preferences.insert_fork(
                                         package.name.clone(),
                                         package.index.clone(),
                                         marker,
@@ -572,7 +623,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 );
                             }
                             resolution.trace_resolution();
-                            resolutions.push(resolution)?;
+                            let edges_changed = resolutions.push(resolution)?;
+                            if let Some(cache) = &mut cache {
+                                cache.finish_fork(
+                                    preferences_changed,
+                                    edges_changed,
+                                    &self.urls.checks,
+                                );
+                            }
                             continue 'FORK;
                         };
                         trace!(
@@ -783,7 +841,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 &self.urls,
                                 &self.indexes,
                                 &dependencies,
-                                &self.git,
                                 &self.workspace_members,
                                 self.selector.resolution_strategy(),
                             )
@@ -920,6 +977,12 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         }
         drop(incompatibility_arena);
 
+        if reused > 0 {
+            info!(
+                "Reused {reused} solved environment{}",
+                if reused == 1 { "" } else { "s" }
+            );
+        }
         if resolutions.num_forks() > 1 {
             info!(
                 "Solved your requirements for {} environments",
@@ -1014,7 +1077,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         &self.urls,
                         &self.indexes,
                         &fork.dependencies,
-                        &self.git,
                         &self.workspace_members,
                         self.selector.resolution_strategy(),
                     )
@@ -1063,7 +1125,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     &mut fork_indexes,
                     &self.urls,
                     &self.indexes,
-                    &self.git,
                 )?;
             }
             self.visit_dependencies(&fork.dependencies, &fork_urls, &fork_indexes, requests)?;
@@ -1116,12 +1177,12 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 }
 
                 if let Some(selected) = directories.and_then(|dirs| dirs.get(name)) {
-                    selected.directory.ensure_exists()?;
+                    self.urls.checks.ensure_exists(&selected.directory)?;
                     return Ok(());
                 }
 
                 // Emit a request to fetch the metadata for this distribution.
-                let dist = Dist::from_url(name.clone(), url.clone())?;
+                let dist = self.urls.dist(name, url)?;
                 requests.enqueue_metadata(MetadataRequest::Dist(dist))?;
             }
             PackageSource::Registry(index) => {
@@ -1276,13 +1337,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         );
 
         if let Some(selected) = directories.get(name) {
-            selected.directory.ensure_exists()?;
+            self.urls.checks.ensure_exists(&selected.directory)?;
             return Ok(range
                 .contains(&selected.version)
                 .then(|| ResolverVersion::Unforked(selected.version.clone())));
         }
 
-        let dist = Dist::from_url(name.clone(), url.clone())?;
+        let dist = self.urls.dist(name, url)?;
         let registered = requests.metadata(&dist)?;
         let response = registered.wait();
 
@@ -2330,7 +2391,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         versions.pin().insert(version.clone(), reason.clone());
         unavailable_version
     }
+}
 
+impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackages> {
     /// Fetch the metadata for a stream of packages and versions.
     async fn fetch<Provider: ResolverProvider>(
         self: Arc<Self>,
@@ -3135,7 +3198,6 @@ impl<'index> ForkState<'index> {
         urls: &Urls,
         indexes: &Indexes,
         dependencies: &[PubGrubDependency],
-        git: &GitResolver,
         workspace_members: &BTreeSet<PackageName>,
         resolution_strategy: &ResolutionStrategy,
     ) -> Result<(), ResolveError> {
@@ -3154,7 +3216,6 @@ impl<'index> ForkState<'index> {
                 &mut self.fork_indexes,
                 urls,
                 indexes,
-                git,
             )?;
 
             if let Some(name) = self.pubgrub.package_store[for_package]
@@ -3666,14 +3727,13 @@ fn apply_dependency_source(
     fork_indexes: &mut ForkIndexes,
     urls: &Urls,
     indexes: &Indexes,
-    git: &GitResolver,
 ) -> Result<bool, ResolveError> {
     let Some(name) = dependency.package.name() else {
         return Ok(false);
     };
     let mut has_url = false;
     // Apply URL canonicalization and overrides before checking for conflicting sources.
-    for url in urls.get_url(env, name, dependency.source.verbatim_url(), git)? {
+    for url in urls.get_url(env, name, dependency.source.verbatim_url())? {
         fork_urls.insert(name, url, env)?;
         has_url = true;
     }

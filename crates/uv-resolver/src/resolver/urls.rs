@@ -1,10 +1,12 @@
+use crate::redirect::url_to_precise;
+use crate::resolver::source_checks::SourceChecks;
 use either::Either;
 use rustc_hash::FxHashMap;
 use same_file::is_same_file;
 use tracing::debug;
 
 use uv_cache_key::CanonicalUrl;
-use uv_distribution_types::{RequirementSource, ResolutionRecorder};
+use uv_distribution_types::{Dist, RequirementSource, ResolutionRecorder};
 use uv_git::GitResolver;
 use uv_normalize::PackageName;
 use uv_pep508::VerbatimUrl;
@@ -23,8 +25,10 @@ use crate::{DependencyMode, Manifest, ResolveError, ResolverEnvironment};
 ///
 /// Workspace member sources are validated here. Other source conflicts are checked within each
 /// fork by [`crate::fork_urls::ForkUrls`].
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Urls {
+    pub(super) checks: SourceChecks,
+    git: GitResolver,
     recorder: Option<ResolutionRecorder>,
     /// URL requirements in overrides. An override URL replaces all requirements and constraints
     /// URLs. There can be multiple URLs for the same package as long as they are in different
@@ -84,10 +88,9 @@ impl Urls {
             }
 
             let package_urls = regular.entry(requirement.name.clone()).or_default();
-            if let Some(package_url) = package_urls
-                .iter_mut()
-                .find(|package_url| same_resource(&package_url.parsed_url, &url.parsed_url, git))
-            {
+            if let Some(package_url) = package_urls.iter_mut().find(|package_url| {
+                same_resource(&package_url.parsed_url, &url.parsed_url, git, || {})
+            }) {
                 // Allow editables to override non-editables.
                 let previous_editable = package_url.is_editable();
                 // The last specified URL spelling wins.
@@ -117,7 +120,7 @@ impl Urls {
             // Retain the user's path spelling without changing the member's source identity.
             if let Some(regular_url) = regular.get(name).and_then(|urls| {
                 urls.iter().find(|regular_url| {
-                    same_resource(&regular_url.parsed_url, &url.parsed_url, git)
+                    same_resource(&regular_url.parsed_url, &url.parsed_url, git, || {})
                 })
             }) {
                 url.verbatim = regular_url.verbatim.clone();
@@ -140,11 +143,38 @@ impl Urls {
         }
 
         Self {
+            git: git.clone(),
+            checks: SourceChecks::default(),
             recorder: manifest.recorder.clone(),
             overrides,
             regular,
             workspace_members,
         }
+    }
+
+    pub(super) fn dist(
+        &self,
+        name: &PackageName,
+        url: &VerbatimParsedUrl,
+    ) -> Result<Dist, ResolveError> {
+        self.build_dist(name.clone(), url.clone())
+    }
+
+    pub(super) fn precise_dist(
+        &self,
+        name: &PackageName,
+        url: &VerbatimParsedUrl,
+    ) -> Result<Dist, ResolveError> {
+        self.build_dist(name.clone(), url_to_precise(url.clone(), &self.git))
+    }
+
+    fn build_dist(&self, name: PackageName, url: VerbatimParsedUrl) -> Result<Dist, ResolveError> {
+        if !matches!(&url.parsed_url,ParsedUrl::Directory(d) if d.install_path.is_absolute()) {
+            self.checks.discard();
+        }
+        Ok(Dist::from_url_with_directory_check(name, url, |dir| {
+            self.checks.ensure_exists(dir)
+        })?)
     }
 
     /// Return an iterator over the allowed URLs for the given package.
@@ -162,7 +192,6 @@ impl Urls {
         env: &'a ResolverEnvironment,
         name: &'a PackageName,
         url: Option<&'a VerbatimParsedUrl>,
-        git: &'a GitResolver,
     ) -> Result<impl Iterator<Item = &'a VerbatimParsedUrl>, ResolveError> {
         if let Some(recorder) = &self.recorder {
             recorder.source_policy(name);
@@ -174,7 +203,12 @@ impl Urls {
                 .copied()
                 .chain(url.filter(|_| overrides.is_empty()))
             {
-                if !same_resource(&member_url.parsed_url, &requirement_url.parsed_url, git) {
+                if !same_resource(
+                    &member_url.parsed_url,
+                    &requirement_url.parsed_url,
+                    &self.git,
+                    || self.checks.discard(),
+                ) {
                     let mut urls = vec![
                         member_url.parsed_url.clone(),
                         requirement_url.parsed_url.clone(),
@@ -193,8 +227,7 @@ impl Urls {
                 self.overrides.get(name, env).into_iter(),
             )))
         } else if let Some(url) = url {
-            let url =
-                self.canonicalize_allowed_url(env, name, git, &url.verbatim, &url.parsed_url)?;
+            let url = self.canonicalize_allowed_url(env, name, &url.verbatim, &url.parsed_url)?;
             Ok(Either::Left(Either::Right(std::iter::once(url))))
         } else {
             Ok(Either::Right(std::iter::empty()))
@@ -224,7 +257,6 @@ impl Urls {
         &'a self,
         env: &ResolverEnvironment,
         package_name: &'a PackageName,
-        git: &'a GitResolver,
         verbatim_url: &'a VerbatimUrl,
         parsed_url: &'a ParsedUrl,
     ) -> Result<&'a VerbatimParsedUrl, ResolveError> {
@@ -237,7 +269,11 @@ impl Urls {
 
         let matching_urls: Vec<_> = expected
             .iter()
-            .filter(|requirement| same_resource(&requirement.parsed_url, parsed_url, git))
+            .filter(|requirement| {
+                same_resource(&requirement.parsed_url, parsed_url, &self.git, || {
+                    self.checks.discard();
+                })
+            })
             .collect();
 
         let [allowed_url] = matching_urls.as_slice() else {
@@ -258,7 +294,7 @@ impl Urls {
 }
 
 /// Returns `true` if the [`ParsedUrl`] instances point to the same resource.
-fn same_resource(a: &ParsedUrl, b: &ParsedUrl, git: &GitResolver) -> bool {
+fn same_resource(a: &ParsedUrl, b: &ParsedUrl, git: &GitResolver, live: impl FnOnce()) -> bool {
     match (a, b) {
         (ParsedUrl::Archive(a), ParsedUrl::Archive(b)) => {
             a.subdirectory.as_deref().map(uv_fs::normalize_path)
@@ -268,20 +304,28 @@ fn same_resource(a: &ParsedUrl, b: &ParsedUrl, git: &GitResolver) -> bool {
         (ParsedUrl::GitDirectory(a), ParsedUrl::GitDirectory(b)) => {
             a.subdirectory.as_deref().map(uv_fs::normalize_path)
                 == b.subdirectory.as_deref().map(uv_fs::normalize_path)
-                && git.same_ref(&a.url, &b.url)
+                && {
+                    live();
+                    git.same_ref(&a.url, &b.url)
+                }
         }
         (ParsedUrl::GitPath(a), ParsedUrl::GitPath(b)) => {
-            uv_fs::normalize_path(&a.install_path) == uv_fs::normalize_path(&b.install_path)
-                && git.same_ref(&a.url, &b.url)
+            uv_fs::normalize_path(&a.install_path) == uv_fs::normalize_path(&b.install_path) && {
+                live();
+                git.same_ref(&a.url, &b.url)
+            }
         }
         (ParsedUrl::Path(a), ParsedUrl::Path(b)) => {
-            a.install_path == b.install_path
-                || is_same_file(&a.install_path, &b.install_path).unwrap_or(false)
+            a.install_path == b.install_path || {
+                live();
+                is_same_file(&a.install_path, &b.install_path).unwrap_or(false)
+            }
         }
         (ParsedUrl::Directory(a), ParsedUrl::Directory(b)) => {
-            (a.install_path == b.install_path
-                || is_same_file(&a.install_path, &b.install_path).unwrap_or(false))
-                && a.editable.is_none_or(|a| b.editable.is_none_or(|b| a == b))
+            (a.install_path == b.install_path || {
+                live();
+                is_same_file(&a.install_path, &b.install_path).unwrap_or(false)
+            }) && a.editable.is_none_or(|a| b.editable.is_none_or(|b| a == b))
         }
         _ => false,
     }
