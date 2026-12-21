@@ -53,7 +53,7 @@ use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::manifest::Manifest;
 use crate::pins::FilePins;
-use crate::preferences::Preferences;
+use crate::preferences::{PackagePreferences, Preferences};
 use crate::prioritized_distribution::{
     CompatibleDist, IncompatibleDist, IncompatibleSource, IncompatibleWheel, PrioritizedDist,
     PythonRequirementKind, RegistryVariantsJson, implied_markers,
@@ -491,6 +491,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 &self.urls,
                                 &self.indexes,
                                 &state.python_requirement,
+                                &preferences,
+                                &state.env,
                                 requests,
                             )?;
                         }
@@ -1137,6 +1139,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         urls: &Urls,
         indexes: &Indexes,
         python_requirement: &PythonRequirement,
+        preferences: &Preferences,
+        env: &ResolverEnvironment,
         requests: &MetadataRequests,
     ) -> Result<(), ResolveError> {
         // Iterate over the potential packages, and fetch file metadata for any of them. These
@@ -1165,7 +1169,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 continue;
             }
             pre_visited.insert(id, range.clone());
-            requests.prefetch(name, range, python_requirement)?;
+            requests.prefetch(
+                name,
+                range,
+                python_requirement,
+                preferences.snapshot(name),
+                env,
+            )?;
         }
         Ok(())
     }
@@ -1452,7 +1462,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             name,
             range,
             version_maps,
-            preferences,
+            preferences.get(name),
             &self.installed_packages,
             &self.exclusions,
             index,
@@ -1786,7 +1796,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             name,
             &range,
             version_maps,
-            preferences,
+            preferences.get(name),
             &self.installed_packages,
             &self.exclusions,
             index,
@@ -2543,7 +2553,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             }
 
             // Pre-fetch the package and distribution metadata.
-            Request::Prefetch(package_name, range, python_requirement) => {
+            Request::Prefetch(package_name, range, python_requirement, preferences, env) => {
                 // Wait for the package metadata to become available.
                 let versions_response = self
                     .index
@@ -2579,16 +2589,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     }
                 };
 
-                // We don't have access to the fork state when prefetching.
-                let env = ResolverEnvironment::universal(vec![]);
-
                 // Try to find a compatible version. If there aren't any compatible versions,
                 // short-circuit.
                 let candidate = self.selector.select(
                     &package_name,
                     &range,
                     version_map,
-                    &self.preferences,
+                    preferences.as_deref(),
                     &self.installed_packages,
                     &self.exclusions,
                     None,
@@ -2674,15 +2681,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                 // Emit a request to fetch the metadata for this version.
                 let dist = dist.for_resolution();
-                let id = dist.distribution_id();
-                let registered = match dist {
-                    ResolvedDistRef::InstallableRegistrySourceDist { .. } => prefetch
-                        .expect("scheduled prefetch")
-                        .register_source(&self.index, id),
-                    ResolvedDistRef::InstallableRegistryBuiltDist { .. }
-                    | ResolvedDistRef::Installed { .. } => self.index.distributions().register(id),
-                };
-                if registered {
+                // A later range can supersede a guess while the index request is pending.
+                // Leave the archive unregistered so a solver decision can still fetch it.
+                if matches!(dist, ResolvedDistRef::InstallableRegistrySourceDist { .. })
+                    && prefetch.is_some_and(|prefetch| prefetch.is_superseded())
+                {
+                    return Ok(None);
+                }
+                if self.index.distributions().register(dist.distribution_id()) {
                     let dist = dist.to_owned();
                     if &package_name != dist.name() {
                         return Err(ResolveError::MismatchedPackageName {
@@ -3688,7 +3694,6 @@ fn widen_to_gap(version: &Version, known_versions: Option<&[Version]>) -> Range<
 
 /// Fetch the metadata for an item
 #[derive(Debug)]
-#[expect(clippy::large_enum_variant)]
 pub(crate) enum Request {
     /// A request to fetch the metadata for a package.
     Package(PackageName, Option<IndexMetadata>),
@@ -3704,7 +3709,13 @@ pub(crate) enum Request {
         response: oneshot::Sender<Option<ParsedVariantsJsonResponse>>,
     },
     /// A request to pre-fetch the metadata for a package and the best-guess distribution.
-    Prefetch(PackageName, Range<Version>, PythonRequirement),
+    Prefetch(
+        PackageName,
+        Range<Version>,
+        PythonRequirement,
+        Option<Arc<PackagePreferences>>,
+        ResolverEnvironment,
+    ),
 }
 
 impl<'a> From<ResolvedDistRef<'a>> for Request {
@@ -3762,7 +3773,7 @@ impl Display for Request {
             Self::WheelVariant { wheel, .. } => {
                 write!(f, "Variant metadata `{}`", wheel.wheel_filename())
             }
-            Self::Prefetch(package_name, range, _) => {
+            Self::Prefetch(package_name, range, ..) => {
                 write!(f, "Prefetch {package_name} {range}")
             }
         }
