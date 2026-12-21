@@ -48,7 +48,7 @@ Seven focused debug-profile integration tests passed after the fix. They cover t
 
 A maintainer noted in astral-sh/uv#24129 that Python's package name and version do not establish whether a local path contains the same project published on PyPI. The current lookup can surface relevant advisories for a local copy of a PyPI release. Excluding all direct local paths avoids the reproduced false positive and could also suppress a relevant advisory for such a copy. The recorded validation covers the unrelated namesake and transitive registry dependencies. Advisory coverage for local copies of public releases remains unverified, and the discussion leaves the desired behavior open.
 
-The maintainer pointed to using distinct internal package names as a way to avoid collisions where renaming is feasible.
+The maintainer pointed to using distinct internal package names as a way to avoid collisions where renaming is feasible. The reporter pointed out that an unrelated project can later register the same name on PyPI. The internal dependency can then trigger the same false positive if a public advisory matches its name and version.
 
 ## Related
 
