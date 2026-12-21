@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, hash_map::Entry};
 
 use petgraph::{
     Directed, Direction,
-    graph::{Graph, NodeIndex},
+    graph::{EdgeIndex, Graph, NodeIndex},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -77,7 +77,11 @@ impl<'a> ResolutionGraphBuilder<'a> {
     }
 
     /// Consume a completed fork, retaining artifacts and metadata only for new nodes.
-    pub(crate) fn push(&mut self, resolution: Resolution<'_>) -> Result<(), ResolveError> {
+    pub(crate) fn push(
+        &mut self,
+        resolution: Resolution<'_>,
+        mut capture: Option<&mut Vec<EdgeIndex>>,
+    ) -> Result<(), ResolveError> {
         if self.fork_markers.is_empty() {
             self.graph.reserve_nodes(resolution.nodes.len());
             self.graph.reserve_edges(resolution.edges.len());
@@ -136,14 +140,33 @@ impl<'a> ResolutionGraphBuilder<'a> {
             let to_index = node_indices[edge.to.0];
             // Local indices can denote different packages in different forks. Deduplicate only
             // after translating both endpoints into the merged graph.
-            if !seen.insert((from_index, to_index, edge.marker)) {
+            // When recording a fork, keep one graph ID per input edge.
+            // Adding a duplicate marker to the same edge is idempotent.
+            if capture.is_none() && !seen.insert((from_index, to_index, edge.marker)) {
                 // Insert each edge only once.
                 continue;
             }
 
-            add_edge(&mut self.graph, from_index, to_index, &edge, marker);
+            let id = add_edge(&mut self.graph, from_index, to_index, &edge, marker);
+            if let Some(indices) = &mut capture {
+                indices.push(id);
+            }
         }
         Ok(())
+    }
+
+    /// Include previously merged edges in another solved fork.
+    pub(crate) fn extend(
+        &mut self,
+        scope: UniversalMarker,
+        edges: impl Iterator<Item = (EdgeIndex, uv_pep508::MarkerTree)>,
+    ) {
+        self.fork_markers.push(scope);
+        for (id, condition) in edges {
+            let mut marker = UniversalMarker::new(condition, ConflictMarker::TRUE);
+            marker.and(scope);
+            self.graph[id].or(marker);
+        }
     }
 
     /// Apply global reachability and conflict simplification after every fork has completed.
@@ -258,22 +281,20 @@ fn add_edge(
     to_index: NodeIndex,
     edge: &ResolutionDependencyEdge,
     marker: UniversalMarker,
-) {
+) -> EdgeIndex {
     let edge_marker = {
         let mut edge_marker = edge.universal_marker();
         edge_marker.and(marker);
         edge_marker
     };
 
-    if let Some(weight) = graph
-        .find_edge(from_index, to_index)
-        .and_then(|edge| graph.edge_weight_mut(edge))
-    {
+    if let Some(index) = graph.find_edge(from_index, to_index) {
         // If either the existing marker or new marker is `true`, then the dependency is
         // included unconditionally, and so the combined marker is `true`.
-        weight.or(edge_marker);
+        graph[index].or(edge_marker);
+        index
     } else {
-        graph.update_edge(from_index, to_index, edge_marker);
+        graph.update_edge(from_index, to_index, edge_marker)
     }
 }
 

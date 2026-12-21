@@ -1,3 +1,4 @@
+use crate::preferences::PreferenceSource;
 use std::borrow::Cow;
 
 use rustc_hash::FxHashMap;
@@ -124,4 +125,22 @@ pub(crate) enum PrereleaseSelection {
     /// Prefer stable candidates, falling back to pre-releases only after stable candidates are
     /// exhausted.
     PreferStable,
+}
+
+impl PrereleaseSelection {
+    /// Whether a preferred pre-release is eligible before considering other available versions.
+    pub(crate) fn allows_preference(self, source: PreferenceSource) -> bool {
+        match self {
+            Self::Allow => true,
+            Self::Disallow => false,
+            // If the pre-release was provided via an existing file, rather than from the
+            // current solve, accept it unless pre-releases are completely banned.
+            Self::PreferStable => match source {
+                PreferenceSource::Resolver => false,
+                PreferenceSource::Lock
+                | PreferenceSource::Environment
+                | PreferenceSource::RequirementsTxt => true,
+            },
+        }
+    }
 }

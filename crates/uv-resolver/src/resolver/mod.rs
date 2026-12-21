@@ -105,6 +105,7 @@ mod batch_prefetch;
 mod derivation;
 mod environment;
 mod fork_map;
+mod group_reuse;
 mod index;
 mod indexes;
 mod package_source;
@@ -442,8 +443,33 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut solved = group_reuse::SolvedReleases::new(self.as_ref());
         'FORK: while let Some(fork) = forked_states.pop() {
+            let root = match &fork.action {
+                ForkAction::Dependencies { version, .. }
+                    if solved.is_some() && fork.state.next == fork.state.pubgrub.root_package =>
+                {
+                    Some(version.clone())
+                }
+                _ => None,
+            };
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
+            if let (Some(v), Some(c)) = (&root, &mut solved)
+                && c.reuse(
+                    &state,
+                    v,
+                    self.selector.prerelease_strategy(),
+                    &preferences,
+                    &mut resolutions,
+                )
+                .is_some()
+            {
+                incompatibility_arena = state.pubgrub.take_incompatibility_arena();
+                if let Some(next) = forked_states.last() {
+                    incompatibility_arena.rewind_to(&next.state.pubgrub);
+                }
+                continue;
+            }
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
                 debug!("Solving {split} (requires-python: {requires_python:?})");
@@ -523,7 +549,12 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
-                            let (resolution, mut arena) = state.into_resolution();
+                            let mut recording = solved
+                                .as_mut()
+                                .filter(|_| root.is_some() && !forked_states.is_empty())
+                                .and_then(|c| c.certify(self.as_ref(), &state));
+                            let (resolution, mut arena) =
+                                state.into_resolution(recording.as_deref_mut());
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);
                             } else {
@@ -569,7 +600,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 );
                             }
                             resolution.trace_resolution();
-                            resolutions.push(resolution)?;
+                            resolutions.push(
+                                resolution,
+                                recording.as_deref_mut().map(|w| &mut w.merged),
+                            )?;
+                            if let (Some(c), Some(w)) = (&mut solved, recording) {
+                                c.save(w);
+                            }
+
                             continue 'FORK;
                         };
                         trace!(
@@ -3456,6 +3494,7 @@ impl<'index> ForkState<'index> {
 
     fn into_resolution(
         mut self,
+        mut recording: Option<&mut group_reuse::Recording>,
     ) -> (
         Resolution<'index>,
         IncompatibilityArena<UvDependencyProvider>,
@@ -3583,6 +3622,9 @@ impl<'index> ForkState<'index> {
                     | PubGrubPackageInner::System(_) => continue,
                 };
                 let (url, index) = self.source(name, dependency_version);
+                if let Some(w) = recording.as_deref_mut() {
+                    w.edge(*package, dependency.dependency, marker, false);
+                }
                 edges.push(ResolutionDependencyEdge {
                     from,
                     to: node_indices[&(name, &kind, url, index, dependency_version)],
@@ -3592,6 +3634,9 @@ impl<'index> ForkState<'index> {
                 // An extra proxy requires both the extra and its base package. A group proxy
                 // only requires the group itself.
                 if let PubGrubPackageInner::Extra { .. } = &**dependency_package {
+                    if let Some(w) = recording.as_deref_mut() {
+                        w.edge(*package, dependency.dependency, marker, true);
+                    }
                     edges.push(ResolutionDependencyEdge {
                         from,
                         to: node_indices

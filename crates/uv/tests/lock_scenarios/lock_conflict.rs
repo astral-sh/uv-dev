@@ -12145,3 +12145,188 @@ fn conflicting_extras_reuse_pin_from_same_index() -> Result<()> {
 
     Ok(())
 }
+
+/// Two independent group selections jointly determine the engine version.
+/// A third selection varies independently, so a solved release may apply to
+/// several forks. Each still needs the dependencies of that release's extra.
+#[test]
+fn intersect_group_requirements_before_reusing_releases() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.engine.versions]
+        "1".extras.test = ["metrics==1"]
+        "2".extras.test = ["metrics==2"]
+        "3".extras.test = ["metrics==3"]
+        "4".extras.test = ["metrics==4"]
+
+        [packages.metrics.versions]
+        "1" = {}
+        "2" = {}
+        "3" = {}
+        "4" = {}
+
+        [packages.loglib.versions]
+        "1" = {}
+        "2" = {}
+    "#})?;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "app"
+        version = "0.1.0"
+        requires-python = "==3.12.*"
+        dependencies = ["engine[test]"]
+
+        [dependency-groups]
+        low = ["engine<3"]
+        high = ["engine>=3"]
+        odd = ["engine!=2,!=4"]
+        even = ["engine!=1,!=3"]
+        log1 = ["loglib==1"]
+        log2 = ["loglib==2"]
+
+        [tool.uv]
+        conflicts = [
+            [{ group = "low" }, { group = "high" }],
+            [{ group = "odd" }, { group = "even" }],
+            [{ group = "log1" }, { group = "log2" }],
+        ]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 11 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--upgrade-package").arg("metrics")
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 11 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.export()
+        .arg("--frozen")
+        .arg("--no-emit-project")
+        .arg("--no-header")
+        .arg("--no-hashes")
+        .arg("--no-annotate")
+        .arg("--group").arg("low")
+        .arg("--group").arg("even")
+        .arg("--group").arg("log1"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    engine==2
+    loglib==1
+    metrics==2
+    ");
+
+    uv_snapshot!(context.filters(), context.export()
+        .arg("--frozen")
+        .arg("--no-emit-project")
+        .arg("--no-header")
+        .arg("--no-hashes")
+        .arg("--no-annotate")
+        .arg("--group").arg("high")
+        .arg("--group").arg("odd")
+        .arg("--group").arg("log1"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    engine==3
+    loglib==1
+    metrics==3
+    ");
+
+    Ok(())
+}
+
+/// Dropping the "anchor" group broadens a marked requirement on widget.
+/// Trying widget 2 there introduces a split at Python 3.13, even in an
+/// environment that eventually selects widget 1. Keep that split so the
+/// next resolve sees the same environments.
+#[test]
+fn retain_python_split_when_group_bound_is_removed() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.task.versions]
+        "1" = {}
+        "2" = {}
+
+        [packages.widget.versions]
+        "0.9" = {}
+        "1".requires = ["widget>=1 ; sys_platform == 'linux'"]
+        "2".requires_python = ">=3.13"
+    "#})?;
+    let index = server.index_url();
+    let manifest = context.temp_dir.child("pyproject.toml");
+    manifest.write_str(indoc! {r#"
+        [project]
+        name = "app"
+        version = "1.0"
+        requires-python = ">=3.12"
+        dependencies = ["task==1"]
+
+        [dependency-groups]
+        portable = ["widget==0.9"]
+        native = ["widget==2 ; python_version >= '3.13'"]
+
+        [tool.uv]
+        conflicts = [[{ group = "portable" }, { group = "native" }]]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(&index), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    manifest.write_str(indoc! {r#"
+        [project]
+        name = "app"
+        version = "1.0"
+        requires-python = ">=3.12"
+        dependencies = ["task>=1"]
+
+        [dependency-groups]
+        anchor = ["widget==1 ; sys_platform == 'linux'"]
+        free = ["task"]
+        portable = ["widget==1"]
+        native = ["widget==2 ; python_version >= '3.13'"]
+
+        [tool.uv]
+        conflicts = [
+            [{ group = "portable" }, { group = "native" }],
+            [{ group = "anchor" }, { group = "free" }],
+            [{ group = "anchor" }, { group = "native" }],
+        ]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--upgrade-package").arg("task")
+        .arg("--default-index").arg(&index), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    Updated task v1 -> v2
+    Updated widget v0.9, v2 -> v1, v2
+    ");
+
+    // The first refresh orders the newly split environments.
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--refresh").arg("--default-index").arg(&index), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--check").arg("--refresh").arg("--default-index").arg(&index), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    Ok(())
+}
