@@ -40460,6 +40460,41 @@ fn lock_no_build_non_workspace_dynamic_metadata() -> Result<()> {
     Ok(())
 }
 
+/// The package-specific wheel restriction overrides the global ban on source builds.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_no_binary_package_overrides_no_build() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["a"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-build")
+        .arg("--no-binary-package")
+        .arg("a"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
+             And because your project depends on a, we can conclude that your project's requirements are unsatisfiable.
+
+    hint: A source distribution is required for `a` because using pre-built wheels is disabled for this package (e.g., by `--no-binary-package a`)
+    ");
+
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_no_build_first_party_build_dependency() -> Result<()> {
@@ -40502,7 +40537,7 @@ fn lock_no_build_first_party_build_dependency() -> Result<()> {
       cause: No solution found when resolving: `basic-package==0.1.0`
       cause: Because basic-package==0.1.0 has no usable wheels and you require basic-package==0.1.0, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `basic-package` because building from source is disabled for all packages (i.e., with `--no-build`)
+    hint: Wheels are required for `basic-package` because building from source is disabled for all packages (e.g., by `--no-build`)
     ");
 
     Ok(())

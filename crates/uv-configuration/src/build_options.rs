@@ -13,11 +13,27 @@ pub enum BuildOutput {
     Quiet,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct BuildOptions {
     no_binary: NoBinary,
     no_build: NoBuild,
+    /// Use the `uv pip` spelling of build options in diagnostics, including nested builds.
+    #[serde(skip)]
+    pip: bool,
+}
+
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "Only include the effective policy in `--show-settings`, regardless of command"
+)]
+impl std::fmt::Debug for BuildOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BuildOptions")
+            .field("no_binary", &self.no_binary)
+            .field("no_build", &self.no_build)
+            .finish()
+    }
 }
 
 impl BuildOptions {
@@ -25,7 +41,20 @@ impl BuildOptions {
         Self {
             no_binary,
             no_build,
+            pip: false,
         }
+    }
+
+    pub fn from_pip(no_binary: NoBinary, no_build: NoBuild) -> Self {
+        Self {
+            no_binary,
+            no_build,
+            pip: true,
+        }
+    }
+
+    pub fn is_pip(&self) -> bool {
+        self.pip
     }
 
     #[must_use]
@@ -33,6 +62,7 @@ impl BuildOptions {
         Self {
             no_binary: self.no_binary.combine(no_binary),
             no_build: self.no_build.combine(no_build),
+            ..self
         }
     }
 
