@@ -115,6 +115,7 @@ mod requirements;
 mod resolution;
 mod system;
 mod urls;
+mod workspace_forks;
 
 /// The number of conflicts a package may accumulate before we re-prioritize and backtrack.
 const CONFLICT_THRESHOLD: usize = 5;
@@ -433,6 +434,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 action: ForkAction::Initial,
             })
             .collect();
+        let mut workspace_forks =
+            workspace_forks::WorkspaceForks::new(self.as_ref(), forked_states.len());
         let mut resolutions = ResolutionGraphBuilder::new(
             self.project.as_ref(),
             &self.workspace_members,
@@ -443,12 +446,16 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         );
 
         'FORK: while let Some(fork) = forked_states.pop() {
+            let initial = matches!(&fork.action, ForkAction::Initial);
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
                 debug!("Solving {split} (requires-python: {requires_python:?})");
             }
             let start = Instant::now();
+            if let Some(plan) = &mut workspace_forks {
+                plan.begin(&mut state, initial, forked_states.last());
+            }
             loop {
                 let continuation = mem::take(&mut state.continuation);
                 let (highest_priority_pkg, initial_version) = match continuation {
@@ -472,6 +479,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             Ok(conflicts) => {
                                 for (affected, incompatibility) in conflicts {
+                                    if let Some(plan) = &mut workspace_forks {
+                                        plan.disable(&mut state.env);
+                                    }
                                     // Conflict tracking: If there was a conflict, track affected and
                                     // culprit for all root cause incompatibilities
                                     state.record_conflict(affected, None, &incompatibility);
@@ -588,6 +598,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     }
                 };
 
+                if let Some(plan) = &mut workspace_forks {
+                    plan.picked(&mut state, highest_priority_pkg, &mut forked_states);
+                }
                 state.next = highest_priority_pkg;
 
                 // TODO(charlie): Remove as many usages of `next_package` as we can.
@@ -669,6 +682,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         if let PubGrubPackageInner::Package { name, .. } = &**next_package {
                             // Check if the decision was due to the package being unavailable
                             if let Some(reason) = self.unavailable_packages.pin().get(name) {
+                                if let Some(plan) = &mut workspace_forks {
+                                    plan.disable(&mut state.env);
+                                }
                                 state.pubgrub.add_unavailable(
                                     next_id,
                                     range.clone(),
@@ -678,6 +694,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                         }
 
+                        if let Some(plan) = &mut workspace_forks {
+                            plan.disable(&mut state.env);
+                        }
                         state.pubgrub.add_no_versions(next_id, range.clone());
                         continue;
                     };
@@ -758,6 +777,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             &self.index,
                             &self.installed_packages,
                         );
+                        if let Some(plan) = &mut workspace_forks {
+                            plan.disable(&mut state.env);
+                        }
                         state.pubgrub.add_unavailable(
                             next_id,
                             versions,
@@ -903,6 +925,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             &self.index,
                             &self.installed_packages,
                         );
+                        if let Some(plan) = &mut workspace_forks {
+                            plan.disable(&mut state.env);
+                        }
                         state.pubgrub.add_unavailable(
                             next_id,
                             versions,
@@ -988,6 +1013,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             .restore_incompatibility_arena(incompatibility_arena);
         match pending.action {
             ForkAction::Initial => Ok(state),
+            ForkAction::AfterWorkspace(plan) => plan.resume(state),
             ForkAction::Version(fork) => {
                 let continuation = match fork.version {
                     Some(version) => ForkContinuation::UseVersion {
@@ -2968,6 +2994,7 @@ struct PendingFork<'index> {
 }
 
 enum ForkAction {
+    AfterWorkspace(workspace_forks::AfterWorkspace),
     Initial,
     Dependencies { fork: Fork, version: Version },
     Version(VersionFork),

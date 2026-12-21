@@ -11,9 +11,12 @@ use uv_pypi_types::{
     ConflictItem, ConflictItemRef, ConflictKind, ConflictKindRef, ResolverMarkerEnvironment,
 };
 
+use self::markers::{ForkMarkers, MarkerTests};
 use crate::resolver::ForkState;
 use crate::universal_marker::{ConflictMarker, UniversalMarker};
 use crate::{PythonRequirement, ResolveError};
+
+mod markers;
 
 /// Represents one or more marker environments for a resolution.
 ///
@@ -100,7 +103,7 @@ enum Kind {
         /// expression matches all marker environments.
         initial_forks: Arc<[MarkerTree]>,
         /// The markers associated with this resolver fork.
-        markers: MarkerTree,
+        markers: ForkMarkers,
         /// Conflicting group inclusions.
         ///
         /// Inclusions are checked in `included_by_group` only when
@@ -156,7 +159,7 @@ impl ResolverEnvironment {
     pub fn universal(initial_forks: Vec<MarkerTree>) -> Self {
         let kind = Kind::Universal {
             initial_forks: initial_forks.into(),
-            markers: MarkerTree::TRUE,
+            markers: MarkerTree::TRUE.into(),
             include: Arc::new(crate::FxHashbrownSet::default()),
             exclude: Arc::new(crate::FxHashbrownSet::default()),
         };
@@ -199,7 +202,7 @@ impl ResolverEnvironment {
     pub(crate) fn included_by_marker(&self, marker: MarkerTree) -> bool {
         match self.kind {
             Kind::Specific { .. } => true,
-            Kind::Universal { ref markers, .. } => !markers.is_disjoint(marker),
+            Kind::Universal { ref markers, .. } => markers.intersects(marker),
         }
     }
 
@@ -243,20 +246,20 @@ impl ResolverEnvironment {
     /// resolver environment's marker, if it's constrained.
     pub(crate) fn requires_python(&self) -> Option<RequiresPythonRange> {
         let Kind::Universal {
-            markers: pep508_marker,
+            markers: ref pep508_marker,
             ..
         } = self.kind
         else {
             return None;
         };
-        crate::marker::requires_python(pep508_marker)
+        crate::marker::requires_python(pep508_marker.region())
     }
 
     /// For a universal resolution, return the markers of the current fork.
     pub(crate) fn fork_markers(&self) -> Option<MarkerTree> {
         match self.kind {
             Kind::Specific { .. } => None,
-            Kind::Universal { markers, .. } => Some(markers),
+            Kind::Universal { ref markers, .. } => Some(markers.region()),
         }
     }
 
@@ -282,8 +285,7 @@ impl ResolverEnvironment {
                 ref include,
                 ref exclude,
             } => {
-                let mut markers = *lhs;
-                markers = markers.and(rhs);
+                let markers = lhs.region().and(rhs).into();
                 let kind = Kind::Universal {
                     initial_forks: Arc::clone(initial_forks),
                     markers,
@@ -348,7 +350,7 @@ impl ResolverEnvironment {
                 }
                 let kind = Kind::Universal {
                     initial_forks: Arc::clone(initial_forks),
-                    markers: *markers,
+                    markers: markers.clone(),
                     include: Arc::new(include),
                     exclude: Arc::new(exclude),
                 };
@@ -451,12 +453,12 @@ impl ResolverEnvironment {
                     )
                 };
 
-                if markers.is_true() && include.is_empty() && exclude.is_empty() {
+                if !markers.show_split() && include.is_empty() && exclude.is_empty() {
                     return None;
                 }
 
                 let mut descriptors = Vec::new();
-                if !markers.is_true() {
+                if markers.show_split() {
                     descriptors.push(format!("markers: {markers:?}"));
                 }
                 if !include.is_empty() {
@@ -489,6 +491,24 @@ impl ResolverEnvironment {
         }
     }
 
+    pub(super) fn same_groups(&self, other: &Self) -> bool {
+        matches!((&self.kind,&other.kind),
+            (Kind::Universal{include:a,exclude:b,..},Kind::Universal{include:c,exclude:d,..}) if a==c && b==d)
+    }
+
+    pub(super) fn record_marker_tests(&mut self, enabled: bool) {
+        if let Kind::Universal { markers, .. } = &mut self.kind {
+            markers.record(enabled);
+        }
+    }
+
+    pub(super) fn finish_marker_tests(&mut self) -> Option<MarkerTests> {
+        match &mut self.kind {
+            Kind::Universal { markers, .. } => markers.finish(),
+            Kind::Specific { .. } => None,
+        }
+    }
+
     /// Creates a universal marker expression corresponding to the fork that is
     /// represented by this resolver environment. A universal marker includes
     /// not just the standard PEP 508 marker, but also a marker based on
@@ -512,7 +532,7 @@ impl ResolverEnvironment {
                 for item in include.iter() {
                     conflict_marker = conflict_marker.and(ConflictMarker::from_conflict_item(item));
                 }
-                Some(UniversalMarker::new(*markers, conflict_marker))
+                Some(UniversalMarker::new(markers.region(), conflict_marker))
             }
         }
     }
@@ -526,7 +546,7 @@ impl std::fmt::Display for ResolverEnvironment {
         match self.kind {
             Kind::Specific { .. } => write!(f, "marker environment"),
             Kind::Universal { ref markers, .. } => {
-                if markers.is_true() {
+                if !markers.show_split() {
                     write!(f, "all marker environments")
                 } else {
                     write!(f, "split `{markers:?}`")
@@ -570,10 +590,10 @@ pub(crate) fn fork_version_by_python_requirement(
     };
 
     let mut envs = vec![];
-    if !env_marker.is_disjoint(lower.to_marker_tree()) {
+    if env_marker.intersects(lower.to_marker_tree()) {
         envs.push(env.narrow_environment(lower.to_marker_tree()));
     }
-    if !env_marker.is_disjoint(upper.to_marker_tree()) {
+    if env_marker.intersects(upper.to_marker_tree()) {
         envs.push(env.narrow_environment(upper.to_marker_tree()));
     }
     debug_assert!(!envs.is_empty(), "at least one fork should be produced");
@@ -609,7 +629,7 @@ pub(crate) fn fork_by_marker(
     //
     //   python_version >= '3.10' and sys_platform == 'linux' and sys_platform == 'win32'
     let complement = marker.negate();
-    if env_marker.is_disjoint(marker) || env_marker.is_disjoint(complement) {
+    if !env_marker.intersects(marker) || !env_marker.intersects(complement) {
         return None;
     }
 
