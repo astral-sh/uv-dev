@@ -38,6 +38,13 @@ pub(crate) struct Urls {
 }
 
 impl Urls {
+    pub(super) fn only_project(&self, name: &PackageName) -> bool {
+        self.workspace_members.len() == 1
+            && self.workspace_members.contains_key(name)
+            && self.overrides.is_empty()
+            && self.regular.keys().all(|p| p == name)
+    }
+
     pub(crate) fn from_manifest(
         manifest: &Manifest,
         env: &ResolverEnvironment,

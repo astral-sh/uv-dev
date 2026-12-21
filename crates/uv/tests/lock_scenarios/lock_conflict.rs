@@ -12145,3 +12145,74 @@ fn conflicting_extras_reuse_pin_from_same_index() -> Result<()> {
 
     Ok(())
 }
+
+/// A targeted upgrade can change which conflict groups are independent.
+/// Both runner groups can use runner 2 with either codec. Downgrading
+/// one runner group introduces a codec requirement that crosses the two
+/// sets of conflicting groups.
+#[test]
+fn upgrade_with_independent_conflict_groups() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.codec.versions."1.0.0"]
+        [packages.codec.versions."2.0.0"]
+        [packages.runner.versions."1.0.0"]
+        requires = ["codec<2"]
+        [packages.runner.versions."2.0.0"]
+        "#,
+    )?;
+    let path = context.temp_dir.child("pyproject.toml");
+    let manifest = r#"
+        [project]
+        name = "project"
+        version = "1.0.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        codec-old = ["codec==1"]
+        codec-new = ["codec==2"]
+        runner-current = ["runner>=2"]
+        runner-compat = ["runner<=2"]
+
+        [tool.uv]
+        conflicts = [
+            [{ group = "codec-old" }, { group = "codec-new" }],
+            [{ group = "runner-current" }, { group = "runner-compat" }],
+        ]
+        "#;
+    path.write_str(manifest)?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url").arg(server.index_url())
+        .args(["--upgrade-package", "runner"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--frozen", "--group", "codec-new", "--group", "runner-compat"])
+        .args(["--no-header", "--no-annotate", "--no-hashes"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    codec==2.0.0
+    runner==2.0.0
+    ");
+
+    path.write_str(&manifest.replace("runner<=2", "runner==1"))?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url").arg(server.index_url())
+        .args(["--upgrade-package", "runner"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies for split (included: project[group:codec-new], project[group:runner-compat]; excluded: project[group:codec-old], project[group:runner-current])
+      cause: Because runner<=1.0.0 depends on codec<2 and project:runner-compat depends on runner==1, we can conclude that project:runner-compat depends on codec<2.
+             And because project:codec-new depends on codec==2, we can conclude that project:codec-new and project:runner-compat are incompatible.
+             And because your project requires project:codec-new and project:runner-compat, we can conclude that your project's requirements are unsatisfiable.
+    ");
+    Ok(())
+}
