@@ -147,6 +147,23 @@ impl Urls {
         }
     }
 
+    /// With one absolute directory source per name, a successful URL lookup
+    /// always yields the same canonical URL. Any changed alias that no longer
+    /// matches the source surfaces as an ordinary resolution error.
+    pub(super) fn has_unique_directories(&self) -> bool {
+        let absolute = |url: &VerbatimParsedUrl| {
+            matches!(
+                &url.parsed_url, ParsedUrl::Directory(dir) if dir.install_path.is_absolute()
+            )
+        };
+        self.overrides.is_empty()
+            && self.workspace_members.values().all(absolute)
+            && self.regular.iter().all(|(name, urls)| {
+                self.workspace_members.contains_key(name)
+                    || matches!(urls.as_slice(), [url] if absolute(url))
+            })
+    }
+
     /// Return an iterator over the allowed URLs for the given package.
     ///
     /// Workspace members always resolve to their directory source. Effective URL requirements,
