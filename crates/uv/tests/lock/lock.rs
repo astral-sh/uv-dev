@@ -8016,6 +8016,74 @@ fn lock_check_refresh_workspace_conflicts() -> Result<()> {
     Ok(())
 }
 
+/// Two packages share their preference on Windows. On the other platforms,
+/// each must keep its own pin, even when both of its versions are allowed.
+#[cfg(feature = "test-universal")]
+#[test]
+fn relock_preserves_partially_shared_marker_preferences() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.axis.versions]
+        "1" = { sdist = false }
+        "2" = { sdist = false }
+        "3" = { sdist = false }
+
+        [packages.east.versions]
+        "1" = { sdist = false }
+        "2" = { sdist = false }
+
+        [packages.west.versions]
+        "1" = { sdist = false }
+        "2" = { sdist = false }
+    "#})?;
+    let manifest = context.temp_dir.child("pyproject.toml");
+    // Keep all three partitions after relaxing the east and west requirements.
+    let write_project = |requirements: &str| {
+        manifest.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "axis==1 ; sys_platform == 'linux'",
+            "axis==2 ; sys_platform == 'win32'",
+            "axis==3 ; sys_platform != 'linux' and sys_platform != 'win32'",
+            {requirements}
+        ]
+    "#})
+    };
+    write_project(indoc! {r#"
+        "east==1 ; sys_platform == 'linux' or sys_platform == 'win32'",
+        "east==2 ; sys_platform != 'linux' and sys_platform != 'win32'",
+        "west==1 ; sys_platform != 'linux'",
+        "west==2 ; sys_platform == 'linux'",
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    ");
+
+    write_project("'east', 'west'")?;
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.export().args(["--frozen", "--no-header", "--no-hashes", "--no-annotate"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    axis==1 ; sys_platform == 'linux'
+    axis==2 ; sys_platform == 'win32'
+    axis==3 ; sys_platform != 'linux' and sys_platform != 'win32'
+    east==1 ; sys_platform == 'linux' or sys_platform == 'win32'
+    east==2 ; sys_platform != 'linux' and sys_platform != 'win32'
+    west==1 ; sys_platform != 'linux'
+    west==2 ; sys_platform == 'linux'
+    ");
+    Ok(())
+}
+
 /// Respect the locked version in an existing lockfile.
 #[cfg(feature = "test-universal")]
 #[test]

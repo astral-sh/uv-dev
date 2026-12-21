@@ -44,11 +44,11 @@ impl AllowedYanks {
         }
 
         // Allow yanks for any packages that are already pinned in the lockfile.
-        for (name, preferences) in manifest.preferences.iter() {
+        for (name, preferences) in manifest.preferences.versions() {
             allowed_yanks
                 .entry(name.clone())
                 .or_default()
-                .extend(preferences.map(|(.., version)| version.clone()));
+                .extend(preferences.cloned());
         }
 
         Self {
