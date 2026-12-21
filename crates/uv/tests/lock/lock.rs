@@ -17187,11 +17187,15 @@ fn targeted_upgrade_with_a_cutoff_conflict() -> Result<()> {
     context.lock().assert().success();
 
     pyproject.write_str(&project)?;
-    context
-        .lock()
-        .args(["--upgrade-package", "six"])
-        .assert()
-        .success();
+    uv_snapshot!(context.filters(), context.lock().args(["--upgrade-package", "six"]), @r"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolving despite existing lockfile: Exclude-newer override removed for package `h11`
+    Resolved 11 packages in [TIME]
+    Updated h11 v0.16.0 -> v0.14.0
+    Updated httpcore v1.0.9 -> v1.0.8
+    Updated six v1.16.0 -> v1.17.0
+    ");
     context
         .lock()
         .args(["--check", "--refresh"])
@@ -17207,6 +17211,70 @@ fn targeted_upgrade_with_a_cutoff_conflict() -> Result<()> {
     httpcore==1.0.8
     six==1.17.0
     ");
+    Ok(())
+}
+
+/// An extra can add a marker proxy for the package itself. Here the proxy
+/// considers h11 0.16, which dropped Python 3.7. Even the legacy fork splits.
+#[test]
+#[cfg(feature = "test-universal")]
+fn targeted_upgrade_keeps_self_dependency_split() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-05-01T00:00:00Z");
+    let project = indoc! {r#"
+        [project]
+        name = "example"
+        version = "1"
+        requires-python = ">=3.7"
+        dependencies = ["six>=1.16"]
+
+        [project.optional-dependencies]
+        legacy = ["h11[fast]==0.14.0"]
+        modern = ["h11==0.16.0; python_version >= '3.8'"]
+        old-sniffio = ["sniffio==1.3.0"]
+        new-sniffio = ["sniffio==1.3.1"]
+        old-idna = ["idna==3.6"]
+        new-idna = ["idna==3.7"]
+        old-colorama = ["colorama==0.4.5"]
+        new-colorama = ["colorama==0.4.6"]
+
+        [tool.uv]
+        conflicts = [
+            [{extra = "legacy"}, {extra = "modern"}],
+            [{extra = "old-sniffio"}, {extra = "new-sniffio"}],
+            [{extra = "old-idna"}, {extra = "new-idna"}],
+            [{extra = "old-colorama"}, {extra = "new-colorama"}],
+        ]
+
+        [[tool.uv.dependency-metadata]]
+        name = "h11"
+        version = "0.14.0"
+        requires-python = ">=3.7"
+        provides-extras = ["fast"]
+        requires-dist = ["h11; extra == 'fast' and sys_platform == 'win32'"]
+    "#};
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    let seed = project
+        .replace("six>=", "six==")
+        .replace("h11[fast]", "h11");
+    pyproject.write_str(&seed)?;
+    context.lock().assert().success();
+    context.lock().arg("--refresh").assert().success();
+
+    pyproject.write_str(project)?;
+    context
+        .lock()
+        .args(["--upgrade-package", "six"])
+        .assert()
+        .success();
+
+    // The first refresh can reorder forks. If a split was omitted, it also
+    // adds new markers and the following check still asks for a relock.
+    context.lock().arg("--refresh").assert().success();
+    context
+        .lock()
+        .args(["--refresh", "--check"])
+        .assert()
+        .success();
     Ok(())
 }
 

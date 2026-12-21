@@ -145,6 +145,8 @@ impl ConflictChecks {
 }
 
 impl<'id> Regions<'id> {
+    const MAX_MARKERS: usize = 256;
+
     fn new<Installed: InstalledPackagesProvider>(
         arena: Arena<'id>,
         cells: &[Cell],
@@ -224,7 +226,7 @@ impl<'id> Regions<'id> {
         // Each miss compares against every cell and can create a new
         // marked edge in the layout. Limit the distinct markers even
         // during initial partition validation.
-        if self.memo.len() >= 4 * u64::BITS as usize {
+        if self.memo.len() >= Self::MAX_MARKERS {
             return self.memo.get(&marker);
         }
         Some(self.memo.entry(marker).or_insert_with(|| {
@@ -686,10 +688,14 @@ impl Completion<'_> {
             // new fork boundary that a subsequent lock check will expect.
             let mut siblings = FxHashMap::<_, Vec<_>>::default();
             for requirement in requirements.iter() {
-                siblings
-                    .entry(&requirement.name)
-                    .or_default()
-                    .push(requirement.marker);
+                // Charge the marker before comparing siblings against every cell.
+                // Also limit repeated entries sharing the same marker.
+                let markers = siblings.entry(&requirement.name).or_default();
+                if markers.len() == Regions::MAX_MARKERS {
+                    return None;
+                }
+                regions.touches(regions.arena.import(requirement.marker))?;
+                markers.push(requirement.marker);
             }
             for markers in siblings.values() {
                 // If no split is possible at the project's Python minimum,
@@ -744,10 +750,9 @@ impl Completion<'_> {
                     return None;
                 }
                 if requirement.name == *name {
-                    if kind.group().is_some() || !range.contains(version) {
-                        return None;
-                    }
-                    continue;
+                    // A self-dependency can introduce a proxy that tries another
+                    // version and splits the fork before deciding the base package.
+                    return None;
                 }
                 layout
                     .bounds

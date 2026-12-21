@@ -109,11 +109,11 @@ impl PrereleaseStrategy {
             PrereleasePolicy::Allow => Some((PrereleaseSelection::Allow, all)),
             PrereleasePolicy::IfNecessary => Some((PrereleaseSelection::PreferStable, all)),
             PrereleasePolicy::Explicit(packages) => {
-                let mut uncovered = all;
-                for marker in packages.unscoped_markers(name) {
-                    uncovered = arena.and(uncovered, arena.import(marker).negate());
-                }
-                Some((PrereleaseSelection::PreferStable, uncovered.negate()))
+                // One enabling requirement suffices for forks contained in its marker.
+                // Other forks can use the ordinary policy check without constructing
+                // a union of all explicit opt-ins.
+                let marker = packages.unscoped_markers(name).next()?;
+                Some((PrereleaseSelection::PreferStable, arena.import(marker)))
             }
         }
     }
