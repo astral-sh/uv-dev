@@ -12,7 +12,7 @@ impl Observations {
     pub(crate) fn read(&mut self, prefs: &Preferences, name: &PackageName) -> Option<usize> {
         let seen = self.0.entry_ref(name).or_insert_with(|| {
             let mut rows = Vec::new();
-            for entry in prefs.get(name) {
+            for entry in prefs.0.get(name).into_iter().flatten() {
                 record(&mut rows, entry)?;
             }
             Some(rows)
