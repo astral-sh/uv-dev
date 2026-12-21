@@ -67,7 +67,6 @@ use crate::{PythonRequirement, ResolveError};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolverEnvironment {
     kind: Kind,
-    pub(super) workspace_upgrade: bool,
 }
 
 /// The specific kind of resolver environment.
@@ -124,16 +123,6 @@ enum Kind {
 }
 
 impl ResolverEnvironment {
-    /// Allow the default provider to prove solutions across initial forks.
-    ///
-    /// Use this for a targeted upgrade whose inputs, markers and preferences
-    /// were loaded from a workspace project and its lockfile.
-    #[must_use]
-    pub fn for_workspace_upgrade(mut self) -> Self {
-        self.workspace_upgrade = true;
-        self
-    }
-
     /// Create a resolver environment that is fixed to one and only one marker
     /// environment.
     ///
@@ -142,10 +131,7 @@ impl ResolverEnvironment {
     /// environment.
     pub fn specific(marker_env: ResolverMarkerEnvironment) -> Self {
         let kind = Kind::Specific { marker_env };
-        Self {
-            kind,
-            workspace_upgrade: false,
-        }
+        Self { kind }
     }
 
     /// Create a resolver environment for producing a multi-platform
@@ -174,10 +160,7 @@ impl ResolverEnvironment {
             include: Arc::new(crate::FxHashbrownSet::default()),
             exclude: Arc::new(crate::FxHashbrownSet::default()),
         };
-        Self {
-            kind,
-            workspace_upgrade: false,
-        }
+        Self { kind }
     }
 
     /// Returns the marker environment corresponding to this resolver
@@ -307,10 +290,7 @@ impl ResolverEnvironment {
                     include: Arc::clone(include),
                     exclude: Arc::clone(exclude),
                 };
-                Self {
-                    kind,
-                    workspace_upgrade: self.workspace_upgrade,
-                }
+                Self { kind }
             }
         }
     }
@@ -372,10 +352,7 @@ impl ResolverEnvironment {
                     include: Arc::new(include),
                     exclude: Arc::new(exclude),
                 };
-                Some(Self {
-                    kind,
-                    workspace_upgrade: self.workspace_upgrade,
-                })
+                Some(Self { kind })
             }
         }
     }

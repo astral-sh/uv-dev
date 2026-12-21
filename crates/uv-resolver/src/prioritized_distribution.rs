@@ -144,10 +144,11 @@ impl<'a> CompatibleDist<'a> {
         })
     }
 
-    /// Union of Python markers from selectable files.
-    pub(crate) fn python_markers(&self) -> MarkerTree {
-        self.prioritized()
-            .map_or(MarkerTree::TRUE, |dist| dist.0.python_markers)
+    /// A narrowed Python upper bound can exclude every available wheel.
+    pub(crate) fn matches_python_upper_bound(&self, python: &RequiresPython) -> bool {
+        python.range().upper().specifier().is_none_or(|bound| {
+            self.matches_python_requirement(&RequiresPython::from_specifiers(bound.into()))
+        })
     }
 
     /// Return the `requires-python` specifier for the distribution, if any.

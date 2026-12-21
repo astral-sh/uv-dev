@@ -6,8 +6,7 @@
 //! and agreement with all applicable requirements.
 //!
 //! Check that each choice would win in preference order under constraints
-//! from previously justified releases. A cycle cannot justify choosing
-//! a lower preference. Uncertain forks stay with the ordinary solver.
+//! from the local project. Uncertain forks stay with the ordinary solver.
 //!
 //! Reachability can include impossible paths. For example, two edges
 //! active on disjoint parts of one initial fork can both carry that fork.
@@ -15,7 +14,7 @@
 
 mod boundaries;
 mod hints;
-mod python;
+use uv_distribution_types::RequiresPython;
 mod rank;
 use boundaries::Boundaries;
 use hints::Hints;
@@ -107,9 +106,39 @@ fn merge<'id>(arena: &Arena<'id>, cells: &[Marker<'id>]) -> Option<Marker<'id>> 
 struct Regions<'id> {
     arena: Arena<'id>,
     cells: Vec<Marker<'id>>,
+    /// Fork markers with only the Python restriction, as used by `fork_by_marker`.
+    unsplit: Vec<Marker<'id>>,
+    python: FxHashMap<RequiresPython, CellSet>,
     active: FxHashMap<ConflictItem, CellSet>,
     memo: FxHashMap<Marker<'id>, CellSet>,
     all: CellSet,
+}
+
+/// Conflict information shared by hint construction and every batch.
+struct ConflictChecks {
+    valid: MarkerTree,
+    items: FxHashMap<ConflictItem, uv_normalize::ExtraName>,
+}
+
+impl ConflictChecks {
+    fn new(conflicts: &uv_pypi_types::Conflicts, root: &PackageName) -> Option<Self> {
+        let mut items = FxHashMap::default();
+        for set in conflicts.iter() {
+            for item in set.iter() {
+                if item.package() != root || matches!(item.kind(), ConflictKind::Project) {
+                    return None;
+                }
+                items
+                    .entry(item.clone())
+                    .or_insert_with(|| encode_conflict_item(item));
+            }
+        }
+        let valid = uv_resolver_types::universal_marker::ConflictMarker::from_conflicts(conflicts);
+        let valid =
+            uv_resolver_types::universal_marker::UniversalMarker::new(MarkerTree::TRUE, valid)
+                .combined();
+        Some(Self { valid, items })
+    }
 }
 
 impl<'id> Regions<'id> {
@@ -117,23 +146,10 @@ impl<'id> Regions<'id> {
         arena: Arena<'id>,
         cells: &[Cell],
         state: &ResolverState<Installed>,
+        checks: &ConflictChecks,
         check_partition: bool,
     ) -> Option<Self> {
-        let mut valid = arena.import(MarkerTree::TRUE);
-        let flag = |cell| arena.extra(encode_conflict_item(cell));
-        let root = state.workspace_members.first()?;
-        let mut flags = FxHashMap::default();
-        for set in state.conflicts.iter() {
-            for (index, item) in set.iter().enumerate() {
-                if item.package() != root || matches!(item.kind(), ConflictKind::Project) {
-                    return None;
-                }
-                flags.insert(item, flag(item));
-                for other in set.iter().take(index) {
-                    valid = arena.and(valid, arena.and(flag(item), flag(other)).negate());
-                }
-            }
-        }
+        let valid = arena.import(checks.valid);
         // Require a partition of all valid worlds. Ambiguous cells either
         // need to be refined or handled by the regular solver.
         let wanted = arena.and(
@@ -142,6 +158,7 @@ impl<'id> Regions<'id> {
         );
 
         let all = CellSet::matching(cells, |_| true);
+        let mut unsplit = Vec::with_capacity(cells.len());
         let mut domain = Vec::with_capacity(cells.len());
         for (env, python) in cells {
             let marker = arena.and(
@@ -154,6 +171,10 @@ impl<'id> Regions<'id> {
             }
 
             domain.push(marker);
+            unsplit.push(arena.and(
+                arena.import(env.fork_markers()?),
+                arena.import(python.to_marker_tree()),
+            ));
         }
         if check_partition {
             let outside = merge(&arena, &domain)?.negate();
@@ -161,16 +182,34 @@ impl<'id> Regions<'id> {
                 return None;
             }
         }
+        let mut python = FxHashMap::default();
+        for (i, (_, requirement)) in cells.iter().enumerate() {
+            let indices = python
+                .entry(requirement.target().clone())
+                .or_insert_with(|| CellSet::matching(cells, |_| false));
+            indices.0[i / 64] |= 1 << (i % 64);
+        }
         let mut regions = Self {
+            python,
             arena,
             cells: domain,
+            unsplit,
             active: FxHashMap::default(),
             memo: FxHashMap::default(),
             all,
         };
-        for (item, flag) in flags {
+        for (item, extra) in &checks.items {
+            let flag = regions.arena.extra(extra.clone());
             let active = regions.touches(flag).clone();
-            if active.overlaps(regions.touches(flag.negate())) {
+            // Match the individual solver's exclusions as well as the
+            // marker. At most one item per conflict set remains possible
+            // in the cell, including items shared by several sets.
+            if check_partition
+                && (active.overlaps(regions.touches(flag.negate()))
+                    || cells.iter().enumerate().any(|(i, (env, _))| {
+                        active.contains(i) != env.included_by_group(item.as_ref())
+                    }))
+            {
                 return None;
             }
             regions.active.insert(item.clone(), active);
@@ -271,7 +310,9 @@ pub(super) struct Completion<'index> {
     selected: FxHashMap<Release, Selected>,
     tiers: Vec<Window>,
     hints: Hints,
+    checks: ConflictChecks,
     failures: u8,
+    remaining: usize,
     retry: usize,
     declined: Option<(usize, usize)>,
 }
@@ -281,7 +322,7 @@ impl<'index> Completion<'index> {
         state: &ResolverState<Installed>,
         forks: &[ForkState<'_>],
     ) -> Option<Box<Self>> {
-        if !state.workspace_upgrade {
+        if !state.options.complete_inherited_forks {
             return None;
         }
         let root = state.workspace_members.first()?;
@@ -328,12 +369,17 @@ impl<'index> Completion<'index> {
             .rev()
             .map(|f| (f.env.clone(), f.python_requirement.clone()))
             .collect();
-        let hints = Hints::new(&cells, state)?;
+        let checks = ConflictChecks::new(&state.conflicts, root)?;
+        let hints = Hints::new(&cells, state, &checks)?;
         Some(Box::new(Self {
             root: (root.clone(), source.to_verbatim_parsed_url()?),
             tiers,
             hints,
+            checks,
             failures: 0,
+            // Across the entire solve, bound speculative work even when
+            // every attempt discovers a new release or emits a small batch.
+            remaining: cells.len().saturating_mul(16),
             retry: 0,
             declined: None,
             cells,
@@ -343,7 +389,11 @@ impl<'index> Completion<'index> {
     }
 
     /// Remember relevant metadata only after ordinary search has consumed it.
-    pub(super) fn observe(&mut self, resolution: &Resolution<'index>) -> Option<()> {
+    pub(super) fn observe(
+        &mut self,
+        resolution: &Resolution,
+        pins: &FilePins<'index>,
+    ) -> Option<()> {
         for (package, version) in &resolution.nodes {
             if !package.kind.is_base() {
                 continue;
@@ -356,12 +406,8 @@ impl<'index> Completion<'index> {
                 }
                 continue;
             }
-            let (registration, _) = resolution.pins.metadata(&package.name, version)?;
-            if resolution
-                .pins
-                .variants_json(&package.name, version)
-                .is_some()
-            {
+            let (registration, _) = pins.metadata(&package.name, version)?;
+            if pins.variants_json(&package.name, version).is_some() {
                 return None;
             }
             let selected = Selected {
@@ -372,7 +418,7 @@ impl<'index> Completion<'index> {
             if metadata.name != key.0 || metadata.version != key.1 {
                 return None;
             }
-            self.pins.copy_from(&resolution.pins, key.clone())?;
+            self.pins.copy_from(pins, key.clone())?;
 
             self.selected.insert(key, selected);
         }
@@ -389,19 +435,26 @@ enum Proof<T> {
 impl Completion<'_> {
     /// Check every selected distribution using the same file selector and
     /// Python tests as individual forks, without opening any new listings.
-    fn file_permission<'id, Installed: InstalledPackagesProvider>(
+    fn files<Installed: InstalledPackagesProvider>(
         &self,
         release: &Release,
-        arena: &Arena<'id>,
+        regions: &mut Regions<'_>,
+        used: &CellSet,
         state: &ResolverState<Installed>,
         preferences: &Preferences,
-    ) -> Option<Marker<'id>> {
+    ) -> Option<()> {
         let (name, version) = release;
         let metadata = self.selected.get(release)?.metadata()?;
         let pins = &self.pins;
-        let mut permitted = python::requires_python(arena, metadata.requires_python.as_ref());
+        if let Some(required) = metadata.requires_python.as_ref() {
+            for (target, cells) in &regions.python {
+                if used.overlaps(cells) && !target.is_contained_by(required) {
+                    return None;
+                }
+            }
+        }
         if Some(name) == state.workspace_members.first() {
-            return Some(permitted);
+            return Some(());
         }
         let versions = state.index.implicit().get(name)?;
         let VersionsResponse::Found(maps) = versions.as_ref() else {
@@ -430,8 +483,10 @@ impl Completion<'_> {
         rank::viable_entry(preferences.get(name), version)?;
         let strategy = state.selector.prerelease_strategy();
         let mode = if version.any_prerelease() {
-            let (mode, allowed) = strategy.permission(name, arena)?;
-            permitted = arena.and(permitted, allowed);
+            let (mode, allowed) = strategy.permission(name, &regions.arena)?;
+            if !allowed.negate().is_false() && used.overlaps(regions.touches(allowed.negate())) {
+                return None;
+            }
             mode
         } else {
             // A public stable release has no pre-release check, and
@@ -461,10 +516,17 @@ impl Completion<'_> {
         {
             return None;
         }
-        let allowed = python::requires_python(arena, distribution.requires_python());
-        let permitted = arena.and(permitted, allowed);
-        let floor = python::wheel_floor(arena, distribution.python_markers());
-        Some(arena.and(permitted, floor))
+        for (target, cells) in &regions.python {
+            if used.overlaps(cells)
+                && (distribution
+                    .requires_python()
+                    .is_some_and(|required| !target.is_contained_by(required))
+                    || !distribution.matches_python_upper_bound(target))
+            {
+                return None;
+            }
+        }
+        Some(())
     }
 
     fn root(&self, name: &PackageName) -> Option<Release> {
@@ -495,18 +557,6 @@ fn features(requirement: &Requirement) -> impl Iterator<Item = PackageNodeKind> 
         )
 }
 
-fn dependencies<'a>(metadata: &'a Metadata, kind: &PackageNodeKind) -> &'a [Requirement] {
-    kind.group().map_or_else(
-        || metadata.requires_dist.as_ref(),
-        |group| {
-            metadata
-                .dependency_groups
-                .get(group)
-                .map_or(&[], AsRef::as_ref)
-        },
-    )
-}
-
 /// One solution shared across cells. Each row carries its reachability mask.
 struct Solution {
     unproved: CellSet,
@@ -515,7 +565,8 @@ struct Solution {
 }
 
 struct Layout {
-    ranking: rank::Ranking,
+    sections: indexmap::IndexSet<Section>,
+    bounds: rank::RootBounds,
     walk: Worklist<Section>,
     edges: FxHashMap<ResolutionDependencyEdge, CellSet>,
 }
@@ -531,7 +582,7 @@ impl Layout {
         if area.empty() {
             return;
         }
-        let to = ResolutionNodeId(self.ranking.index(&target));
+        let to = ResolutionNodeId(self.sections.insert_full(target.clone()).0);
         let edge = ResolutionDependencyEdge { from, to, marker };
         self.edges
             .entry(edge)
@@ -567,21 +618,22 @@ impl Completion<'_> {
             &state.python_requirement,
         );
         let mut layout = Layout {
-            ranking: rank::Ranking::new(regions),
+            sections: indexmap::IndexSet::new(),
+            bounds: rank::RootBounds::default(),
             walk: Worklist::new(),
             edges: FxHashMap::default(),
         };
         for requirement in expander.expand(&state.requirements, RequirementContext::Root) {
             for kind in features(&requirement) {
                 let scope = regions.feature(&root.0, &kind);
-                layout.ranking.root(&(root.clone(), kind.clone()), scope);
+
                 layout.edge(None, (root.clone(), kind), requirement.marker, scope);
             }
         }
         let mut missing = CellSet::matching(&regions.cells, |_| false);
         let mut expanded = FxHashMap::default();
         while let Some((section, scope)) = layout.walk.pop() {
-            let from = Some(ResolutionNodeId(layout.ranking.index(&section)));
+            let from = Some(ResolutionNodeId(layout.sections.get_index_of(&section)?));
             let (key, kind) = &section;
             let (name, version) = key;
             let Some(metadata) = self.selected.get(key).and_then(Selected::metadata) else {
@@ -591,28 +643,50 @@ impl Completion<'_> {
             if modifiers.has_scoped_package(name) {
                 return None;
             }
-            let raw = dependencies(metadata, kind);
+            let (raw, role) = super::metadata_section(metadata, name, version, kind);
             for entry in raw {
                 boundaries.check(entry.marker)?;
-                if modifiers.is_excluded(&entry.name) {
+                // Recursive project extras must be expanded in the individual
+                // environment, with its conflict exclusions in effect.
+                if (entry.name == root.0 && !entry.extras.is_empty())
+                    || modifiers.is_excluded(&entry.name)
+                {
                     return None;
                 }
             }
             let requirements = expanded.entry(section.clone()).or_insert_with(|| {
-                let role = match kind {
-                    PackageNodeKind::Base => RequirementContext::Package { name, version },
-                    PackageNodeKind::Extra(extra) => RequirementContext::Extra {
-                        name,
-                        version,
-                        extra,
-                    },
-                    PackageNodeKind::Group(_) => RequirementContext::Group { name, version },
-                };
                 expander
                     .expand(raw, role)
                     .map(std::borrow::Cow::into_owned)
                     .collect::<Vec<_>>()
             });
+            // Even if both sides would choose the same version, retain the
+            // new fork boundary that a subsequent lock check will expect.
+            let mut siblings = FxHashMap::<_, Vec<_>>::default();
+            for requirement in requirements.iter() {
+                siblings
+                    .entry(&requirement.name)
+                    .or_default()
+                    .push(requirement.marker);
+            }
+            for markers in siblings.values() {
+                // Individual forks can only raise the Python lower bound.
+                if super::fork_on_markers(markers.iter().copied(), &state.python_requirement) {
+                    for &marker in markers {
+                        if marker.is_true() {
+                            continue;
+                        }
+                        let marker = regions.arena.import(marker);
+                        if regions.unsplit.iter().enumerate().any(|(i, &cell)| {
+                            scope.contains(i)
+                                && !regions.arena.is_disjoint(cell, marker)
+                                && !regions.arena.is_disjoint(cell, marker.negate())
+                        }) {
+                            return None;
+                        }
+                    }
+                }
+            }
             for requirement in requirements.iter() {
                 let marker = regions.arena.import(requirement.marker);
                 let mut left = scope.intersect(regions.touches(marker));
@@ -637,13 +711,16 @@ impl Completion<'_> {
                     }
                     continue;
                 }
+                if name == &root.0 && !specifier.is_empty() {
+                    let required = left.without(regions.touches(marker.negate()));
+                    layout
+                        .bounds
+                        .insert(requirement.name.clone(), range.clone(), required);
+                }
                 let mut choose = |version: &Version, area: &CellSet| {
                     let child = (requirement.name.clone(), version.clone());
                     for kind in features(requirement) {
                         let target = (child.clone(), kind);
-                        layout
-                            .ranking
-                            .constrained(regions, &section, &target, area, marker, &range);
                         layout.edge(from, target, requirement.marker, area);
                     }
                 };
@@ -683,12 +760,7 @@ impl Completion<'_> {
         let mut assignments = Assignments::default();
         for ((key, kind), scope) in &layout.walk.done {
             if kind.is_base() {
-                let bad = self
-                    .file_permission(key, &regions.arena, state, preferences)?
-                    .negate();
-                if !bad.is_false() && scope.overlaps(regions.touches(bad)) {
-                    return None;
-                }
+                self.files(key, regions, scope, state, preferences)?;
                 let versions = assignments.entry(key.0.clone()).or_default();
                 if versions.values().any(|previous| scope.overlaps(previous)) {
                     return None;
@@ -702,19 +774,17 @@ impl Completion<'_> {
                 boundaries.check(entry.marker().pep508())?;
             }
         }
-        layout.ranking.compare(
+        let unproved = layout.bounds.compare(
             regions,
             &root.0,
             &assignments,
             preferences,
             self.cells[window].iter().map(|(env, _)| env),
         )?;
-        let (unproved, indices) = layout.ranking.verify()?;
-        let mut nodes: Vec<_> = indices.into_iter().collect();
-        nodes.sort_unstable_by_key(|&(_, i)| i);
-        let nodes = nodes
+        let nodes = layout
+            .sections
             .into_iter()
-            .map(|(section, _)| {
+            .map(|section| {
                 let scope = layout.walk.done.remove(&section)?;
                 let (id, kind) = section;
                 let package = ResolutionPackage {
@@ -736,24 +806,22 @@ impl<'index> Completion<'index> {
     pub(super) fn emit(
         &self,
         batch: Batch,
-        publish: impl FnMut(Resolution<'index>) -> Result<(), ResolveError>,
+        mut publish: impl FnMut(Resolution, &FilePins<'index>) -> Result<(), ResolveError>,
     ) -> Result<(), ResolveError> {
         batch.solution.emit(
             self.cells[batch.window].iter().map(|cell| &cell.0),
             &self.root,
-            &self.pins,
-            publish,
+            |r| publish(r, &self.pins),
         )
     }
 }
 
 impl Solution {
-    fn emit<'env, 'index>(
+    fn emit<'env>(
         &self,
         environments: impl Iterator<Item = &'env ResolverEnvironment>,
         root: &(PackageName, VerbatimParsedUrl),
-        pins: &FilePins<'index>,
-        mut publish: impl FnMut(Resolution<'index>) -> Result<(), ResolveError>,
+        mut publish: impl FnMut(Resolution) -> Result<(), ResolveError>,
     ) -> Result<(), ResolveError> {
         let mut indices = vec![ResolutionNodeId(0); self.nodes.len()];
         for (local, env) in environments.enumerate() {
@@ -781,7 +849,6 @@ impl Solution {
             publish(Resolution {
                 nodes,
                 edges,
-                pins: pins.clone(),
                 env: env.clone(),
             })?;
         }
@@ -798,7 +865,13 @@ impl Completion<'_> {
     ) -> Option<Proof<Solution>> {
         local::scope(|arena| {
             // Hint construction already checked the whole input partition.
-            let mut regions = Regions::new(arena, &self.cells[window.clone()], state, false)?;
+            let mut regions = Regions::new(
+                arena,
+                &self.cells[window.clone()],
+                state,
+                &self.checks,
+                false,
+            )?;
             self.layout(state, preferences, window, &mut regions)
         })
     }
@@ -827,9 +900,9 @@ impl Completion<'_> {
             if end - start < 4 {
                 return None;
             }
+            self.remaining = self.remaining.checked_sub(end - start)?;
             match self.prove(state, preferences, start..end) {
                 Some(Proof::Complete(solution)) => {
-                    self.failures = 0;
                     if let Some((first, retry)) = solution.unproved.first_run(start..end) {
                         self.retry = retry;
                         end = first;
@@ -840,7 +913,11 @@ impl Completion<'_> {
                         accepted = end > start,
                         "Verifying remaining forks"
                     );
-                    return (end > start).then_some(Batch {
+                    if end == start {
+                        return None;
+                    }
+                    self.failures = 0;
+                    return Some(Batch {
                         window: start..end,
                         solution,
                     });
@@ -855,8 +932,8 @@ impl Completion<'_> {
                 }
                 None if tier < end => end = tier,
                 None => {
-                    self.declined = Some((end, known));
                     self.failures += 1;
+                    self.declined = Some((end, known));
                     debug!(start, end, accepted = false, "Verifying remaining forks");
                     return None;
                 }
@@ -890,7 +967,7 @@ mod tests {
                 nodes: Vec::new(),
                 edges: FxHashMap::default(),
             }
-            .emit(std::iter::once(&env), &root, &FilePins::default(), |_| {
+            .emit(std::iter::once(&env), &root, |_| {
                 published += 1;
                 Ok(())
             });

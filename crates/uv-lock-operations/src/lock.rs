@@ -1039,14 +1039,12 @@ async fn do_lock(
                             .unwrap_or_default()
                     }),
             );
-            let resolver_env = if lock_command
-                && !upgrade.is_none()
-                && !upgrade.is_all()
-                && forks_lock.is_some_and(|l| l.conflicts() == &conflicts)
-            {
-                resolver_env.for_workspace_upgrade()
-            } else {
-                resolver_env
+            let options = uv_resolver::Options {
+                complete_inherited_forks: lock_command
+                    && !upgrade.is_none()
+                    && !upgrade.is_all()
+                    && forks_lock.is_some_and(|lock| lock.conflicts() == &conflicts),
+                ..options
             };
 
             // Expand the available extras for each workspace member.

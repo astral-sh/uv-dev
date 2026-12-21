@@ -77,7 +77,11 @@ impl<'a> ResolutionGraphBuilder<'a> {
     }
 
     /// Consume a completed fork, retaining artifacts and metadata only for new nodes.
-    pub(crate) fn push(&mut self, resolution: Resolution<'_>) -> Result<(), ResolveError> {
+    pub(crate) fn push(
+        &mut self,
+        resolution: Resolution,
+        pins: &crate::pins::FilePins<'_>,
+    ) -> Result<(), ResolveError> {
         if self.fork_markers.is_empty() {
             self.graph.reserve_nodes(resolution.nodes.len());
             self.graph.reserve_edges(resolution.edges.len());
@@ -100,7 +104,7 @@ impl<'a> ResolutionGraphBuilder<'a> {
             let selected = SelectedDistribution::new(
                 package,
                 entry.key().version.clone(),
-                &resolution.pins,
+                pins,
                 self.index,
                 self.git,
             )?;
@@ -124,7 +128,6 @@ impl<'a> ResolutionGraphBuilder<'a> {
             entry.insert(node);
             node_indices.push(node);
         }
-        drop(resolution.pins);
 
         // Add every edge to the graph, propagating the marker for the current fork, if
         // necessary. Only retain the duplicate-edge lookup while consuming this fork.

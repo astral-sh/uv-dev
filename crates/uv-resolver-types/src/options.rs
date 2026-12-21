@@ -9,6 +9,9 @@ use uv_configuration::{DependencyMode, ExcludeNewer, Prerelease, ResolutionMode}
 /// Options for resolving a manifest.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Options {
+    /// Reuse inherited forks during a targeted upgrade from a workspace lock
+    /// with the same conflicts. Enable only with the default registry provider.
+    pub complete_inherited_forks: bool,
     pub resolution_mode: ResolutionMode,
     pub prerelease: Prerelease,
     pub dependency_mode: DependencyMode,
@@ -127,6 +130,7 @@ impl OptionsBuilder {
     /// Builds the options.
     pub fn build(self) -> Options {
         Options {
+            complete_inherited_forks: false,
             resolution_mode: self.resolution_mode,
             prerelease: self.prerelease,
             dependency_mode: self.dependency_mode,

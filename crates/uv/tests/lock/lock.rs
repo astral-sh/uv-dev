@@ -17018,6 +17018,112 @@ fn lock_upgrade_package() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "test-universal")]
+const THREE_CONFLICT_SETS: &str = indoc! {r#"
+    [project]
+    name = "project"
+    version = "0.1.0"
+    requires-python = ">=3.12"
+    dependencies = ["six>=1.16"]
+
+    [project.optional-dependencies]
+    legacy = ["sniffio==1.3.0 ; python_version < '3.13'", "sniffio==1.3.1 ; python_version >= '3.13'"]
+    modern = ["sniffio"]
+    portable = ["colorama==0.4.5 ; sys_platform != 'win32'", "colorama==0.4.6 ; sys_platform == 'win32'"]
+    native = ["colorama"]
+
+    [dependency-groups]
+    ci = ["packaging==24.1 ; platform_machine == 'x86_64'", "packaging==24.2 ; platform_machine != 'x86_64'"]
+    release = ["packaging"]
+
+    [tool.uv]
+    conflicts = [
+        [{extra = "legacy"}, {extra = "modern"}],
+        [{extra = "portable"}, {extra = "native"}],
+        [{group = "ci"}, {group = "release"}],
+    ]
+"#};
+
+/// A relock should not have to add marker partitions that the upgrade skipped.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_adds_sibling_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
+    let project = THREE_CONFLICT_SETS;
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&project.replace("six>=1.16", "six==1.16.0"))?;
+    context.lock().assert().success();
+
+    pyproject.write_str(&project.replace(
+        "six>=1.16",
+        r#"six>=1.16", "six>=1.17 ; implementation_name == 'cpython'"#,
+    ))?;
+    uv_snapshot!(context.filters(), context.lock().args(["-P", "six"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    Updated six v1.16.0 -> v1.17.0
+    ");
+    let lock = context.read("uv.lock");
+    assert_eq!(uv_lock::Lock::from_toml(&lock)?.fork_markers().len(), 128);
+    context
+        .lock()
+        .args(["--check", "--refresh"])
+        .assert()
+        .success();
+    Ok(())
+}
+
+/// Selecting bundle must respect the exclusion of modern from the legacy fork.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_respects_excluded_recursive_extra() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
+    let project = THREE_CONFLICT_SETS.replace(
+        r#"modern = ["sniffio"]"#,
+        indoc! {r#"
+            modern = ["sniffio", "project[inner]"]
+            inner = ["idna==3.7"]
+            bundle = ["project[modern]"]
+        "#},
+    );
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&project.replace("six>=1.16", "six==1.16.0"))?;
+    context.lock().assert().success();
+
+    pyproject.write_str(&project)?;
+    context.lock().args(["-P", "six"]).assert().success();
+    let bundle = |extra: &str| {
+        let mut cmd = context.export();
+        cmd.args([
+            "--frozen",
+            "--no-header",
+            "--no-annotate",
+            "--no-hashes",
+            "--extra",
+            "bundle",
+            "--extra",
+            extra,
+        ]);
+        cmd
+    };
+    uv_snapshot!(context.filters(), bundle("legacy"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    six==1.17.0
+    sniffio==1.3.0 ; python_full_version < '3.13'
+    sniffio==1.3.1 ; python_full_version >= '3.13'
+    ");
+    uv_snapshot!(context.filters(), bundle("modern"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    idna==3.7
+    six==1.17.0
+    sniffio==1.3.1
+    ");
+    Ok(())
+}
+
 /// A targeted upgrade can resolve many environments in one traversal. Check
 /// installation markers within each side of a conflict and ensure that new
 /// incompatibilities across independent conflict sets are still reported.
@@ -17025,30 +17131,7 @@ fn lock_upgrade_package() -> Result<()> {
 #[test]
 fn targeted_upgrade_across_conflicting_extras() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
-    let project = indoc! {r#"
-        [project]
-        name = "project"
-        version = "0.1.0"
-        requires-python = ">=3.12"
-        dependencies = ["six>=1.16"]
-
-        [project.optional-dependencies]
-        legacy = ["sniffio==1.3.0 ; python_version < '3.13'", "sniffio==1.3.1 ; python_version >= '3.13'"]
-        modern = ["sniffio"]
-        portable = ["colorama==0.4.5 ; sys_platform != 'win32'", "colorama==0.4.6 ; sys_platform == 'win32'"]
-        native = ["colorama"]
-
-        [dependency-groups]
-        ci = ["packaging==24.1 ; platform_machine == 'x86_64'", "packaging==24.2 ; platform_machine != 'x86_64'"]
-        release = ["packaging"]
-
-        [tool.uv]
-        conflicts = [
-            [{extra = "legacy"}, {extra = "modern"}],
-            [{extra = "portable"}, {extra = "native"}],
-            [{group = "ci"}, {group = "release"}],
-        ]
-    "#};
+    let project = THREE_CONFLICT_SETS;
     let pyproject = context.temp_dir.child("pyproject.toml");
     pyproject.write_str(&project.replace("six>=", "six=="))?;
     uv_snapshot!(context.filters(),context.lock(),@"

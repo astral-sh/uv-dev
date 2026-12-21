@@ -12,6 +12,7 @@ impl Hints {
     pub(super) fn new<I: InstalledPackagesProvider>(
         cells: &[Cell],
         state: &ResolverState<I>,
+        checks: &super::ConflictChecks,
     ) -> Option<Self> {
         if state.preferences.by_name().next().is_none()
             || state
@@ -22,7 +23,7 @@ impl Hints {
             return None;
         }
         local::scope(|arena| {
-            let mut r = Regions::new(arena, cells, state, true)?;
+            let mut r = Regions::new(arena, cells, state, checks, true)?;
             let empty = CellSet::matching(cells, |_| false);
             let mut initial = FxHashMap::default();
             for (i, (env, _)) in cells.iter().enumerate() {
