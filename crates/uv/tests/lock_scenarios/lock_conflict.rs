@@ -12676,3 +12676,127 @@ fn group_and_extra_with_same_name_lock_independently() -> Result<()> {
     ");
     Ok(())
 }
+
+/// Both anchor versions occur in the lock. With neither extra enabled,
+/// upgrading anchor should keep the newer version selected by the first lock.
+#[test]
+fn upgrading_with_neither_extra_keeps_the_newer_anchor() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.driver.versions."1"]
+        requires = ["anchor"]
+        sdist = false
+
+        [packages.anchor.versions]
+        "1" = { sdist = false }
+        "2" = { sdist = false }
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["driver"]
+
+        [project.optional-dependencies]
+        dark = ["anchor<=1"]
+        light = [
+            "anchor==2; sys_platform == 'linux'",
+            "anchor>=2; sys_platform != 'linux'",
+        ]
+
+        [tool.uv]
+        conflicts = [[{ extra = "dark" }, { extra = "light" }]]
+        "#,
+    )?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "anchor"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--offline", "--no-hashes", "--no-header", "--no-annotate",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    anchor==2
+    driver==1
+    ");
+    Ok(())
+}
+
+/// The dark fork picks blocker 2 because anchor 1 is required. Its resulting
+/// bound on anchor only applies after selecting that version of blocker.
+/// With neither extra, the resolver chooses anchor first.
+#[test]
+fn upgrading_driver_preserves_anchor_before_blocker() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.driver.versions."1"]
+        requires = ["anchor", "blocker"]
+        sdist = false
+
+        [packages.anchor.versions]
+        "1" = { sdist = false }
+        "2" = { sdist = false }
+
+        [packages.blocker.versions]
+        "1" = { requires = ["anchor==2"], sdist = false }
+        "2" = { requires = ["anchor==1"], sdist = false }
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["driver"]
+
+        [project.optional-dependencies]
+        dark = ["anchor<=1"]
+        light = [
+            "anchor==2; sys_platform == 'linux'",
+            "anchor>=2; sys_platform != 'linux'",
+        ]
+
+        [tool.uv]
+        conflicts = [[{ extra = "dark" }, { extra = "light" }]]
+        "#,
+    )?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "driver"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--offline", "--no-hashes", "--no-header", "--no-annotate",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    anchor==2
+    blocker==1
+    driver==1
+    ");
+    Ok(())
+}

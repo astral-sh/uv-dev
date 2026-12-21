@@ -501,12 +501,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             if initial
                 && let Some(cache) = &mut projections
                 && cache
-                    .reuse(
-                        self.as_ref(),
-                        &fork.state.env,
-                        &mut preferences,
-                        &mut resolutions,
-                    )
+                    .reuse(&fork.state.env, &preferences, &mut resolutions)
                     .is_some()
             {
                 // The next pending fork, if any, is also initial and has the
@@ -596,11 +591,16 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
+                            let solution =
+                                state.pubgrub.partial_solution.extract_solution().collect();
                             let mut certificate = projections
-                                .as_mut()
+                                .as_ref()
                                 .filter(|_| initial)
-                                .and_then(|cache| cache.certify(self.as_ref(), &state));
-                            let (resolution, mut arena) = state.into_resolution();
+                                .and_then(|cache| cache.certify(self.as_ref(), &state, &solution));
+                            let (resolution, mut arena) = state.into_resolution(&solution);
+                            if let Some(cert) = &mut certificate {
+                                cert.bind(&resolution);
+                            }
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);
                             } else {
@@ -609,9 +609,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             incompatibility_arena = arena;
 
-                            if let Some(cache) = &mut projections {
-                                cache.learn(&resolution, &mut certificate);
-                            }
                             self.complete(
                                 resolution,
                                 &mut preferences,
@@ -619,7 +616,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 certificate.as_deref_mut().map(|c| &mut c.merged),
                             )?;
                             if let Some(certificate) = certificate {
-                                projections.as_mut().expect("certified").save(certificate);
+                                projections.as_mut().expect("certified").save(*certificate);
                             }
                             continue 'FORK;
                         };
@@ -3568,11 +3565,11 @@ impl<'index> ForkState<'index> {
 
     fn into_resolution(
         mut self,
+        solution: &FxHashMap<Id<PubGrubPackage>, Version>,
     ) -> (
         Resolution<'index>,
         IncompatibilityArena<UvDependencyProvider>,
     ) {
-        let solution: FxHashMap<_, _> = self.pubgrub.partial_solution.extract_solution().collect();
         // Node order can affect diagnostic order and which artifact hashes `requirements.txt`
         // emits when it merges the same package version from different sources.
         let nodes: FxHashMap<_, _> = solution
@@ -3622,7 +3619,7 @@ impl<'index> ForkState<'index> {
             .filter_map(|package| self.pubgrub.dependencies(*package).size_hint().1)
             .sum();
         let mut edges: Vec<ResolutionDependencyEdge> = Vec::with_capacity(edge_count);
-        for (package, self_version) in &solution {
+        for (package, self_version) in solution {
             let (self_name, self_kind) = match &*self.pubgrub.package_store[*package] {
                 PubGrubPackageInner::Package { name, kind, .. } => (Some(name), kind),
                 PubGrubPackageInner::Root(_) => (None, &PackageNodeKind::Base),
