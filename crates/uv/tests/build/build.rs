@@ -14,7 +14,7 @@ use test_case::test_case;
 use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
 use uv_test::package_server::PackageServer;
-use uv_test::packse::WheelBuilder;
+use uv_test::packse::{PackseServer, WheelBuilder};
 use uv_test::{
     DEFAULT_PYTHON_VERSION, TestContext, apply_filters, capture_uv_snapshot, get_bin, uv_snapshot,
 };
@@ -1248,6 +1248,38 @@ fn build_constraints() -> Result<()> {
         .child("dist")
         .child("project-0.1.0-py3-none-any.whl")
         .assert(predicate::path::missing());
+
+    Ok(())
+}
+
+/// The user asks to build `project`. Its isolated build requests `a`.
+#[test]
+fn build_requires_yanked_backend() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("yanked/package-only-yanked.toml");
+    let project = context.temp_dir.child("project");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["a"]
+        build-backend = "a"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.build()
+        .arg("project")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Building source distribution...
+    error: Failed to build `[TEMP_DIR]/project`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: No solution found when resolving: `a`
+      cause: a is required, but only a==1.0.0 is available, and it was yanked.
+    ");
 
     Ok(())
 }

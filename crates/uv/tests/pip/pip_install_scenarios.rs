@@ -4860,8 +4860,7 @@ fn no_sdist_no_wheels_with_matching_abi() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 has no wheels with a matching Python ABI tag (e.g., `cp312`) and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
-             And because you require a, we can conclude that your requirements are unsatisfiable.
+      cause: You require a, but only a==1.0.0 is available, and it has no wheels with a matching Python ABI tag (e.g., `cp312`).
 
     hint: You require CPython 3.12 (`cp312`), but we only found wheels for `a` (v1.0.0) with the following Python ABI tag: `graalpy240_310_native`
     ");
@@ -4893,8 +4892,7 @@ fn no_sdist_no_wheels_with_matching_platform() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 has no wheels with a matching platform tag (e.g., `manylinux_2_17_x86_64`) and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
-             And because you require a, we can conclude that your requirements are unsatisfiable.
+      cause: You require a, but only a==1.0.0 is available, and it has no wheels with a matching platform tag (e.g., `manylinux_2_17_x86_64`).
 
     hint: Wheels are available for `a` (v1.0.0) on the following platform: `macosx_10_0_ppc64`
     ");
@@ -4926,8 +4924,7 @@ fn no_sdist_no_wheels_with_matching_python() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 has no wheels with a matching Python implementation tag (e.g., `cp312`) and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
-             And because you require a, we can conclude that your requirements are unsatisfiable.
+      cause: You require a, but only a==1.0.0 is available, and it has no wheels with a matching Python implementation tag (e.g., `cp312`).
 
     hint: You require CPython 3.12 (`cp312`), but we only found wheels for `a` (v1.0.0) with the following Python implementation tag: `graalpy310`
     ");
@@ -4960,8 +4957,7 @@ fn no_wheels_no_build() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
-             And because you require a, we can conclude that your requirements are unsatisfiable.
+      cause: You require a, but only a==1.0.0 is available, and it has no usable wheels.
 
     hint: Wheels are required for `a` because building from source is disabled for `a` (i.e., with `--no-build-package a`)
     ");
@@ -5052,8 +5048,7 @@ fn only_wheels_no_binary() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
-             And because you require a, we can conclude that your requirements are unsatisfiable.
+      cause: You require a, but only a==1.0.0 is available, and it has no source distribution.
 
     hint: A source distribution is required for `a` because using pre-built wheels is disabled for `a` (i.e., with `--no-binary-package a`)
     ");
@@ -5277,8 +5272,7 @@ fn package_only_yanked() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 was yanked and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
-             And because you require a, we can conclude that your requirements are unsatisfiable.
+      cause: You require a, but only a==1.0.0 is available, and it was yanked.
     ");
 
     // Yanked versions should not be installed, even if they are the only one available.
@@ -5463,7 +5457,7 @@ fn transitive_package_only_yanked() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because b==1.0.0 was yanked and only b==1.0.0 is available, we can conclude that all versions of b cannot be used.
+      cause: Only b==1.0.0 is available, but it was yanked.
              And because all versions of a depend on b and you require a, we can conclude that your requirements are unsatisfiable.
     ");
 

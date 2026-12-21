@@ -4380,8 +4380,7 @@ fn install_no_binary_env() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
-             And because you require a, we can conclude that your requirements are unsatisfiable.
+      cause: You require a, but only a==1.0.0 is available, and it has no source distribution.
 
     hint: A source distribution is required for `a` because using pre-built wheels is disabled for all packages (i.e., with `--no-binary`)
     ");
@@ -4396,8 +4395,7 @@ fn install_no_binary_env() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
-             And because you require a, we can conclude that your requirements are unsatisfiable.
+      cause: You require a, but only a==1.0.0 is available, and it has no source distribution.
 
     hint: A source distribution is required for `a` because using pre-built wheels is disabled for `a` (i.e., with `--no-binary-package a`)
     ");
@@ -4419,8 +4417,7 @@ fn install_no_build_env() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
-             And because you require a, we can conclude that your requirements are unsatisfiable.
+      cause: You require a, but only a==1.0.0 is available, and it has no usable wheels.
 
     hint: Wheels are required for `a` because building from source is disabled for all packages (i.e., with `--no-build`)
     ");
@@ -4435,8 +4432,7 @@ fn install_no_build_env() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
-             And because you require a, we can conclude that your requirements are unsatisfiable.
+      cause: You require a, but only a==1.0.0 is available, and it has no usable wheels.
 
     hint: Wheels are required for `a` because building from source is disabled for `a` (i.e., with `--no-build-package a`)
     ");
@@ -5789,6 +5785,29 @@ fn explicit_prerelease_prefers_stable_for_direct_marker() {
     ");
 
     context.assert_installed("a", "0.3.0");
+}
+
+/// Both indexes list only `a==1.0.0`. The yank is specific to the first index,
+/// so knowing the set of versions doesn't establish a single rejection reason.
+#[test]
+fn release_yanked_on_one_index() {
+    let yanked = PackseServer::new("yanked/package-only-yanked.toml");
+    let unyanked = PackseServer::new("excluded/excluded-only-version.toml");
+    let context = uv_test::test_context!("3.12");
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--index-url")
+        .arg(unyanked.index_url())
+        .arg("--extra-index-url")
+        .arg(yanked.index_url())
+        .arg("--index-strategy=unsafe-first-match")
+        .arg("a"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because a==1.0.0 was yanked and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
+             And because you require a, we can conclude that your requirements are unsatisfiable.
+    ");
 }
 
 /// `unsafe-first-match` should prefer a compatible pre-release on the first index over a stable
@@ -7413,6 +7432,56 @@ fn requires_python_source_dist_installed_incompatible_registry() {
      + iniconfig==2.3.0
     "
     );
+}
+
+/// The wheel on the pinned index supports Python 3.11. The installed copy of the same version
+/// requires Python 3.12 or newer.
+#[test]
+fn requires_python_from_installed_copy_with_pinned_index() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml("[packages.a.versions.'1']")?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            dependencies = ["a"]
+
+            [tool.uv.sources]
+            a = {{ index = "internal" }}
+
+            [[tool.uv.index]]
+            name = "internal"
+            url = "{}"
+            explicit = true
+        "#, server.index_url()})?;
+
+    let installed = context.site_packages().join("a-1.dist-info");
+    fs::create_dir_all(&installed)?;
+    fs::write(
+        installed.join("METADATA"),
+        indoc! {"
+            Metadata-Version: 2.1
+            Name: a
+            Version: 1
+            Requires-Python: >=3.12
+        "},
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("-r").arg("pyproject.toml")
+        .arg("--upgrade")
+        .arg("--python-version").arg("3.11"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because a==1 requires Python >=3.12 and only a==1 is available, we can conclude that all versions of a cannot be used.
+             And because project depends on a, we can conclude that your requirements are unsatisfiable.
+    ");
+
+    Ok(())
 }
 
 /// Install with `--no-build-isolation`, to disable isolation during PEP 517 builds.

@@ -11,7 +11,7 @@ use crate::resolver::urls::Urls;
 /// Unlike an edge's [`crate::pubgrub::DependencySource`], this incorporates source constraints
 /// from other dependencies in the fork. A URL takes precedence over a registry requirement.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum PackageSource<'a> {
+pub(crate) enum PackageSource<'a> {
     Url(&'a VerbatimParsedUrl),
     /// Use version-based selection, optionally restricting registry lookups to an explicit
     /// index. Candidates can also include installed distributions and, without an explicit
@@ -22,7 +22,7 @@ pub(super) enum PackageSource<'a> {
 impl<'a> PackageSource<'a> {
     /// Look up the effective source after the package's source constraints have been applied.
     /// Packages without a name use the default registry source, but never request metadata.
-    pub(super) fn from_fork(
+    pub(crate) fn from_fork(
         package: &PubGrubPackage,
         fork_urls: &'a ForkUrls,
         fork_indexes: &'a ForkIndexes,

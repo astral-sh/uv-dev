@@ -5815,8 +5815,7 @@ fn tool_install_find_links() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving tool dependencies
-      cause: Because basic-app==0.1 needs to be downloaded from a registry and only basic-app==0.1 is available, we can conclude that all versions of basic-app cannot be used.
-             And because you require basic-app, we can conclude that your requirements are unsatisfiable.
+      cause: You require basic-app, but only basic-app==0.1 is available, and it needs to be downloaded from a registry.
 
     hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     ");

@@ -4069,6 +4069,38 @@ fn compile_yanked_version_indirect() -> Result<()> {
     Ok(())
 }
 
+/// The only release before the cutoff was yanked. A second release would satisfy the
+/// same request if the cutoff were relaxed.
+#[test]
+fn yanked_release_before_cutoff() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2024-02-02T00:00:00Z");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1.0"]
+        yanked = true
+        sdist = false
+        wheel = { upload_time = "2024-02-01T00:00:00Z" }
+
+        [packages.a.versions."2.0"]
+        sdist = false
+        wheel = { upload_time = "2024-02-03T00:00:00Z" }
+    "#})?;
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because a==1.0 was yanked and only a==1.0 is available, we can conclude that all versions of a cannot be used.
+             And because you require a, we can conclude that your requirements are unsatisfiable.
+
+    hint: `a` was filtered by `exclude-newer` to only include packages uploaded before 2024-02-02T00:00:00Z. The latest version satisfying the requirement is v2.0, published at 2024-02-03T00:00:00Z. Consider using `exclude-newer-package` to override the cutoff for this package.
+    ");
+
+    Ok(())
+}
+
 /// We normally allow a yanked release if the output file already pins it. Even in a
 /// universal resolution, no platform is both Linux and Windows, so the pin to the yanked
 /// 1.0.0 never applies. We should select the non-yanked 0.1.0 instead.
@@ -16484,7 +16516,7 @@ fn universal_required_environment() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: platform_machine != 'ppc64')
-      cause: Because a==1.0.0 has no `platform_machine == 'arm64'`-compatible wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
+      cause: Only a==1.0.0 is available, but it has no `platform_machine == 'arm64'`-compatible wheels.
              And because project depends on a, we can conclude that your requirements are unsatisfiable.
     ");
 
@@ -16545,7 +16577,7 @@ fn universal_required_environment_find_links_no_build() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: sys_platform == 'win32')
-      cause: Because a==1.0.0 has no Windows-compatible wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
+      cause: Only a==1.0.0 is available, but it has no Windows-compatible wheels.
              And because project depends on a, we can conclude that your requirements are unsatisfiable.
     ");
 

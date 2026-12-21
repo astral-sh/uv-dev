@@ -21,6 +21,7 @@ use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 
 #[cfg(feature = "test-python-patch")]
 use uv_test::LATEST_PYTHON_3_12;
+use uv_test::packse::WheelBuilder;
 use uv_test::{assert_link_target, site_packages_path, uv_snapshot, venv_bin_path};
 
 #[test]
@@ -1385,6 +1386,36 @@ fn seed() {
     let site_packages = site_packages_path(context.venv.path(), "python3.12");
     assert!(!site_packages.join("_virtualenv.py").exists());
     assert!(!site_packages.join("_virtualenv.pth").exists());
+}
+
+/// Seeding uses the build resolver to select `pip` with builds disabled.
+#[test]
+fn seed_incompatible_pip_wheel() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let links = context.temp_dir.child("links");
+    links.create_dir_all()?;
+    let (filename, bytes) = WheelBuilder::new(&"pip".parse()?, &"1.0".parse()?)
+        .tag("py2-none-any")
+        .build();
+    links.child(filename).write_binary(&bytes)?;
+
+    uv_snapshot!(context.filters(), context.venv()
+        .arg("--seed")
+        .arg("--python").arg("3.12")
+        .arg("--no-index")
+        .arg("--find-links").arg(links.path()), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Creating virtual environment with seed packages at: .venv
+    error: Failed to install seed packages into virtual environment
+      cause: No solution found when resolving: `pip`
+      cause: pip is required, but only pip==1.0 is available, and it has no wheels with a matching Python implementation tag (e.g., `cp312`).
+
+    hint: You require CPython 3.12 (`cp312`), but we only found wheels for `pip` (v1.0) with the following Python implementation tag: `py2`
+    ");
+
+    Ok(())
 }
 
 #[test]

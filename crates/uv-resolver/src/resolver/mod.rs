@@ -62,7 +62,7 @@ use crate::prioritized_distribution::{
 };
 use crate::pubgrub::{
     DependencySource, PubGrubDependency, PubGrubPackage, PubGrubPackageInner, PubGrubPriorities,
-    PubGrubPython, Range,
+    PubGrubPython, Range, SoleCandidateContext,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::{ResolutionGraphBuilder, ResolverOutput};
@@ -80,7 +80,7 @@ pub(crate) use crate::resolver::fork_map::{ForkMap, ForkSet};
 pub use crate::resolver::index::InMemoryIndex;
 use crate::resolver::index::ParsedVariantsJsonResponse;
 use crate::resolver::indexes::Indexes;
-use crate::resolver::package_source::PackageSource;
+pub(crate) use crate::resolver::package_source::PackageSource;
 pub use crate::resolver::provider::{
     DefaultResolverProvider, MetadataResponse, PackageVersionsResult, ResolverProvider,
     VariantsJsonResponse, VersionsResponse, WheelMetadataResult,
@@ -2742,9 +2742,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         current_environment: MarkerEnvironment,
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
-        err = NoSolutionError::collapse_local_version_segments(NoSolutionError::collapse_proxies(
-            err,
-        ));
+        let mut sole_candidates = SoleCandidateContext::default();
+        err = NoSolutionError::collapse_local_version_segments(
+            NoSolutionError::collapse_proxies(err),
+            &mut sole_candidates.bounded_dependencies,
+        );
         err = NoSolutionError::narrow_widened_sets(err, known_versions);
 
         let mut unavailable_packages = FxHashMap::default();
@@ -2798,6 +2800,17 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             };
             if let Some(response) = versions_response {
                 if let VersionsResponse::Found(ref version_maps) = *response {
+                    // An installed copy or a second listing can have different metadata
+                    // for the same version. Its rejection may not apply to this index.
+                    if let [version_map] = version_maps.as_slice()
+                        && version_map.len() == 1
+                        && self.installed_packages.get_packages(name).is_empty()
+                    {
+                        sole_candidates
+                            .single_registry_listings
+                            .insert(name.clone());
+                    }
+
                     // Track included and available versions, across all indexes.
                     for version_map in version_maps {
                         let package_included_versions = included_versions
@@ -2875,6 +2888,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             self.index.clone(),
             included_versions,
             available_versions,
+            sole_candidates,
             available_indexes,
             self.selector.clone(),
             self.python_requirement.clone(),
