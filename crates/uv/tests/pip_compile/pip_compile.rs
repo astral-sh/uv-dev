@@ -3528,6 +3528,91 @@ fn compile_exclude_newer() -> Result<()> {
     Ok(())
 }
 
+/// When a newer release fails its Python constraint, its incompatibility can
+/// extend over the gap in published versions. A single eligible file must
+/// keep the lower release outside that gap, even if its other file is undated.
+#[test]
+fn exclude_newer_with_one_dated_wheel_at_edge_of_gap() -> Result<()> {
+    use std::fmt::Write as _;
+
+    let context = uv_test::test_context!("3.12");
+    let index = context.temp_dir.child("simple");
+    let page = index.child("probe");
+    let name = "probe".parse()?;
+    let python4 = ">=4".parse()?;
+    let mut html = String::new();
+    for (version, tag, upload_time, requires_python) in [
+        ("1", "py2.py3-none-any", None, None),
+        ("1", "py3-none-any", Some("2025-01-02T00:00:00Z"), None),
+        ("2", "py3-none-any", Some("2025-01-03T00:00:00Z"), None),
+        (
+            "3",
+            "py3-none-any",
+            Some("2025-01-01T00:00:00Z"),
+            Some(&python4),
+        ),
+    ] {
+        let version = version.parse()?;
+        let (filename, wheel) = WheelBuilder::new(&name, &version)
+            .tag(tag)
+            .requires_python(requires_python)
+            .build();
+        page.child(&filename).write_binary(&wheel)?;
+        write!(html, r#"<a href="{filename}""#)?;
+        if let Some(time) = upload_time {
+            write!(html, r#" data-upload-time="{time}""#)?;
+        }
+        writeln!(html, ">{filename}</a>")?;
+    }
+    page.child("index.html").write_str(&html)?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("probe")?;
+
+    let url = SafeUrl::from_directory_path(&index).expect("absolute temporary directory path");
+    uv_snapshot!(context.pip_compile().args([
+        "requirements.in",
+        "--no-header",
+        "--no-annotate",
+        "--offline",
+        "--default-index",
+        url.as_str(),
+        "--exclude-newer",
+        "2025-01-02T00:00:00.001Z",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    probe==1
+
+    ----- stderr -----
+    warning: `probe-1-py2.py3-none-any.whl` is missing an upload date, but user provided: 2025-01-02T00:00:00.001Z
+    Resolved 1 package in [TIME]
+    ");
+
+    uv_snapshot!(context.pip_compile().args([
+        "requirements.in",
+        "--no-header",
+        "--no-annotate",
+        "--offline",
+        "--default-index",
+        url.as_str(),
+        "--exclude-newer",
+        "2025-01-02T00:00:00Z",
+    ]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    warning: `probe-1-py2.py3-none-any.whl` is missing an upload date, but user provided: 2025-01-02T00:00:00Z
+    error: No solution found when resolving dependencies
+      cause: Because probe==3 requires Python >=4 and only probe==3 is available, we can conclude that all versions of probe cannot be used.
+             And because you require probe, we can conclude that your requirements are unsatisfiable.
+
+    hint: `probe` was filtered by `exclude-newer` to only include packages uploaded before 2025-01-02T00:00:00Z. The latest version satisfying the requirement is v1, published at 2025-01-02T00:00:00Z. Consider using `exclude-newer-package` to override the cutoff for this package.
+    ");
+
+    Ok(())
+}
+
 /// The same file can enable the preview feature and supply a pip-specific cutoff.
 #[test]
 fn compile_exclude_newer_package_date_without_offset() -> Result<()> {
