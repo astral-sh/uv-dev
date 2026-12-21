@@ -10,16 +10,14 @@
 //! could first request that name must exclude it. Then no first differing
 //! decision is possible, even if the package priorities change.
 use super::{
-    ConflictItem, ForkState, FxHashMap, FxHashSet, Identifier, IndexUrl, InstalledPackagesProvider,
-    MarkerTree, MetadataRequests, MetadataResponse, Ordering, PackageName, PackageNodeKind,
-    PendingFork, Preferences, PreviewFeature, PubGrubPackageInner, Range, Resolution,
-    ResolutionGraphBuilder, ResolutionMode, ResolverEnvironment, ResolverState, UniversalMarker,
-    VecDeque, Version, VersionsResponse, debug,
+    ConflictItem, ForkState, FxHashMap, FxHashSet, IndexUrl, InstalledPackagesProvider, MarkerTree,
+    MetadataResponse, Ordering, PackageName, PackageNodeKind, PendingFork, Preferences,
+    PreviewFeature, PubGrubPackageInner, Resolution, ResolutionGraphBuilder, ResolutionMode,
+    ResolverEnvironment, ResolverState, UniversalMarker, VecDeque, Version, VersionsResponse,
+    debug,
 };
-use crate::candidate_selector::CandidateDist;
 use crate::preferences::PreferenceSource;
 use crate::prerelease::PrereleaseSelection;
-use crate::version_map::VersionMapDistHandle;
 use indexmap::IndexSet;
 use petgraph::graph::EdgeIndex;
 use rustc_hash::FxBuildHasher;
@@ -80,7 +78,6 @@ struct Region {
 #[derive(Default)]
 struct Choices {
     versions: Vec<Preferred>,
-    prefetch: Vec<usize>,
 }
 struct Preferred {
     version: Version,
@@ -126,7 +123,6 @@ struct Donor {
     at: Assignment,
     queries: FxHashMap<u64, u64>,
     allowed: Alternatives,
-    prefetch: u64,
     pins: Vec<u32>,
     edges: Vec<u32>,
     cost: usize,
@@ -237,37 +233,10 @@ impl Projections {
             return None;
         }
         let mut preferences = FxHashMap::<_, Choices>::default();
-        let env = ResolverEnvironment::universal(Vec::new());
         for (name, pins) in r.preferences.iter() {
-            let bucket = preferences.entry(name.clone()).or_default();
-            let policy = r.selector.prerelease_strategy().selection(name, &env);
-            let mut eligible = Vec::new();
-            for (marker, _, source, v) in pins {
-                let marker = marker.pep508();
-                let (i, _) = bucket.add(marker, v, source == PreferenceSource::Lock);
-                if v.any_prerelease() {
-                    match policy {
-                        PrereleaseSelection::Disallow => continue,
-                        PrereleaseSelection::PreferStable
-                            if source == PreferenceSource::Resolver =>
-                        {
-                            continue;
-                        }
-                        _ => (),
-                    }
-                }
-                // Prefetch runs over the whole marker space.
-                eligible.push((marker.is_false(), i));
-            }
-            {
-                // Pins already follow version order. Try matching markers first.
-                eligible.sort_by_key(|&(last, _)| last);
-                let mut seen = vec![false; bucket.versions.len()];
-                for (_, i) in eligible {
-                    if !std::mem::replace(&mut seen[i], true) {
-                        bucket.prefetch.push(i);
-                    }
-                }
+            let choices = preferences.entry(name.clone()).or_default();
+            for (marker, _, source, version) in pins {
+                choices.add(marker.pep508(), version, source == PreferenceSource::Lock);
             }
         }
         Some(Box::new(Self {
@@ -298,7 +267,6 @@ impl Projections {
         &self,
         r: &ResolverState<I>,
         s: &ForkState<'_>,
-        requests: &MetadataRequests,
     ) -> Option<Box<Certificate>> {
         let at = s.env.conflict_assignment(&self.bits, &self.sets)?;
         if self.start != Some(at) {
@@ -369,6 +337,19 @@ impl Projections {
                 {
                     return None;
                 }
+                // A wider range can select a local variant even when the public
+                // version is still the first preference. Restrict reuse to a
+                // single index without local versions.
+                let versions = r.index.implicit().get(name)?;
+                let VersionsResponse::Found(maps) = &*versions else {
+                    return None;
+                };
+                let [map] = maps.as_slice() else {
+                    return None;
+                };
+                if map.local() {
+                    return None;
+                }
                 continue;
             }
 
@@ -397,7 +378,6 @@ impl Projections {
         let root = *solution
             .keys()
             .find(|&&id| matches!(&*s.pubgrub.package_store[id], PubGrubPackageInner::Root(_)))?;
-        let mut seeds = FxHashMap::default();
         let mut common = false;
         let mut graph = FxHashMap::<_, Vec<_>>::default();
         let mut reach = FxHashMap::<_, u64>::default();
@@ -433,7 +413,6 @@ impl Projections {
                         _ => return None,
                     };
                     common |= seed == COMMON;
-                    seeds.insert(child, seed);
                     reach.insert(child, seed);
                     queue.push_back((child, seed));
                 }
@@ -503,7 +482,6 @@ impl Projections {
                 }
             }
         }
-        let mut incoming = FxHashMap::<_, Vec<_>>::default();
         // Every initial requirement names the sole workspace member. If
         // it is required by URL, its base, extras and groups all have
         // DirectUrl priority. They must be decided before any registry
@@ -524,25 +502,20 @@ impl Projections {
             let first = project_first
                 && s.pubgrub.package_store[parent].name_no_root() == Some(&self.project);
             for (child, range) in deps {
-                let Some(name) = s.pubgrub.package_store[child]
-                    .name_no_root()
-                    .filter(|&n| n != &self.project)
-                else {
+                let Some(name) = s.pubgrub.package_store[child].name_no_root() else {
                     continue;
                 };
-                let roots = if parent == root {
-                    seeds[&child]
-                } else {
-                    reach[&parent]
+                let Some(alternatives) = allowed.get_mut(name) else {
+                    continue;
                 };
-                incoming.entry(name).or_default().push((range, roots));
-                if let Some(rows) = allowed.get_mut(name) {
-                    for alt in rows {
-                        if range.contains(&self.preferences[name].versions[alt.version].version) {
-                            alt.admitted |= roots;
-                        } else if first && !proxies.contains(name) {
-                            alt.excluded_first |= roots;
-                        }
+                // All root dependencies name the project, which has no alternatives.
+                let roots = reach[&parent];
+                for alternative in alternatives {
+                    if range.contains(&self.preferences[name].versions[alternative.version].version)
+                    {
+                        alternative.admitted |= roots;
+                    } else if first && !proxies.contains(name) {
+                        alternative.excluded_first |= roots;
                     }
                 }
             }
@@ -552,7 +525,6 @@ impl Projections {
                 at,
                 queries,
                 allowed,
-                prefetch: prefetch_blockers(r, s, requests, &self.preferences, &incoming)?,
                 pins: Vec::new(),
                 edges: Vec::new(),
                 cost: 0,
@@ -731,7 +703,7 @@ impl Donor {
             return bits;
         }
         let mut cacheable = true;
-        let mut blocked = self.prefetch;
+        let mut blocked = 0;
         for &id in &self.pins {
             let pin = cx.pins.get(id);
             if !pin.check {
@@ -800,116 +772,6 @@ impl Donor {
         }
         blocked
     }
-}
-
-/// Would prefetch under any surviving set of requirements be idempotent?
-///
-/// Each undecided range is contained in at least one incoming range. It
-/// contains their intersection. A version every edge admits is therefore a
-/// stopping point for descending selection. Use the initial preference order
-/// since prefetch runs outside the fork, without its learned preferences.
-fn prefetch_blockers<I: InstalledPackagesProvider>(
-    r: &ResolverState<I>,
-    s: &ForkState<'_>,
-    requests: &MetadataRequests,
-    choices: &FxHashMap<PackageName, Choices>,
-    incoming: &FxHashMap<&PackageName, Vec<(&Range<Version>, u64)>>,
-) -> Option<u64> {
-    let mut budget = 65_536_usize;
-    let mut blocked = 0;
-    for (&name, rows) in incoming {
-        let response = requests.request_package(name, None).ok()?.wait();
-        let VersionsResponse::Found(maps) = &*response else {
-            return None;
-        };
-        let [map] = maps.as_slice() else {
-            return None;
-        };
-        // A preference can select a local variant of its public version.
-        // Exclude roots whose requirements might admit any such variant.
-        if map.local() {
-            for v in map.versions() {
-                budget = budget.checked_sub(1)?;
-                if v.is_local() {
-                    budget = budget.checked_sub(rows.len())?;
-                    for &(range, roots) in rows {
-                        if range.contains(v) {
-                            blocked |= roots;
-                        }
-                    }
-                }
-            }
-        }
-        // Allow is unconditional. The other settings both try stable first.
-        let allow = matches!(
-            r.selector.prerelease_strategy().selection(name, &s.env),
-            PrereleaseSelection::Allow
-        );
-        let mut visit = |version: &Version, entry: VersionMapDistHandle<'_>| -> Option<bool> {
-            budget = budget.checked_sub(rows.len())?;
-            let mut every = true;
-            let mut roots = 0;
-            for &(range, mask) in rows {
-                if range.contains(version) {
-                    roots |= mask;
-                } else {
-                    every = false;
-                }
-            }
-            if roots == 0 {
-                return Some(false);
-            }
-            let Ok(cached) = entry.cached_for_prefetch() else {
-                blocked |= roots;
-                return Some(false);
-            };
-            let Some(dist) = cached else {
-                return Some(false);
-            };
-            let CandidateDist::Compatible(dist) = CandidateDist::from(dist) else {
-                return Some(false);
-            };
-            let fits = dist
-                .requires_python()
-                .is_none_or(|requires| s.python_requirement.target().is_contained_by(requires));
-            if fits
-                && r.index
-                    .distributions()
-                    .get_registered(dist.for_resolution().distribution_id())
-                    .is_none()
-            {
-                blocked |= roots;
-            }
-            Some(every)
-        };
-        let mut pinned = false;
-        if let Some(prefs) = choices.get(name) {
-            'prefs: for &i in &prefs.prefetch {
-                let v = &prefs.versions[i].version;
-                for (_, entry) in map.iter(&Range::singleton(v.clone())) {
-                    if visit(v, entry)? {
-                        pinned = true;
-                        break 'prefs;
-                    }
-                }
-            }
-        }
-        if !pinned {
-            let mut completed = false;
-            for (version, entry) in map.iter_included(&Range::full()).rev() {
-                if (allow || !version.any_prerelease()) && visit(version, entry)? {
-                    completed = true;
-                    break;
-                }
-            }
-            if !completed {
-                for (_, mask) in rows {
-                    blocked |= mask;
-                }
-            }
-        }
-    }
-    Some(blocked)
 }
 
 /// Evaluating just one extra predicate is enough to ignore aliases belonging

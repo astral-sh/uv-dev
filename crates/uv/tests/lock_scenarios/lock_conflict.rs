@@ -12247,12 +12247,10 @@ fn dropping_one_conflicting_extra_preserves_independent_paths() -> Result<()> {
     Ok(())
 }
 
-/// In the fork with neither extra, only the driver requires an anchor.
-/// Resolution keeps the version from an earlier fork. Metadata prefetch
-/// sees the relaxed range and caches version 2. A later offline command
-/// can observe whether that request was skipped.
+/// Without either extra, the driver permits both versions. The preference
+/// learned in the constrained fork still selects version 1 for the driver.
 #[test]
-fn dropping_the_last_bound_preserves_metadata_prefetch() -> Result<()> {
+fn dropping_the_last_bound_keeps_the_learned_preference() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let server = PackseServer::from_inline_toml(
         r#"
@@ -12303,19 +12301,13 @@ fn dropping_the_last_bound_preserves_metadata_prefetch() -> Result<()> {
     Resolved 3 packages in [TIME]
     ");
 
-    context
-        .temp_dir
-        .child("requirements.in")
-        .write_str("anchor==2")?;
-    uv_snapshot!(context.filters(), context.pip_compile().args([
-        "requirements.in", "--offline", "--default-index", &index, "--no-header", "--no-annotate",
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--offline", "--no-hashes", "--no-header", "--no-annotate",
     ]), @"
     exit_code: 0 (success)
     ----- stdout -----
-    anchor==2
-
-    ----- stderr -----
-    Resolved 1 package in [TIME]
+    anchor==1
+    driver==1
     ");
     Ok(())
 }

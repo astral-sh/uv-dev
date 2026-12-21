@@ -596,7 +596,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             let mut certificate = projections
                                 .as_mut()
                                 .filter(|_| initial)
-                                .and_then(|cache| cache.certify(self.as_ref(), &state, requests));
+                                .and_then(|cache| cache.certify(self.as_ref(), &state));
                             let (resolution, mut arena) = state.into_resolution();
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);

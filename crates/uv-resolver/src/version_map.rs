@@ -369,25 +369,6 @@ impl<'a> VersionMapDistHandle<'a> {
         }
     }
 
-    /// Inspect a distribution without initializing it. An embedded metadata
-    /// response can replace an earlier response even when the distribution
-    /// was already registered, so decline that case too.
-    pub(crate) fn cached_for_prefetch(&self) -> Result<Option<&'a PrioritizedDist>, ()> {
-        match self.inner {
-            VersionMapDistHandleInner::Eager(dist) => Ok(Some(dist)),
-            VersionMapDistHandleInner::Lazy { lazy, dist } => match &dist.simple {
-                Some(simple) => {
-                    let datum = lazy.simple_metadata.datum(simple.datum_index).ok_or(())?;
-                    if datum.metadata.is_some() {
-                        return Err(());
-                    }
-                    Ok(simple.dist.get().ok_or(())?.as_ref())
-                }
-                None => Ok(dist.flat.as_ref()),
-            },
-        }
-    }
-
     /// Returns a prioritized distribution from this handle.
     pub(crate) fn prioritized_dist(&self) -> Option<&'a PrioritizedDist> {
         match self.inner {
