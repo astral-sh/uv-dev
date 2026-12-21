@@ -1,0 +1,59 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 20793,
+        "title": "Add `--fix` to `uv check`",
+        "url": "https://github.com/astral-sh/uv/pull/20793",
+        "state": "merged",
+        "reason": "Adds a dedicated uv flag that invokes ty’s safe fixes through the existing check path, with coverage for `--all-packages`. It is a precedent for an explicit operation that changes files. Baseline generation is a separate operation."
+      },
+      {
+        "kind": "pull_request",
+        "number": 20628,
+        "title": "Add `--package` and `--all-packages` to `uv check`",
+        "url": "https://github.com/astral-sh/uv/pull/20628",
+        "state": "merged",
+        "reason": "Adds workspace member selection and supplies ty with explicit paths, including members outside the workspace root. It establishes the target selection the baseline write would reuse."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21555,
+        "title": "Respect ty exclusions in `uv check`",
+        "url": "https://github.com/astral-sh/uv/pull/21555",
+        "state": "merged",
+        "reason": "Shows how file selection affects parity even in the same environment. Automatically selected virtual workspace members respect ty exclusions, while explicit `--all-packages` selection checks each member."
+      },
+      {
+        "kind": "issue",
+        "number": 19985,
+        "title": "Add --output-format= to check subcommand",
+        "url": "https://github.com/astral-sh/uv/issues/19985",
+        "state": "open",
+        "reason": "Tracks diagnostic output formats. A maintainer explained that arbitrary arguments after `--` are unsuitable because `uv check` may invoke multiple tools."
+      },
+      {
+        "kind": "issue",
+        "number": 19791,
+        "title": "Allow users to specify a custom ty configuration file when running `uv check`",
+        "url": "https://github.com/astral-sh/uv/issues/19791",
+        "state": "open",
+        "reason": "Requests a targeted way to choose the ty configuration file read by each pre-commit run. This report asks to write the baseline named in the active configuration."
+      },
+      {
+        "kind": "issue",
+        "number": 22941,
+        "title": "Allow customizing the type checker used in `uv check`",
+        "url": "https://github.com/astral-sh/uv/issues/22941",
+        "state": "open",
+        "reason": "Discusses how alternative checkers would receive workspace targets, the environment, and operations such as `--fix`. The Pyrefly prototype in astral-sh/uv#23309 focuses on selecting a checker and mapping those inputs."
+      }
+    ],
+    "search_scope": "Searched open and closed astral-sh/uv issues for the exact flag, parser error, and baseline filename, then for diagnostic suppression, baseline creation and refresh, workspace import resolution, package selection, and checker argument forwarding. Used authenticated repository listings to search open, closed, and merged PR titles and bodies back to January 2026 after the PR search index failed to surface known PRs. Checked release-specific fixes and followed maintainer references. Ruled out astral-sh/uv#21720 because its diagnostic mismatch involved Python-version precedence and was fixed in ty 0.0.82, and astral-sh/uv#23482 because it changed the default ty version range."
+  },
+  "type": "enhancement",
+  "type_reason": "The request adds a write operation to the experimental `uv check` command. Ty 1.5.0 documents baseline updates through `ty check`, and both uv 0.14.0 and the checkout lack the `--update-baseline` option. The report’s root-only sync is consistent with documented `uv run` behavior, and no earlier item tracks writing the baseline with `uv check`’s selection.",
+  "summary": "The closest precedents are the dedicated `--fix` flag and the workspace target-selection changes. The open discussions cover output formatting, custom ty configuration, and alternative checkers.",
+  "draft_response": "`uv check` uses the baseline configured in `[tool.ty]`. To update it today, run `uv run --all-packages ty check --update-baseline` from the workspace root. Use the same ty version and pass explicit paths or exclusions if ty’s file discovery differs from your `uv check` invocation.\n\nA dedicated flag would let you update the baseline with the environment and targets `uv check` already selects. We’d need to decide how that operation fits the checker interface discussed in astral-sh/uv#22941."
+}
