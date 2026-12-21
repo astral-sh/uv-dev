@@ -38,11 +38,17 @@ In `crates/uv/tests/build/audit.rs`, `audit_vulnerability_found` locks registry-
 
 ## Fix
 
-The shared audit operation now uses the lockfile's local-source predicate to exclude direct local paths before converting packages to OSV name/version queries. This covers local directories, editable directories, and local archives. The traversal follows the dependencies of filtered packages, so their registry-backed dependencies can be audited.
+The draft patch in astral-sh/uv-dev#3735 uses the lockfile's local-source predicate to exclude direct local paths before converting packages to OSV name/version queries. This covers local directories, editable directories, and local archives. The traversal follows the dependencies of filtered packages, so their registry-backed dependencies can be audited.
 
 The parent test, `audit_local_directory_matches_pypi` in `crates/uv/tests/build/audit.rs`, passed with its original false-positive snapshot. After changing it to expect exit 0 and zero audited packages, it failed against the original implementation because OSV returned the mocked NumPy advisory. The existing `tool_audit_vulnerability` test in `crates/uv/tests/tool/tool_audit.rs` now also installs the fixture wheel by path and audits the resulting tool lockfile. This second snapshot failed before the fix with the same attribution error. The original flat-index install in that test still exercises advisory reporting.
 
 Seven focused debug-profile integration tests passed after the fix. They cover the local project and tool lockfile round trips, registry and script vulnerability reports, workspace discovery, and PEP 792 project status queries. A separate `uv audit --frozen` round trip through an editable `numpy` dependency confirmed that OSV received only the transitive registry dependency `iniconfig==2.0.0`. The original two-project reproduction against the default OSV service also exited 0 with the patched debug binary and CPython 3.15.3. Formatting and diff checks passed.
+
+### Advisory coverage
+
+A maintainer noted in astral-sh/uv#24129 that Python's package name and version do not establish whether a local path contains the same project published on PyPI. The current lookup can surface relevant advisories for a local copy of a PyPI release. Excluding all direct local paths avoids the reproduced false positive and could also suppress a relevant advisory for such a copy. The recorded validation covers the unrelated namesake and transitive registry dependencies. Advisory coverage for local copies of public releases remains unverified, and the discussion leaves the desired behavior open.
+
+The maintainer pointed to using distinct internal package names as a way to avoid collisions where renaming is feasible.
 
 ## Related
 
@@ -60,5 +66,3 @@ Seven focused debug-profile integration tests passed after the fix. They cover t
 ## Search scope
 
 The issue search covered open and closed issues and pull requests for audit false positives, same-name packages, local paths, OSV matching, package origin, private indexes, and exclusions. It also reviewed the `area:uv-audit` label, roadmap comments, linked items, and audit-file history. PR listings and commit history supplemented keyword search. No duplicate or prior fix for the specific mismatch was found. astral-sh/uv#22985 and astral-sh/uv#22990 concern duplicate advisory records for the same package. astral-sh/uv#14030 concerns conflicting installed modules.
-
-Pull request: https://github.com/astral-sh/uv-dev/pull/3735
