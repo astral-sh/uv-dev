@@ -23,8 +23,10 @@ use crate::version_map::VersionMapDistHandle;
 use indexmap::IndexSet;
 use petgraph::graph::EdgeIndex;
 use rustc_hash::FxBuildHasher;
+use uv_distribution_types::RequirementSource;
 use uv_normalize::ExtraName;
 use uv_pep508::MarkerTreeKind;
+use uv_pypi_types::{ConflictSet, VerbatimParsedUrl};
 
 const COMMON: u64 = 1 << 63;
 const MAX_GRAPH_ITEMS: usize = 1_500_000;
@@ -56,8 +58,9 @@ impl<T: Eq + std::hash::Hash> Table<T> {
     }
 }
 
-pub(super) struct Projections {
+pub(super) struct Projections<'r> {
     project: PackageName,
+    members: &'r FxHashMap<PackageName, VerbatimParsedUrl>,
     bits: FxHashMap<ConflictItem, u64>,
     sets: Vec<u64>,
     extras: FxHashMap<ExtraName, u64>,
@@ -140,16 +143,15 @@ pub(super) struct Certificate {
     local: Vec<(MarkerTree, u64)>,
     pub(super) merged: Vec<EdgeIndex>,
 }
-impl Projections {
+impl<'r> Projections<'r> {
     #[inline(never)]
     pub(super) fn new<I: InstalledPackagesProvider>(
-        resolver: &ResolverState<I>,
+        resolver: &'r ResolverState<I>,
         initial: &[PendingFork<'_>],
     ) -> Option<Box<Self>> {
         let r = resolver;
         if initial.len() < 2
             || r.conflicts.is_empty()
-            || r.workspace_members.len() != 1
             || !matches!(r.options.resolution_mode, ResolutionMode::Highest)
             // Wheel coverage depends on the paths discovered at the time of
             // selection. Dropping an extra can expose a different path first
@@ -168,7 +170,30 @@ impl Projections {
         {
             return None;
         }
-        let project = r.workspace_members.first()?;
+        // Only the conflicting extras on one member can vary. All other
+        // members must be plain, unconditional roots at fixed directory sources.
+        let project = r
+            .conflicts
+            .iter()
+            .flat_map(ConflictSet::iter)
+            .next()?
+            .package();
+        let members = r.urls.fixed_members()?;
+        let mut required = FxHashSet::default();
+        for req in &r.requirements {
+            let member = members.get(&req.name)?;
+            if !req.marker.is_true()
+                || !matches!(req.source, RequirementSource::Directory { .. })
+                || req.source.to_verbatim_parsed_url()?.parsed_url != member.parsed_url
+                || (req.name != *project && (!req.extras.is_empty() || !req.groups.is_empty()))
+            {
+                return None;
+            }
+            required.insert(&req.name);
+        }
+        if !required.contains(project) || required.len() != members.len() {
+            return None;
+        }
         // The solved edges already include constraints and overrides. Allow
         // registry bounds on other names that apply in the same marker region
         // regardless of which conflicting extras are enabled.
@@ -178,33 +203,19 @@ impl Projections {
             .chain(r.modifiers.global_overrides())
             .chain(r.modifiers.scoped_overrides());
         for req in modifiers {
-            if req.name == *project
+            if members.contains_key(&req.name)
                 || !req.extras.is_empty()
                 || !req.groups.is_empty()
-                || !matches!(
-                    req.source,
-                    uv_distribution_types::RequirementSource::Registry { index: None, .. }
-                )
+                || !matches!(req.source, RequirementSource::Registry { index: None, .. })
                 || req.marker.without_extras() != req.marker
             {
                 return None;
             }
         }
-        if !r.urls.single_member(project)
-            || r.requirements
-                .iter()
-                .any(|req| req.name != *project || req.marker != MarkerTree::TRUE)
-        {
-            return None;
-        }
         let mut bits = FxHashMap::default();
         let mut extras = FxHashMap::default();
         let mut group_mask = 0;
-        for item in r
-            .conflicts
-            .iter()
-            .flat_map(uv_pypi_types::ConflictSet::iter)
-        {
+        for item in r.conflicts.iter().flat_map(ConflictSet::iter) {
             if item.package() != project || bits.len() >= 63 {
                 return None;
             }
@@ -272,6 +283,7 @@ impl Projections {
         }
         Some(Box::new(Self {
             project: project.clone(),
+            members,
             bits,
             sets,
             extras,
@@ -322,16 +334,17 @@ impl Projections {
             else {
                 continue;
             };
+            let workspace = self.members.contains_key(name);
             if !marker.is_true() {
-                if name == &self.project {
+                if workspace {
                     return None;
                 }
                 continue;
             }
-            if kind.group().is_some() && name != &self.project {
-                return None;
-            }
             if name != &self.project && !kind.is_base() {
+                if workspace || kind.group().is_some() {
+                    return None;
+                }
                 continue;
             }
             let response = s.pins.metadata(name, version)?.0.wait();
@@ -342,33 +355,42 @@ impl Projections {
                 // Both forks include the same groups. Require unconditional
                 // dependencies and exclude recursive requests for the project.
                 let deps = archive.metadata.dependency_groups.get(group)?.as_ref();
-                if deps
-                    .iter()
-                    .any(|d| d.name == self.project || !d.groups.is_empty() || !d.marker.is_true())
-                {
+                if deps.iter().any(|d| {
+                    self.members.contains_key(&d.name)
+                        || !d.groups.is_empty()
+                        || !d.marker.is_true()
+                }) {
                     return None;
                 }
                 deps
             } else {
                 archive.metadata.requires_dist.as_ref()
             };
-            // This rules out even an inactive non-registry requirement.
-            if deps.iter().any(|d| {
-                !matches!(
-                    d.source,
-                    uv_distribution_types::RequirementSource::Registry { index: None, .. }
-                )
-            }) {
-                return None;
-            }
-
-            if name != &self.project {
-                if s.source(name, version).0.is_some()
-                    || deps.iter().any(|d| d.name == self.project)
-                    || !r.installed_packages.get_packages(name).is_empty()
+            for d in deps {
+                if let Some(src) = self.members.get(&d.name)
+                    && (name != &self.project || d.name != self.project)
                 {
+                    // A member may point at another plain, globally required
+                    // base. It cannot activate an extra or change its URL.
+                    if !workspace
+                        || d.source.to_verbatim_parsed_url()?.parsed_url != src.parsed_url
+                        || !d.extras.is_empty()
+                        || !d.groups.is_empty()
+                        || !d.marker.without_extras().is_true()
+                    {
+                        return None;
+                    }
+                } else if !matches!(d.source, RequirementSource::Registry { index: None, .. }) {
                     return None;
                 }
+            }
+            if !workspace
+                && (s.source(name, version).0.is_some()
+                    || !r.installed_packages.get_packages(name).is_empty())
+            {
+                return None;
+            }
+            if name != &self.project {
                 continue;
             }
 
@@ -429,7 +451,7 @@ impl Projections {
                             name,
                             kind,
                             marker: MarkerTree::TRUE,
-                        } if name == &self.project && kind.is_base() => COMMON,
+                        } if self.members.contains_key(name) && kind.is_base() => COMMON,
                         _ => return None,
                     };
                     common |= seed == COMMON;
@@ -484,7 +506,7 @@ impl Projections {
                 continue;
             };
             nodes.insert((name.clone(), kind.clone()), support);
-            if name == &self.project {
+            if self.members.contains_key(name) {
                 // Also rules out indirect activation of a conflicting root.
                 if support != self.supplier(kind.extra()) {
                     return None;
@@ -504,29 +526,17 @@ impl Projections {
             }
         }
         let mut incoming = FxHashMap::<_, Vec<_>>::default();
-        // Every initial requirement names the sole workspace member. If
-        // it is required by URL, its base, extras and groups all have
-        // DirectUrl priority. They must be decided before any registry
-        // package. A retained edge from one of them therefore constrains
-        // the first registry decision for its target. This only helps if
-        // that name has just one package ID. A proxy with its own range
-        // could still pick the higher pin first.
-        let project_first = !allowed.is_empty()
-            && s.fork_urls.contains_key(&self.project)
-            && !r.requirements.is_empty()
-            && r.requirements.iter().all(|req| {
-                matches!(
-                    req.source,
-                    uv_distribution_types::RequirementSource::Directory { .. }
-                )
-            });
+        // The project's direct URL gives its base, groups and extras priority
+        // over registry packages. A retained edge from that root constrains the
+        // first registry decision, unless a proxy could decide the name first.
+        let project_first = !allowed.is_empty() && s.fork_urls.contains_key(&self.project);
         for (parent, deps) in graph {
             let first = project_first
                 && s.pubgrub.package_store[parent].name_no_root() == Some(&self.project);
             for (child, range) in deps {
                 let Some(name) = s.pubgrub.package_store[child]
                     .name_no_root()
-                    .filter(|&n| n != &self.project)
+                    .filter(|&n| !self.members.contains_key(n))
                 else {
                     continue;
                 };
@@ -585,7 +595,7 @@ impl Projections {
                     index: node.index.clone(),
                     version: id,
                     support,
-                    check: node.name != self.project && node.kind.is_base(),
+                    check: !self.members.contains_key(&node.name) && node.kind.is_base(),
                 };
                 if let Some(key) = self.pins.intern(pin) {
                     c.donor.pins.push(key);

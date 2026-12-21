@@ -12685,3 +12685,97 @@ fn group_and_extra_with_same_name_lock_independently() -> Result<()> {
     ");
     Ok(())
 }
+
+/// Every solve includes both workspace roots. Only an app using the draw extra
+/// should install Studio and get the new ink release through that path.
+#[test]
+fn dropping_an_extra_keeps_the_other_workspace_roots() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.codec.versions."1.0"]
+        sdist = false
+        [packages.codec.versions."2.0"]
+        sdist = false
+        [packages.ink.versions."1.0"]
+        sdist = false
+        [packages.ink.versions."2.0"]
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "app"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        read = ["codec==2"]
+        draw = ["studio"]
+        tiny = [
+            "codec==1; sys_platform == 'win32'",
+            "codec==2; sys_platform != 'win32'",
+        ]
+
+        [tool.uv]
+        package = false
+        conflicts = [
+            [{ extra = "tiny" }, { extra = "read" }],
+            [{ extra = "tiny" }, { extra = "draw" }],
+        ]
+        [tool.uv.workspace]
+        members = ["studio"]
+        [tool.uv.sources]
+        studio = { workspace = true }
+        "#,
+    )?;
+    context.temp_dir.child("studio/pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "studio"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["app", "ink"]
+
+        [tool.uv]
+        package = false
+        [tool.uv.sources]
+        app = { workspace = true }
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "ink==1.0"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "ink"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    Updated ink v1.0 -> v2.0
+    ");
+
+    let export = ["--frozen", "--no-header", "--no-annotate", "--no-hashes"];
+    uv_snapshot!(context.filters(), context.export().args(export).arg("--extra=read"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    codec==2.0
+    ");
+    uv_snapshot!(context.filters(), context.export().args(export).arg("--extra=draw"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ink==2.0
+    ");
+    uv_snapshot!(context.filters(), context.export().args(export).args(["--all-packages", "--extra=read"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    codec==2.0
+    ink==2.0
+    ");
+
+    Ok(())
+}
