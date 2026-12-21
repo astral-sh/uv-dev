@@ -32,6 +32,11 @@ pub(crate) struct PubGrubPriorities {
 }
 
 impl PubGrubPriorities {
+    /// Names mentioned by direct, transitive and proxy dependencies, including rejected versions.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &PackageName> {
+        self.package_priority.keys()
+    }
+
     /// Add a [`PubGrubPackage`] to the priority map.
     pub(crate) fn insert(
         &mut self,
