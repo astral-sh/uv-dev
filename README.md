@@ -8,11 +8,13 @@
 
 The reporter sees intermittent stack overflows while building dependencies from source on x86_64 NixOS and Windows 11 with Python 3.15.2. They report that uv 0.13.17 completes the example and that uv 0.14.0 and development commit `cb34a65a28e3f44e3fc2f2f4df026345965c654e` can crash.
 
-A 0.14.0 debug build aborts during forced dependency source builds. The closest related work covers a fixed Windows wheel-unpacking overflow and an open change for deeply nested marker comparisons.
+A 0.14.0 debug build aborts during forced dependency source builds. A maintainer independently reproduced the overflow with many nested source builds. The closest related work covers a fixed Windows wheel-unpacking overflow and an open change for deeply nested marker comparisons.
 
 ## Reproduction
 
-The maintainer reported difficulty browsing the Codeberg example and asked which part is required to trigger the crash. The discussion has yet to isolate a required dependency or setting.
+The maintainer has a separate reproduction involving many nested source builds. The discussion does not include that reproduction’s dependency graph, command, platform, or build profile. The minimum nesting depth and the code path that exhausts the stack remain unknown.
+
+### Reporter’s example
 
 The example declares Python `>=3.15` and has one direct dependency, `pre-commit`. The NixOS log records this command from the example’s `subtrees/uv` checkout, with the project root two directories above.
 
@@ -22,7 +24,7 @@ cargo run -- --verbose --directory ../.. run --no-binary -- pre-commit --version
 
 Cargo ran an unoptimized uv 0.14.0 binary. The `--no-binary` flag forces dependency builds from source. The reproducer was reviewed as text and was not executed.
 
-The remaining checks are to isolate the smallest dependency set and settings that still trigger the overflow, and to check whether the published uv 0.14.0 binary also crashes with `uv run --no-binary -- pre-commit --version` from the example’s project root.
+The maintainer’s reproduction gives the investigation a way to isolate which nested builds trigger the overflow. The published uv 0.14.0 binary can still be checked against the reporter’s example by running `uv run --no-binary -- pre-commit --version` from the project root.
 
 ## Classification
 
