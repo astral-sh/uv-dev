@@ -52621,3 +52621,464 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
 
     Ok(())
 }
+
+/// The lock pins renderer 2 across all groups. Adding the viewer requires
+/// renderer 1 on Python 3.12. The modern group disallows that version.
+#[cfg(feature = "test-universal")]
+#[test]
+fn conflicting_groups_recheck_a_pin_after_new_dependencies() -> Result<()> {
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.viewer.versions."1"]
+        requires = ["renderer<2; python_version < '3.13'"]
+
+        [packages.report.versions."1"]
+        requires = ["renderer"]
+
+        [packages.renderer.versions."1"]
+        [packages.renderer.versions."2"]
+
+        [packages.backend.versions."1"]
+        [packages.backend.versions."2"]
+    "#})?;
+    let manifest = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = [
+            "report",
+            "backend==1; python_version < '3.13'",
+            "backend==2; python_version >= '3.13'",
+        ]
+
+        [dependency-groups]
+        modern = ["renderer>=2"]
+        compat = ["viewer"]
+        window = ["backend"]
+        console = ["report"]
+
+        [tool.uv]
+        package = false
+        conflicts = [
+            [{ group = "modern" }, { group = "compat" }],
+            [{ group = "window" }, { group = "console" }],
+        ]
+    "#};
+    let context = uv_test::test_context!("3.13");
+    let project = context.temp_dir.child("pyproject.toml");
+    project.write_str(&manifest.replace(r#"compat = ["viewer"]"#, "compat = []"))?;
+    let index = server.index_url();
+    context
+        .lock()
+        .arg("--index-url")
+        .arg(&index)
+        .assert()
+        .success();
+    let locked = context.read("uv.lock");
+    let upgrade = ["--index-url", &index, "--upgrade-package", "report"];
+
+    // Console can be used with modern, so adding the viewer there fails.
+    project.write_str(&manifest.replace(
+        r#"console = ["report"]"#,
+        r#"console = ["report", "viewer"]"#,
+    ))?;
+    uv_snapshot!(context.filters(), context.lock().args(upgrade), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies for split (markers: python_full_version == '3.12.*'; included: project[group:console], project[group:modern]; excluded: project[group:compat], project[group:window])
+      cause: Because all versions of viewer depend on renderer{python_full_version < '3.13'}<2 and project:modern depends on renderer>=2, we can conclude that project:modern and all versions of viewer are incompatible.
+             And because project:console depends on viewer, we can conclude that project:console and project:modern are incompatible.
+             And because your project requires project:console and project:modern, we can conclude that your project's requirements are unsatisfiable.
+
+    hint: While the active Python version is 3.13, the resolution failed for other Python versions supported by your project. Consider limiting your project's supported Python versions using `requires-python`.
+    ");
+    assert_eq!(context.read("uv.lock"), locked);
+
+    // Compat conflicts with modern, so it can use the viewer.
+    project.write_str(manifest)?;
+    context.lock().args(upgrade).assert().success();
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--group", "compat", "--group", "window",
+        "--no-header", "--no-annotate", "--no-hashes", "--no-emit-project",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    backend==1 ; python_full_version < '3.13'
+    backend==2 ; python_full_version >= '3.13'
+    renderer==1 ; python_full_version < '3.13'
+    renderer==2 ; python_full_version >= '3.13'
+    report==1
+    viewer==1
+    ");
+    Ok(())
+}
+
+/// A runtime change rules out the pinned plugin. In the legacy group, the
+/// codec requirement also rules out the renderer chosen by other groups.
+#[cfg(feature = "test-universal")]
+#[test]
+fn conflicting_groups_recheck_transitive_pins_after_backtracking() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages]
+        plugin.versions."1" = { requires = ["runtime==1", "renderer"] }
+        plugin.versions."2" = { requires = ["runtime==2", "preview"] }
+        preview.versions."1" = { requires = ["renderer"] }
+        renderer.versions."1" = { requires = ["codec==1"] }
+        renderer.versions."2" = { requires = ["codec==2"] }
+        codec.versions."1" = {}
+        codec.versions."2" = {}
+        runtime.versions."1" = {}
+        runtime.versions."2" = {}
+    "#})?;
+    let project = context.temp_dir.child("pyproject.toml");
+    let header = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.13,<3.14"
+    "#};
+    project.write_str(&format!("{header}dependencies = ['plugin']\n"))?;
+    context
+        .lock()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .assert()
+        .success();
+
+    let requirements = indoc! {r#"
+        dependencies = ["runtime==1", "plugin"]
+
+        [dependency-groups]
+        legacy = ["codec==1"]
+        modern = []
+        east = []
+        west = ["runtime"]
+
+        [tool.uv]
+        conflicts = [
+            [{ group = "legacy" }, { group = "modern" }],
+            [{ group = "east" }, { group = "west" }],
+        ]
+    "#};
+    project.write_str(&format!("{header}{requirements}"))?;
+    context
+        .lock()
+        .args(["--upgrade-package", "runtime", "--index-url"])
+        .arg(server.index_url())
+        .assert()
+        .success();
+    context
+        .sync()
+        .args([
+            "--frozen",
+            "--group",
+            "legacy",
+            "--group",
+            "west",
+            "--index-url",
+        ])
+        .arg(server.index_url())
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.pip_freeze().args(["--python", ".venv", "--quiet"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    codec==1
+    plugin==1
+    renderer==1
+    runtime==1
+    ");
+    Ok(())
+}
+
+/// The palette has no dependencies. Even so, deciding it can affect which
+/// assignments PubGrub keeps during backtracking. A targeted runtime upgrade
+/// should still install runtime 2 after another group solves the palette.
+#[cfg(feature = "test-universal")]
+#[test]
+fn conflicting_groups_preserve_backtracking_during_an_upgrade() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages]
+        adapter.versions."1" = {}
+        adapter.versions."2" = { requires = ["runtime<2"] }
+        formatter.versions."1" = {}
+        formatter.versions."2" = { requires = ["palette==1", "schema==3"] }
+        palette.versions."1" = {}
+        report.versions."1" = {}
+        report.versions."2" = { requires = ["palette", "schema>=1,<3"] }
+        runtime.versions."1" = {}
+        runtime.versions."2" = {}
+        schema.versions."1" = { requires = ["adapter<2", "runtime==1"] }
+        schema.versions."2" = { requires = ["report<2"] }
+    "#})?;
+    let project = context.temp_dir.child("pyproject.toml");
+    let common = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.13,<3.14"
+    "#};
+    project.write_str(&format!("{common}dependencies = ['palette==1']\n"))?;
+    context
+        .lock()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .assert()
+        .success();
+
+    let groups = indoc! {r#"
+        [dependency-groups]
+        assets = ["adapter", "formatter", "report", "runtime"]
+        css = []
+        html = []
+        render = ["palette==1"]
+
+        [tool.uv]
+        conflicts = [
+            [{ group = "render" }, { group = "assets" }],
+            [{ group = "css" }, { group = "html" }],
+        ]
+    "#};
+    project.write_str(&format!("{common}{groups}"))?;
+    context
+        .lock()
+        .args(["--upgrade-package", "runtime", "--index-url"])
+        .arg(server.index_url())
+        .assert()
+        .success();
+    context
+        .sync()
+        .args(["--frozen", "--only-group", "assets", "--index-url"])
+        .arg(server.index_url())
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.pip_freeze().args(["--python", ".venv", "--quiet"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    adapter==1
+    formatter==1
+    report==1
+    runtime==2
+    ");
+    Ok(())
+}
+
+/// A completed fork adds a preference for client 2. An unconstrained group
+/// solved later should use that version even though the lock pinned client 1.
+#[cfg(feature = "test-universal")]
+#[test]
+fn conflicting_groups_honor_preferences_added_during_an_upgrade() -> Result<()> {
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.client.versions."1"]
+        [packages.client.versions."2"]
+        [packages.engine.versions."1"]
+        [packages.engine.versions."2"]
+        requires = ["client"]
+    "#})?;
+    let manifest = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0"
+        requires-python = ">=3.12"
+        dependencies = ["engine"]
+
+        [dependency-groups]
+        stable = ["client==1"]
+        modern = ["client>=2"]
+        dev = ["client"]
+        tests = ["engine"]
+        docs = ["engine"]
+
+        [tool.uv]
+        package = false
+        conflicts = [
+            [{group = "dev"}, {group = "modern"}, {group = "stable"}],
+            [{group = "docs"}, {group = "tests"}],
+        ]
+    "#};
+
+    let context = uv_test::test_context!("3.13");
+    let project = context.temp_dir.child("pyproject.toml");
+    let initial = manifest
+        .replace("client>=2", "client==1")
+        .replace(r#"["client"]"#, r#"["client==1"]"#)
+        .replace(r#"["engine"]"#, r#"["engine<2"]"#);
+    project.write_str(&initial)?;
+    context
+        .lock()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .assert()
+        .success();
+
+    project.write_str(manifest)?;
+    context
+        .lock()
+        .args(["--upgrade-package", "engine", "--index-url"])
+        .arg(server.index_url())
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--no-default-groups", "--group", "stable", "--group", "tests",
+        "--no-header", "--no-annotate", "--no-hashes", "--no-emit-project",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    client==1
+    engine==2
+    ");
+
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--no-default-groups", "--group", "dev", "--group", "tests",
+        "--no-header", "--no-annotate", "--no-hashes", "--no-emit-project",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    client==2
+    engine==2
+    ");
+    Ok(())
+}
+
+/// The dependency cycle is shared across all output formats. Reusing it
+/// must preserve format-specific dependencies when one group includes another.
+#[cfg(feature = "test-universal")]
+#[test]
+fn conflicting_groups_keep_the_pinned_distribution() -> Result<()> {
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.engine.versions."1"]
+        requires = ["runtime"]
+        [packages.runtime.versions."1"]
+        requires = ["engine"]
+        [packages.html.versions."1"]
+        requires = ["runtime"]
+        [packages.pdf.versions."1"]
+        requires = ["runtime"]
+        [packages.verbose.versions."1"]
+        [packages.quiet.versions."1"]
+    "#})?;
+    let context = uv_test::test_context!("3.13");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["engine"]
+
+        [dependency-groups]
+        web = ["html"]
+        browser = [{ include-group = "web" }]
+        print = ["pdf"]
+        verbose = ["verbose"]
+        quiet = ["quiet"]
+
+        [tool.uv]
+        conflicts = [
+            [{group = "web"}, {group = "print"}],
+            [{group = "verbose"}, {group = "quiet"}],
+        ]
+    "#})?;
+    context
+        .lock()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .assert()
+        .success();
+    let upgrade = context
+        .lock()
+        .args(["--upgrade-package", "html", "--verbose", "--index-url"])
+        .arg(server.index_url())
+        .assert()
+        .success();
+    let log = String::from_utf8_lossy(&upgrade.get_output().stderr);
+    assert!(log.contains("pinned nodes from earlier forks"), "{log}");
+    context
+        .sync()
+        .args([
+            "--frozen",
+            "--group",
+            "browser",
+            "--group",
+            "quiet",
+            "--no-install-project",
+            "--index-url",
+        ])
+        .arg(server.index_url())
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.pip_freeze().args(["--python", ".venv", "--quiet"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    engine==1
+    html==1
+    quiet==1
+    runtime==1
+    ");
+
+    // Switching to print should remove html and keep the shared cycle installed.
+    context
+        .sync()
+        .args([
+            "--frozen",
+            "--group",
+            "print",
+            "--group",
+            "quiet",
+            "--no-install-project",
+            "--index-url",
+        ])
+        .arg(server.index_url())
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.pip_freeze().args(["--python", ".venv", "--quiet"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    engine==1
+    pdf==1
+    quiet==1
+    runtime==1
+    ");
+    Ok(())
+}
+
+#[cfg(feature = "test-universal")]
+#[test]
+fn conflicting_groups_ignore_an_exclusion_for_an_unused_override() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let project = context.temp_dir.child("pyproject.toml");
+    let manifest = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        a = []
+        b = []
+        x = []
+        y = []
+
+        [tool.uv]
+        conflicts = [
+            [{ group = "a" }, { group = "b" }],
+            [{ group = "x" }, { group = "y" }],
+        ]
+        preview-features = ["resolution-inputs"]
+        override-dependencies = ["unused==1"]
+    "#};
+    project.write_str(&format!("{manifest}exclude-dependencies = ['unused']\n"))?;
+    context.lock().arg("--offline").assert().success();
+
+    project.write_str(manifest)?;
+    context
+        .lock()
+        .args(["--offline", "--check"])
+        .assert()
+        .success();
+    Ok(())
+}
