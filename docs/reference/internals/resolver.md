@@ -128,20 +128,12 @@ workspace member, uv tracks which forks could need each dependency. For each suc
 requirements must agree on one release. Its selected files must be usable throughout that fork.
 
 When recording resolution inputs, uv resolves each fork individually so it can record exactly
-which declarations contributed to the lock. It also uses individual solves when storing the
-masks for one package’s marked releases or for comparing preferences would cost more than one word
-per fork.
+which declarations contributed to the lock.
 
-A cutoff can make a locked release unavailable. When a completed fork had to lower a package’s
-only lock preference, uv checks whether any newer release could still work in another fork. For
-example, every newer release might be past the cutoff or unconditionally require a child version
-that no longer exists on PyPI within the cutoff. With those alternatives ruled out, uv can propose
-the older version for the remaining forks.
-
-For that dependency check, each newer release must have a single universal wheel. Its metadata
-must match the chosen release apart from the range on that child. uv consults only data already
-requested in ordinary resolution and charges the version checks against the same budget as fork
-checks.
+To bound the cost of tracking reachability, uv checks up to 2,048 forks at a time. Hints span all
+of the inherited forks, so uv budgets their mask storage separately. A lock with thousands of
+requirement markers can also exhaust the allowance for caching marker checks. In either case uv
+can continue with individual solves.
 
 For a competing locked version to win, some requirement that introduces the package must allow
 that version. Requirements from packages decided earlier can also rule it out. For example, all

@@ -14,7 +14,6 @@
 
 mod boundaries;
 mod hints;
-mod maxima;
 use uv_distribution_types::RequiresPython;
 mod rank;
 use boundaries::Boundaries;
@@ -204,12 +203,12 @@ impl<'id> Regions<'id> {
         };
         for (item, extra) in &checks.items {
             let flag = regions.arena.extra(extra.clone());
-            let active = regions.touches(flag).clone();
+            let active = regions.touches(flag)?.clone();
             // Match the individual solver's exclusions as well as the
             // marker. At most one item per conflict set remains possible
             // in the cell, including items shared by several sets.
             if check_partition
-                && (active.overlaps(regions.touches(flag.negate()))
+                && (active.overlaps(regions.touches(flag.negate())?)
                     || cells.iter().enumerate().any(|(i, (env, _))| {
                         active.contains(i) != env.included_by_group(item.as_ref())
                     }))
@@ -221,10 +220,16 @@ impl<'id> Regions<'id> {
         Some(regions)
     }
 
-    fn touches(&mut self, marker: Marker<'id>) -> &CellSet {
-        self.memo.entry(marker).or_insert_with(|| {
+    fn touches(&mut self, marker: Marker<'id>) -> Option<&CellSet> {
+        // Each miss compares against every cell and can create a new
+        // marked edge in the layout. Limit the distinct markers even
+        // during initial partition validation.
+        if self.memo.len() >= 4 * u64::BITS as usize {
+            return self.memo.get(&marker);
+        }
+        Some(self.memo.entry(marker).or_insert_with(|| {
             CellSet::matching(&self.cells, |&cell| !self.arena.is_disjoint(cell, marker))
-        })
+        }))
     }
     fn feature(&self, name: &PackageName, kind: &PackageNodeKind) -> &CellSet {
         let item = match kind {
@@ -277,7 +282,6 @@ pub(super) struct Completion<'index> {
     selected: FxHashMap<Release, Selected>,
     tiers: Vec<Window>,
     hints: Hints,
-    maxima: maxima::Maxima,
     checks: ConflictChecks,
     boundaries: Boundaries<'index>,
     failures: u8,
@@ -288,6 +292,7 @@ pub(super) struct Completion<'index> {
 
 impl<'index> Completion<'index> {
     const MIN_BATCH: usize = 4;
+    const MAX_BATCH: usize = 2_048;
     fn exhausted(&self) -> bool {
         self.failures >= 4 || self.remaining < Self::MIN_BATCH
     }
@@ -296,7 +301,7 @@ impl<'index> Completion<'index> {
         state: &'index ResolverState<Installed>,
         forks: &[ForkState<'_>],
     ) -> Option<Box<Self>> {
-        if !state.options.complete_inherited_forks {
+        if !state.options.complete_inherited_forks || state.recorder.is_some() {
             return None;
         }
         let root = state.workspace_members.first()?;
@@ -365,7 +370,6 @@ impl<'index> Completion<'index> {
             root: (root.clone(), source.to_verbatim_parsed_url()?),
             tiers,
             hints,
-            maxima: maxima::Maxima::default(),
             checks,
             boundaries,
             failures: 0,
@@ -383,7 +387,6 @@ impl<'index> Completion<'index> {
     /// Remember relevant metadata only after ordinary search has consumed it.
     pub(super) fn observe(
         &mut self,
-        state: &ResolverState<impl InstalledPackagesProvider>,
         resolution: &Resolution,
         pins: &FilePins<'index>,
     ) -> Option<()> {
@@ -413,16 +416,6 @@ impl<'index> Completion<'index> {
             let metadata = selected.metadata()?;
             if metadata.name != key.0 || metadata.version != key.1 {
                 return None;
-            }
-            if let Some(hint) = self.hints.only_version_mut(&metadata.name)
-                && metadata.version < *hint
-                && self
-                    .maxima
-                    .prove(state, pins, metadata, &mut self.remaining)
-                    .is_some()
-            {
-                debug!(name = %metadata.name, version = %metadata.version, prior = %hint, "Verified version ceiling");
-                hint.clone_from(&metadata.version);
             }
             self.pins.copy_from(pins, key.clone())?;
 
@@ -490,7 +483,7 @@ impl Completion<'_> {
         let strategy = state.selector.prerelease_strategy();
         let mode = if version.any_prerelease() {
             let (mode, allowed) = strategy.permission(name, &regions.arena)?;
-            if !allowed.negate().is_false() && used.overlaps(regions.touches(allowed.negate())) {
+            if !allowed.negate().is_false() && used.overlaps(regions.touches(allowed.negate())?) {
                 return None;
             }
             mode
@@ -619,8 +612,8 @@ impl Layout {
 }
 
 impl Completion<'_> {
-    /// Flatten self-referential extras and record setting lookups exactly
-    /// as for a normal fork. Never serialize approximated dependency markers.
+    /// Use the ordinary requirement expander. Keep the original dependency
+    /// markers on the emitted edges.
     fn layout<Installed: InstalledPackagesProvider>(
         &self,
         state: &ResolverState<Installed>,
@@ -629,14 +622,14 @@ impl Completion<'_> {
         regions: &mut Regions<'_>,
     ) -> Option<Proof<Solution>> {
         let root = self.root(state.workspace_members.first()?)?;
-        let modifiers = state.modifiers.clone().with_recorder(None);
+        let modifiers = &state.modifiers;
         if modifiers.is_excluded(&root.0) {
             return None;
         }
         let mut boundaries = self.boundaries.clone();
         let expander = RequirementExpander::new(
             &state.constraints,
-            &modifiers,
+            modifiers,
             &state.env,
             &state.python_requirement,
         );
@@ -734,7 +727,7 @@ impl Completion<'_> {
             }
             for requirement in requirements.iter() {
                 let marker = regions.arena.import(requirement.marker);
-                let mut left = scope.intersect(regions.touches(marker));
+                let mut left = scope.intersect(regions.touches(marker)?);
                 if left.empty() {
                     continue;
                 }
@@ -821,7 +814,6 @@ impl Completion<'_> {
             regions,
             &root.0,
             &assignments,
-            &self.maxima,
             preferences,
             self.cells[window].iter().map(|(env, _)| env),
         )?;
@@ -937,7 +929,10 @@ impl Completion<'_> {
             return None;
         }
         let tier = self.tiers.get(start)?.end;
-        let mut end = self.cells.len();
+        // Bound the width of every reachability and edge mask. Even
+        // with many more inherited forks, a batch needs at most 256
+        // bytes per mask. Later calls can process the remaining forks.
+        let mut end = start + pending.min(Self::MAX_BATCH);
         for _ in 0..3 {
             if end - start < Self::MIN_BATCH {
                 return None;

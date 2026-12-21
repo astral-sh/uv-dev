@@ -578,9 +578,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             incompatibility_arena = arena;
 
-                            if completion.as_mut().is_some_and(|c| {
-                                c.observe(self.as_ref(), &resolution, &pins).is_none()
-                            }) {
+                            if completion
+                                .as_mut()
+                                .is_some_and(|c| c.observe(&resolution, &pins).is_none())
+                            {
                                 completion = None;
                             }
                             self.remember(&resolution, &mut preferences);

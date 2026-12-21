@@ -2,6 +2,21 @@
 //! lockfile markers give useful hints even when not all the versions
 //! have markers. The proof checks preference order independently.
 use smallvec::SmallVec;
+use uv_pep508::marker::local::{Arena, Marker};
+
+/// Combining exclusions in order retains every prefix in the interner.
+/// Merge halves, so disjoint predicates contribute to only logarithmically
+/// many intermediate unions.
+fn intersection<'id>(arena: &Arena<'id>, markers: &[Marker<'id>]) -> Option<Marker<'id>> {
+    match markers {
+        [] => None,
+        [marker] => Some(*marker),
+        _ => {
+            let (a, b) = markers.split_at(markers.len() / 2);
+            Some(arena.and(intersection(arena, a)?, intersection(arena, b)?))
+        }
+    }
+}
 
 use super::{
     Cell, CellSet, FxHashMap, InstalledPackagesProvider, PackageName, Regions, ResolverState,
@@ -11,13 +26,6 @@ use super::{
 pub(super) struct Hints(FxHashMap<PackageName, Vec<(Version, CellSet)>>);
 
 impl Hints {
-    pub(super) fn only_version_mut(&mut self, name: &PackageName) -> Option<&mut Version> {
-        let [(version, _)] = self.0.get_mut(name)?.as_mut_slice() else {
-            return None;
-        };
-        Some(version)
-    }
-
     pub(super) fn new<I: InstalledPackagesProvider>(
         cells: &[Cell],
         state: &ResolverState<I>,
@@ -29,9 +37,13 @@ impl Hints {
             initial.entry(env.fork_markers()?).or_default().push(i);
         }
         let mut hints = FxHashMap::default();
+        // Hints span the entire partition, even when we emit it in
+        // batches. Allow at most 8 MiB of retained u64 masks.
+        let mut words: usize = 1 << 20;
         for (name, entries) in state.preferences.by_name() {
             let first = entries.first()?.pin().version();
             if entries.iter().all(|e| e.pin().version() == first) {
+                words = words.checked_sub(empty.0.len())?;
                 hints.insert(name.clone(), vec![(first.clone(), r.all.clone())]);
                 continue;
             }
@@ -48,14 +60,15 @@ impl Hints {
                     unmarked = unmarked.max(Some(v));
                     continue;
                 }
-                let (scope, outside) = marked.entry(v).or_insert_with(|| (empty.clone(), None));
+                let (scope, outside) = marked
+                    .entry(v)
+                    .or_insert_with(|| (empty.clone(), Vec::new()));
                 if let Some(cell) = initial.get(&m) {
                     for &i in cell {
                         scope.insert(i);
                     }
                 } else {
-                    let excluded = r.arena.import(m).negate();
-                    *outside = Some(outside.map_or(excluded, |prior| r.arena.and(prior, excluded)));
+                    outside.push(r.arena.import(m).negate());
                 }
                 if marked.len() > limit {
                     return None;
@@ -66,9 +79,9 @@ impl Hints {
             let mut marked: Vec<_> = marked.into_iter().collect();
             marked.sort_unstable_by(|(x, _), (y, _)| y.cmp(x));
             for (v, (mut scope, outside)) in marked {
-                if let Some(excluded) = outside {
+                if let Some(excluded) = intersection(&r.arena, &outside) {
                     // Find the regions touched by any marker for this version in one pass.
-                    scope.unite(r.touches(excluded.negate()));
+                    scope.unite(r.touches(excluded.negate())?);
                 }
                 let assign = remainder.intersect(&scope);
                 if !assign.empty() {
@@ -79,6 +92,7 @@ impl Hints {
             if let Some(v) = unmarked.filter(|_| !remainder.empty()) {
                 proposals.push((v.clone(), remainder));
             }
+            words = words.checked_sub(empty.0.len().checked_mul(proposals.len())?)?;
             hints.insert(name.clone(), proposals);
         }
         Some(Self(hints))

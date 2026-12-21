@@ -358,7 +358,7 @@ enum VersionMapDistHandleInner<'a> {
 
 impl<'a> VersionMapDistHandle<'a> {
     /// Returns whether this distribution can be considered for selection.
-    pub(crate) fn is_included(&self) -> bool {
+    fn is_included(&self) -> bool {
         match self.inner {
             VersionMapDistHandleInner::Eager(_) => true,
             VersionMapDistHandleInner::Lazy { lazy, dist } => match (&dist.flat, &dist.simple) {

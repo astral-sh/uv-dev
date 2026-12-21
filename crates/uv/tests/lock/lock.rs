@@ -17190,17 +17190,13 @@ fn targeted_upgrade_with_a_cutoff_conflict() -> Result<()> {
     context
         .lock()
         .args(["--upgrade-package", "six"])
-        .env("RUST_LOG", "uv_resolver::resolver::completion=debug")
         .assert()
-        .success()
-        .stderr(predicates::str::contains(
-            "Verified version ceiling name=h11 version=0.14.0 prior=0.16.0",
-        ))
-        .stderr(predicates::str::contains(
-            "Verified version ceiling name=httpcore version=1.0.8 prior=1.0.9",
-        ))
-        .stderr(predicates::str::contains("accepted=true"));
-    context.lock().args(["--check"]).assert().success();
+        .success();
+    context
+        .lock()
+        .args(["--check", "--refresh"])
+        .assert()
+        .success();
     uv_snapshot!(context.filters(), context.export().args([
         "--frozen", "--no-header", "--no-annotate", "--no-hashes"
     ]), @"
