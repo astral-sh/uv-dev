@@ -141,7 +141,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/github-actions/cargo-cooldowns@672453c871ea2430f8d250a92f90aecae9a88d24 # 2026.11.30.0
+      - uses: astral-sh/github-actions/cargo-cooldowns@a1219d234dc374e5d5724f1295a66c59dd51e6d2 # 2026.12.19.0
         with:
           policy: .github/cargo-cooldowns.toml
 
