@@ -12145,3 +12145,64 @@ fn conflicting_extras_reuse_pin_from_same_index() -> Result<()> {
 
     Ok(())
 }
+
+/// The seed pins 2 below Python 3.12 for b+x, and on newer Python for
+/// other combinations of extras. After relaxing b, both ranges are
+/// relevant when choosing the preferred version for b+x.
+#[test]
+fn preserve_later_preference_markers() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.shared.versions]
+        "1.0.0" = { sdist = false, requires_python = ">=3.10" }
+        "2.0.0" = { sdist = false, requires_python = ">=3.10" }
+        "3.0.0" = { sdist = false, requires_python = ">=3.10" }
+        "#,
+    )?;
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    let manifest = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.10,<3.15"
+        dependencies = ["shared"]
+
+        [project.optional-dependencies]
+        a = ["shared!=3"]
+        b = ["shared"]
+        x = ["shared!=3"]
+        y = ["shared!=2"]
+
+        [tool.uv]
+        conflicts = [[{extra = "a"}, {extra = "b"}], [{extra = "x"}, {extra = "y"}]]
+    "#};
+    pyproject.write_str(&manifest.replace(
+        r#"b = ["shared"]"#,
+        r#"b = ["shared!=1; python_version < '3.12'", "shared!=2; python_version >= '3.12'"]"#,
+    ))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    pyproject.write_str(manifest)?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.export()
+        .arg("--frozen")
+        .args(["--extra", "b", "--extra", "x"])
+        .arg("--no-emit-project")
+        .arg("--no-hashes")
+        .arg("--no-header")
+        .arg("--no-annotate"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    shared==2.0.0
+    ");
+    Ok(())
+}
