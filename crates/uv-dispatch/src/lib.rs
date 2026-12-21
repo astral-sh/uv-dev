@@ -7,11 +7,14 @@ use std::future::{self, Future};
 use std::path::Path;
 
 use anyhow::Result;
-use futures::FutureExt;
+use futures::future::LocalBoxFuture;
+use futures::stream::FuturesUnordered;
+use futures::{FutureExt, StreamExt};
 use itertools::Itertools;
 use rustc_hash::FxHashMap;
 use thiserror::Error;
-use tracing::{debug, instrument, trace};
+use tokio::sync::{mpsc, oneshot};
+use tracing::{Instrument, Span, debug, instrument, trace};
 
 use uv_build_backend::{Error as BuildBackendError, check_direct_build};
 use uv_build_frontend::{SourceBuild, SourceBuildContext};
@@ -149,6 +152,9 @@ impl IsBuildBackendError for BuildDispatchError {
     }
 }
 
+/// A build dependency can borrow the root dispatch for as long as its setup runs.
+type BuildTask = Box<dyn for<'a> FnOnce(&'a BuildDispatch<'_>) -> LocalBoxFuture<'a, ()> + Send>;
+
 /// The main implementation of [`BuildContext`], used by the CLI, see [`BuildContext`]
 /// documentation.
 #[derive(Clone)]
@@ -174,6 +180,7 @@ pub struct BuildDispatch<'a> {
     build_hash_checking: HashCheckingMode,
     exclude_newer: ExcludeNewer,
     source_build_context: SourceBuildContext,
+    build_tasks: Option<mpsc::UnboundedSender<BuildTask>>,
     build_extra_env_vars: FxHashMap<OsString, OsString>,
     sources: NoSources,
     source_tree_editable_policy: SourceTreeEditablePolicy,
@@ -238,6 +245,7 @@ impl<'a> BuildDispatch<'a> {
             },
             exclude_newer,
             source_build_context: SourceBuildContext::new(concurrency.builds_semaphore.clone()),
+            build_tasks: None,
             build_extra_env_vars: FxHashMap::default(),
             sources,
             source_tree_editable_policy,
@@ -292,6 +300,54 @@ impl<'a> BuildDispatch<'a> {
 
     fn require_build_hashes(&self) -> bool {
         self.build_hash_checking.is_require()
+    }
+
+    /// Poll all the builds in a dependency tree alongside each other. Polling a child
+    /// inline keeps the resolver and installer for every ancestor on the thread stack.
+    async fn run_build(
+        &self,
+        setup: impl AsyncFnOnce(&BuildDispatch<'_>) -> Result<SourceBuild, uv_build_frontend::Error>
+        + Send
+        + 'static,
+    ) -> Result<SourceBuild, uv_build_frontend::Error> {
+        if let Some(tasks) = &self.build_tasks {
+            let (mut sender, receiver) = oneshot::channel();
+            let span = Span::current();
+            tasks
+                .send(Box::new(move |dispatch| {
+                    async move {
+                        // Stop the build if its parent no longer needs it.
+                        tokio::select! {
+                            biased;
+                            () = sender.closed() => {}
+                            result = setup(dispatch) => {
+                                let _ = sender.send(result);
+                            }
+                        }
+                    }
+                    .instrument(span)
+                    .boxed_local()
+                }))
+                .expect("the root build owns the queue while polling its dependencies");
+            return receiver
+                .await
+                .expect("a build sends its result before completing");
+        }
+
+        let (sender, mut receiver) = mpsc::unbounded_channel::<BuildTask>();
+        let dispatch = Self {
+            build_tasks: Some(sender),
+            ..self.clone()
+        };
+        let mut root = setup(&dispatch).boxed_local();
+        let mut builds = FuturesUnordered::new();
+        loop {
+            tokio::select! {
+                result = &mut root => return result,
+                Some(task) = receiver.recv() => builds.push(task(&dispatch)),
+                Some(()) = builds.next(), if !builds.is_empty() => {}
+            }
+        }
     }
 }
 
@@ -648,32 +704,42 @@ impl BuildContext for BuildDispatch<'_> {
             }
         }
 
-        let builder = SourceBuild::setup(
-            source,
-            subdirectory,
-            install_path,
-            stop_discovery_at,
-            dist_name,
-            dist_version,
-            self.interpreter,
-            self,
-            self.source_build_context.clone(),
-            version_id,
-            self.index_locations,
-            sources.clone(),
-            self.workspace_cache(),
-            config_settings,
-            self.build_isolation,
-            self.extra_build_requires,
-            &build_stack,
-            build_kind,
-            environment_variables,
-            build_output,
-            self.client.credentials_cache(),
-        )
-        .boxed_local()
-        .await?;
-        Ok(builder)
+        // A queued build owns its inputs until the root dispatch polls it.
+        let source = source.to_owned();
+        let subdirectory = subdirectory.map(Path::to_owned);
+        let install_path = install_path.to_owned();
+        let stop_discovery_at = stop_discovery_at.map(Path::to_owned);
+        let dist_name = dist_name.cloned();
+        let dist_version = dist_version.cloned();
+        let version_id = version_id.map(str::to_owned);
+        let sources = sources.clone();
+        self.run_build(async move |dispatch| {
+            SourceBuild::setup(
+                &source,
+                subdirectory.as_deref(),
+                &install_path,
+                stop_discovery_at.as_deref(),
+                dist_name.as_ref(),
+                dist_version.as_ref(),
+                dispatch.interpreter,
+                dispatch,
+                dispatch.source_build_context.clone(),
+                version_id.as_deref(),
+                dispatch.index_locations,
+                sources,
+                dispatch.workspace_cache(),
+                config_settings,
+                dispatch.build_isolation,
+                dispatch.extra_build_requires,
+                &build_stack,
+                build_kind,
+                environment_variables,
+                build_output,
+                dispatch.client.credentials_cache(),
+            )
+            .await
+        })
+        .await
     }
 
     async fn direct_build<'data>(

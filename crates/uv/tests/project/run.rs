@@ -17,6 +17,7 @@ use uv_static::EnvVars;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use uv_test::archive::generate_source_archive;
 use uv_test::{TestContext, copy_dir_ignore, packse::PackseServer, uv_snapshot};
 
 #[test]
@@ -2157,6 +2158,59 @@ fn run_with_build_constraints() -> Result<()> {
     Installed 1 package in [TIME]
      + requests==1.2.0
     ");
+
+    Ok(())
+}
+
+/// A chain of source builds can exhaust the default stack even without a dependency cycle.
+/// <https://github.com/astral-sh/uv/issues/24171>
+#[test]
+fn run_nested_source_builds() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1.0.0"
+        requires-python = ">=3.12"
+        dependencies = ["package"]
+
+        [tool.uv.extra-build-dependencies]
+        package = ["backend"]
+        backend = ["builder"]
+        builder = ["compiler"]
+        compiler = ["bootstrap"]
+    "#})?;
+
+    let packages = context.temp_dir.child("packages");
+    packages.create_dir_all()?;
+    let bootstrap = context.temp_dir.child("bootstrap-executed");
+    let version = "1.0.0".parse()?;
+    for name in ["package", "backend", "builder", "compiler", "bootstrap"] {
+        let marker = (name == "bootstrap").then_some(bootstrap.path());
+        let sdist = generate_source_archive(&name.parse()?, &version, "", marker)?;
+        packages
+            .child(format!("{name}-{version}.tar.gz"))
+            .write_binary(&sdist)?;
+    }
+
+    uv_snapshot!(context.filters(), context.run()
+        .arg("--no-index")
+        .arg("--find-links")
+        .arg("packages")
+        .arg("--no-binary")
+        .arg("python")
+        .arg("-c")
+        .arg("import package")
+        .env(EnvVars::UV_STACK_SIZE, (4 * 1024 * 1024).to_string()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + package==1.0.0
+    ");
+    bootstrap.assert(predicate::path::is_file());
 
     Ok(())
 }
