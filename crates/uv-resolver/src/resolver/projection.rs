@@ -12,11 +12,12 @@
 use super::{
     ConflictItem, ForkState, FxHashMap, FxHashSet, Identifier, IndexUrl, InstalledPackagesProvider,
     MarkerTree, MetadataRequests, MetadataResponse, Ordering, PackageName, PackageNodeKind,
-    PendingFork, PreferenceSource, Preferences, PreviewFeature, PubGrubPackageInner, Range,
-    Resolution, ResolutionGraphBuilder, ResolutionMode, ResolverEnvironment, ResolverState,
-    UniversalMarker, VecDeque, Version, VersionsResponse, debug,
+    PendingFork, Preferences, PreviewFeature, PubGrubPackageInner, Range, Resolution,
+    ResolutionGraphBuilder, ResolutionMode, ResolverEnvironment, ResolverState, UniversalMarker,
+    VecDeque, Version, VersionsResponse, debug,
 };
 use crate::candidate_selector::CandidateDist;
+use crate::preferences::PreferenceSource;
 use crate::prerelease::PrereleaseSelection;
 use crate::version_map::VersionMapDistHandle;
 use indexmap::IndexSet;
@@ -237,19 +238,18 @@ impl Projections {
         }
         let mut preferences = FxHashMap::<_, Choices>::default();
         let env = ResolverEnvironment::universal(Vec::new());
-        for (name, _) in r.preferences.iter() {
+        for (name, pins) in r.preferences.iter() {
             let bucket = preferences.entry(name.clone()).or_default();
             let policy = r.selector.prerelease_strategy().selection(name, &env);
             let mut eligible = Vec::new();
-            for row in r.preferences.get(name) {
-                let marker = row.marker().pep508();
-                let v = row.pin().version();
-                let (i, _) = bucket.add(marker, v, row.source() == PreferenceSource::Lock);
+            for (marker, _, source, v) in pins {
+                let marker = marker.pep508();
+                let (i, _) = bucket.add(marker, v, source == PreferenceSource::Lock);
                 if v.any_prerelease() {
                     match policy {
                         PrereleaseSelection::Disallow => continue,
                         PrereleaseSelection::PreferStable
-                            if row.source() == PreferenceSource::Resolver =>
+                            if source == PreferenceSource::Resolver =>
                         {
                             continue;
                         }
@@ -260,9 +260,8 @@ impl Projections {
                 eligible.push((marker.is_false(), i));
             }
             {
-                eligible.sort_by_key(|&(last, i)| {
-                    (last, std::cmp::Reverse(&bucket.versions[i].version))
-                });
+                // Pins already follow version order. Try matching markers first.
+                eligible.sort_by_key(|&(last, _)| last);
                 let mut seen = vec![false; bucket.versions.len()];
                 for (_, i) in eligible {
                     if !std::mem::replace(&mut seen[i], true) {
@@ -686,12 +685,11 @@ impl Projections {
                     let choices = &self.preferences[&pin.name];
                     // This precise version already has a preference from this
                     // PEP 508 region because the donor selected it here.
-                    prefs.insert(
+                    prefs.insert_fork(
                         pin.name.clone(),
                         pin.index.clone(),
                         scope,
-                        choices.versions[pin.version].version.clone(),
-                        PreferenceSource::Resolver,
+                        &choices.versions[pin.version].version,
                     );
                 }
             }
