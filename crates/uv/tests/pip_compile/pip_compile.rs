@@ -17013,6 +17013,93 @@ fn prune_unreachable() -> Result<()> {
     Ok(())
 }
 
+/// The least restrictive Python requirement can come from a release in the middle of the range.
+#[test]
+fn requires_python_many_rejected_wheels() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    for (version, requires_python) in [
+        ("1", ">=3.9"),
+        ("2", ">=3.14"),
+        ("3", ">=3.13"),
+        ("4", ">=3.15"),
+    ] {
+        let (filename, wheel) = WheelBuilder::new(&"demo".parse()?, &version.parse()?)
+            .requires_python(Some(&requires_python.parse()?))
+            .build();
+        context
+            .temp_dir
+            .child("wheels")
+            .child(filename)
+            .write_binary(&wheel)?;
+    }
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo>=2")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .arg("--find-links").arg("wheels"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: No available version matching demo>=2 supports Python 3.12.[X].
+             demo==3 has the lowest Python requirement (>=3.13).
+    ");
+    Ok(())
+}
+
+/// A matching release excluded by the cutoff could satisfy the Python requirement.
+#[test]
+fn requires_python_rejections_with_compatible_release_after_cutoff() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-02T00:00:00Z");
+    let mut versions = BTreeMap::new();
+    for (version, python, uploaded) in [
+        ("1", ">=3.13", "2024-02-01T00:00:00Z"),
+        ("2", ">=3.14", "2024-03-01T00:00:00Z"),
+        ("3", ">=3.12", "2025-02-01T00:00:00Z"),
+    ] {
+        versions.insert(
+            version.parse()?,
+            PackageMetadata {
+                requires_python: Some(python.parse()?),
+                sdist: None,
+                wheel: Some(ArtifactMetadata {
+                    upload_time: Some(uploaded.to_string()),
+                }),
+                ..PackageMetadata::default()
+            },
+        );
+    }
+    let packages = BTreeMap::from([("demo".parse()?, Package { versions })]);
+    let server = PackseServer::from_packages(&packages);
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .env_remove(EnvVars::UV_INTERNAL__TEST_AVAILABLE_VERSION_CUTOFF)
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because the current Python version (3.12.[X]) does not satisfy Python>=3.13 and demo==1 depends on Python>=3.13, we can conclude that demo==1 cannot be used.
+             And because only demo>=1 is available and only the following versions of demo are available:
+                 demo<=1
+                 demo>=2
+             we can conclude that demo<2 cannot be used. (1)
+
+             Because the current Python version (3.12.[X]) does not satisfy Python>=3.14 and demo==2 depends on Python>=3.14, we can conclude that demo==2 cannot be used.
+             And because only demo<=2 is available, we can conclude that demo>=2 cannot be used.
+             And because we know from (1) that demo<2 cannot be used, we can conclude that all versions of demo cannot be used.
+             And because you require demo, we can conclude that your requirements are unsatisfiable.
+
+    hint: `demo` was filtered by `exclude-newer` to only include packages uploaded before 2025-01-02T00:00:00Z. The latest version satisfying the requirement is v3, published at 2025-02-01T00:00:00Z. Consider using `exclude-newer-package` to override the cutoff for this package.
+    ");
+    Ok(())
+}
+
 /// Allow resolving a package that requires a Python version that is not available, as long as it
 /// includes static metadata.
 ///

@@ -4193,23 +4193,8 @@ fn python_greater_than_current_excluded() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because the current Python version (3.9.[X]) does not satisfy Python>=3.10 and a==2.0.0 depends on Python>=3.10, we can conclude that a==2.0.0 cannot be used.
-             And because only the following versions of a are available:
-                 a<=2.0.0
-                 a>=3.0.0
-             we can conclude that a>=2.0.0,<3.0.0 cannot be used. (1)
-
-             Because the current Python version (3.9.[X]) does not satisfy Python>=3.11 and a==3.0.0 depends on Python>=3.11, we can conclude that a==3.0.0 cannot be used.
-             And because we know from (1) that a>=2.0.0,<3.0.0 cannot be used, we can conclude that a>=2.0.0,<=3.0.0 cannot be used.
-             And because only the following versions of a are available:
-                 a<=3.0.0
-                 a>=4.0.0
-             we can conclude that a>=2.0.0,<4.0.0 cannot be used. (2)
-
-             Because the current Python version (3.9.[X]) does not satisfy Python>=3.12 and a==4.0.0 depends on Python>=3.12, we can conclude that a==4.0.0 cannot be used.
-             And because only a<=4.0.0 is available, we can conclude that a>=4.0.0 cannot be used.
-             And because we know from (2) that a>=2.0.0,<4.0.0 cannot be used, we can conclude that a>=2.0.0 cannot be used.
-             And because you require a>=2.0.0, we can conclude that your requirements are unsatisfiable.
+      cause: No available version matching a>=2.0.0 supports Python 3.9.[X].
+             a==2.0.0 has the lowest Python requirement (>=3.10).
     ");
 
     context.assert_not_installed("a");
