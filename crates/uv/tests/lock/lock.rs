@@ -1,4 +1,6 @@
 #[cfg(feature = "test-universal")]
+use std::collections::BTreeMap;
+#[cfg(feature = "test-universal")]
 use std::fmt::Write;
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
 use std::process::Command;
@@ -42,6 +44,229 @@ use uv_test::{READ_ONLY_GITHUB_TOKEN, decode_token};
 use uv_test::{diff_snapshot, uv_snapshot};
 #[cfg(feature = "test-universal")]
 use uv_test::{download_to_disk, venv_bin_path};
+
+/// The first extra needs a local directory. The second tries a locked
+/// release, rejects it and settles on the same version as the first.
+/// When we return to the first extra, we must notice if the directory
+/// disappeared while fetching metadata, even if we could reuse its solve.
+#[cfg(feature = "test-universal")]
+#[tokio::test]
+async fn lock_missing_source_in_repeated_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let support = context.temp_dir.child("support");
+    support.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "support"
+        version = "1"
+    "#})?;
+    let project = context.temp_dir.child("pyproject.toml");
+    let manifest = indoc! {r#"
+        [project]
+        name = "app"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        local = ["plugin==1", "support"]
+        latest = ["plugin==2"]
+
+        [tool.uv]
+        conflicts = [[{ extra = "local" }, { extra = "latest" }]]
+
+        [tool.uv.sources]
+        support = { path = "support" }
+    "#};
+    project.write_str(manifest)?;
+
+    let server = MockServer::start().await;
+    let name = "plugin".parse()?;
+    let (first, wheel) = WheelBuilder::new(&name, &"1".parse()?).build();
+    Mock::given(path(&first))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(wheel))
+        .mount(&server)
+        .await;
+
+    let (second, wheel) = WheelBuilder::new(&name, &"2".parse()?)
+        .requires(&["app<2".parse()?])
+        .build();
+    let response = ResponseTemplate::new(200).set_body_bytes(wheel);
+    Mock::given(path(&second))
+        .respond_with(response.clone())
+        .mount(&server)
+        .await;
+    Mock::given(path("/simple/plugin/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            formatdoc! {r#"
+            <a href="/{first}" data-upload-time="2024-01-01T00:00:00Z">{first}</a>
+            <a href="/{second}" data-upload-time="2024-01-01T00:00:00Z">{second}</a>
+        "#},
+            "text/html",
+        ))
+        .mount(&server)
+        .await;
+
+    let index = format!("{}/simple", server.uri());
+    let args = ["--no-cache", "--default-index", &index];
+    uv_snapshot!(context.filters(), context.lock().args(args), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    // Visit the local extra until its preferences and edges stop changing,
+    // visit the other extra, then return to the local one.
+    let path_to_lock = context.temp_dir.child("uv.lock");
+    let mut lock: toml_edit::DocumentMut = fs_err::read_to_string(&path_to_lock)?.parse()?;
+    let local = "extra == 'extra-3-app-local'";
+    let latest = "extra == 'extra-3-app-latest'";
+    let neither = "extra != 'extra-3-app-local' and extra != 'extra-3-app-latest'";
+    lock["resolution-markers"] = toml_edit::value(toml_edit::Array::from_iter([
+        neither, local, local, local, latest, local,
+    ]));
+    let initial = lock.to_string();
+    path_to_lock.write_str(&initial)?;
+    project.write_str(
+        &manifest
+            .replace("version = \"1\"", "version = \"2\"")
+            .replace("plugin==2", "plugin"),
+    )?;
+
+    let moved = context.temp_dir.child("moved");
+    Mock::given(path(&second))
+        .and(method("GET"))
+        .respond_with(move |_: &wiremock::Request| {
+            fs_err::rename(&support, &moved).expect("move fixture source");
+            response.clone()
+        })
+        .with_priority(1)
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.lock().args(args), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to resolve dependencies for package `app==2`
+      cause: Distribution not found at: file://[TEMP_DIR]/support
+    ");
+    assert_eq!(fs_err::read_to_string(path_to_lock)?, initial);
+    Ok(())
+}
+
+/// Windows selects child v2 for extra 'a' and v1 for 'b'. After reusing the Windows
+/// solve, Linux adds a preference for v2, so we must solve Windows again before
+/// we can reuse it. Linux should keep v2 even though the upgrade makes v3 available.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_repeat_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    let parent = "parent".parse()?;
+    let child = "child".parse()?;
+    for version in ["1", "2"] {
+        let extras = BTreeMap::from([(
+            "feature".parse()?,
+            vec![format!("child=={version}").parse()?],
+        )]);
+        let version = version.parse()?;
+        for builder in [
+            WheelBuilder::new(&parent, &version).extras(&extras),
+            WheelBuilder::new(&child, &version),
+        ] {
+            let (filename, wheel) = builder.build();
+            wheels.child(filename).write_binary(&wheel)?;
+        }
+    }
+    let (filename, wheel) = WheelBuilder::new(&child, &"3".parse()?).build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["child; sys_platform == 'linux'"]
+
+        [project.optional-dependencies]
+        a = ["parent[feature]==2; sys_platform == 'win32'"]
+        b = ["parent[feature]==1; sys_platform == 'win32'"]
+
+        [tool.uv]
+        conflicts = [[{ extra = "a" }, { extra = "b" }]]
+        environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+        no-index = true
+        find-links = ["wheels"]
+    "#})?;
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+        resolution-markers = [
+            "sys_platform == 'win32'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'linux'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'linux'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'linux'",
+        ]
+        supported-markers = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+        conflicts = [[{ package = "project", extra = "a" }, { package = "project", extra = "b" }]]
+
+        [[package]]
+        name = "parent"
+        version = "1"
+        source = { registry = "wheels" }
+        wheels = [{ path = "parent-1-py3-none-any.whl" }]
+
+        [[package]]
+        name = "project"
+        version = "1"
+        source = { virtual = "." }
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--offline", "--upgrade-package", "child"])
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env("RUST_LOG", "uv_resolver::resolver=info"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    INFO Reused 9 solved environments
+    INFO Solved your requirements for 24 environments
+    Resolved 5 packages in [TIME]
+    Added child v1, v2
+    Updated parent v1 -> v1, v2
+    ");
+    uv_snapshot!(context.filters(), context.tree()
+        .args(["--offline", "--frozen", "--python-platform", "linux"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    project v1
+    └── child v2
+    ");
+    uv_snapshot!(context.filters(), context.export().args([
+        "--offline", "--frozen", "--no-header", "--no-hashes", "--no-annotate", "--extra", "a",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    child==2 ; sys_platform == 'linux' or sys_platform == 'win32'
+    parent==2 ; sys_platform == 'win32'
+    ");
+    uv_snapshot!(context.filters(), context.export().args([
+        "--offline", "--frozen", "--no-header", "--no-hashes", "--no-annotate", "--extra", "b",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    child==1 ; sys_platform == 'win32'
+    child==2 ; sys_platform == 'linux'
+    parent==1 ; sys_platform == 'win32'
+    ");
+    Ok(())
+}
 
 /// Lock validation warnings should explain why a local dependency's metadata could not be read.
 #[cfg(feature = "test-universal")]

@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 use tracing::{Level, trace};
 
-use uv_distribution_types::{Dist, DistributionId, Identifier, IndexUrl, ResolvedDist};
-use uv_git::GitResolver;
+use uv_distribution_types::{DistributionId, Identifier, IndexUrl, ResolvedDist};
 use uv_normalize::PackageName;
 use uv_pep440::{MIN_VERSION, Version};
 use uv_pep508::MarkerTree;
@@ -12,7 +11,7 @@ use uv_pypi_types::VerbatimParsedUrl;
 use uv_resolver_types::PackageNodeKind;
 
 use crate::pins::FilePins;
-use crate::redirect::url_to_precise;
+use crate::resolver::Urls;
 use crate::universal_marker::ConflictMarker;
 use crate::{InMemoryIndex, MetadataResponse, ResolveError, ResolverEnvironment, UniversalMarker};
 
@@ -58,10 +57,10 @@ impl SelectedDistribution {
         version: Version,
         pins: &FilePins<'_>,
         index: &InMemoryIndex,
-        git: &GitResolver,
+        urls: &Urls,
     ) -> Result<Self, ResolveError> {
         let source = if let Some(url) = package.url.as_deref() {
-            let metadata_id = Dist::from_url(package.name.clone(), url.clone())?.distribution_id();
+            let metadata_id = urls.dist(&package.name, url)?.distribution_id();
             let response = index.distributions().get(&metadata_id).ok_or_else(|| {
                 ResolveError::UnregisteredTask(format!("{} @ {}", package.name, url.verbatim))
             })?;
@@ -70,10 +69,7 @@ impl SelectedDistribution {
             };
             SelectedSource::Url {
                 dist: ResolvedDist::Installable {
-                    dist: Arc::new(Dist::from_url(
-                        package.name.clone(),
-                        url_to_precise(url.clone(), git),
-                    )?),
+                    dist: Arc::new(urls.precise_dist(&package.name, url)?),
                     version: Some(version.clone()),
                 },
                 metadata_id,

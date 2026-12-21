@@ -533,6 +533,24 @@ impl Dist {
         editable: Option<bool>,
         r#virtual: Option<bool>,
     ) -> Result<Self, Error> {
+        Self::from_directory_url_checked(
+            name,
+            url,
+            install_path,
+            editable,
+            r#virtual,
+            DirectorySourceDist::ensure_exists,
+        )
+    }
+
+    fn from_directory_url_checked(
+        name: PackageName,
+        url: VerbatimUrl,
+        install_path: &Path,
+        editable: Option<bool>,
+        r#virtual: Option<bool>,
+        check: impl FnOnce(&DirectorySourceDist) -> Result<(), Error>,
+    ) -> Result<Self, Error> {
         // Convert to an absolute path.
         let install_path = path::absolute(install_path)?;
 
@@ -547,7 +565,7 @@ impl Dist {
             first_party: FirstParty::No,
             url,
         };
-        directory.ensure_exists()?;
+        check(&directory)?;
         Ok(Self::Source(SourceDist::Directory(directory)))
     }
 
@@ -613,6 +631,15 @@ impl Dist {
 
     /// Create a [`Dist`] for a URL-based distribution.
     pub fn from_url(name: PackageName, url: VerbatimParsedUrl) -> Result<Self, Error> {
+        Self::from_url_with_directory_check(name, url, DirectorySourceDist::ensure_exists)
+    }
+
+    /// Like [`Self::from_url`], with a custom existence check for normalized local directories.
+    pub fn from_url_with_directory_check(
+        name: PackageName,
+        url: VerbatimParsedUrl,
+        check: impl FnOnce(&DirectorySourceDist) -> Result<(), Error>,
+    ) -> Result<Self, Error> {
         match url.parsed_url {
             ParsedUrl::Archive(archive) => Self::from_http_url(
                 name,
@@ -624,12 +651,13 @@ impl Dist {
             ParsedUrl::Path(file) => {
                 Self::from_file_url(name, url.verbatim, &file.install_path, file.ext)
             }
-            ParsedUrl::Directory(directory) => Self::from_directory_url(
+            ParsedUrl::Directory(directory) => Self::from_directory_url_checked(
                 name,
                 url.verbatim,
                 &directory.install_path,
                 directory.editable,
                 directory.r#virtual,
+                check,
             ),
             ParsedUrl::GitDirectory(git) => {
                 Self::from_git_directory_url(name, url.verbatim, git.url, git.subdirectory)
