@@ -108,6 +108,7 @@ mod fork_map;
 mod index;
 mod indexes;
 mod package_source;
+mod projection;
 mod provider;
 mod reporter;
 mod requests;
@@ -360,6 +361,54 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
 }
 
 impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackages> {
+    #[inline(never)]
+    fn complete(
+        &self,
+        resolution: Resolution<'_>,
+        preferences: &mut Preferences,
+        resolutions: &mut ResolutionGraphBuilder<'_>,
+        capture: Option<&mut Vec<petgraph::graph::EdgeIndex>>,
+    ) -> Result<(), ResolveError> {
+        // Let later forks reuse these versions, giving pins from the lockfile
+        // precedence when the preferences would otherwise tie.
+        //
+        // With `lowest-direct`, a transitive dependency in this fork could be a
+        // direct dependency in the next, where we'd prefer the lowest version.
+        if matches!(
+            self.options.resolution_mode,
+            ResolutionMode::Lowest | ResolutionMode::Highest
+        ) {
+            let marker = resolution
+                .env
+                .try_universal_markers()
+                .unwrap_or(UniversalMarker::TRUE);
+            for (package, version) in &resolution.nodes {
+                preferences.insert_fork(
+                    package.name.clone(),
+                    package.index.clone(),
+                    marker,
+                    version,
+                );
+            }
+        }
+
+        if tracing::enabled!(Level::DEBUG)
+            && let Some(env) = resolution.env.end_user_fork_display()
+        {
+            let packages: FxHashSet<_> = resolution
+                .nodes
+                .iter()
+                .map(|(package, _)| &package.name)
+                .collect();
+            debug!(
+                "Distinct solution for {env} with {} package(s)",
+                packages.len()
+            );
+        }
+        resolution.trace_resolution();
+        resolutions.push(resolution, capture)
+    }
+
     #[instrument(skip_all)]
     fn solve(self: Arc<Self>, requests: &MetadataRequests) -> Result<ResolverOutput, ResolveError> {
         debug!(
@@ -442,7 +491,24 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut projections = projection::Projections::new(self.as_ref(), &forked_states);
         'FORK: while let Some(fork) = forked_states.pop() {
+            let initial = matches!(fork.action, ForkAction::Initial);
+            if initial
+                && let Some(cache) = &mut projections
+                && cache
+                    .reuse(
+                        self.as_ref(),
+                        &fork.state.env,
+                        &mut preferences,
+                        &mut resolutions,
+                    )
+                    .is_some()
+            {
+                // The next pending fork, if any, is also initial and has the
+                // same solver checkpoint. The arena is ready for it.
+                continue;
+            }
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
@@ -523,6 +589,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
+                            let mut certificate = projections
+                                .as_mut()
+                                .filter(|_| initial)
+                                .and_then(|cache| cache.certify(self.as_ref(), &state, requests));
                             let (resolution, mut arena) = state.into_resolution();
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);
@@ -532,44 +602,18 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             incompatibility_arena = arena;
 
-                            // Let later forks reuse these versions, giving pins from the lockfile
-                            // precedence when the preferences would otherwise tie.
-                            //
-                            // With `lowest-direct`, a transitive dependency in this fork could be a
-                            // direct dependency in the next, where we'd prefer the lowest version.
-                            if matches!(
-                                self.options.resolution_mode,
-                                ResolutionMode::Lowest | ResolutionMode::Highest
-                            ) {
-                                let marker = resolution
-                                    .env
-                                    .try_universal_markers()
-                                    .unwrap_or(UniversalMarker::TRUE);
-                                for (package, version) in &resolution.nodes {
-                                    preferences.insert_fork(
-                                        package.name.clone(),
-                                        package.index.clone(),
-                                        marker,
-                                        version,
-                                    );
-                                }
+                            if let Some(cache) = &mut projections {
+                                cache.learn(&resolution, &mut certificate);
                             }
-
-                            if tracing::enabled!(Level::DEBUG)
-                                && let Some(env) = resolution.env.end_user_fork_display()
-                            {
-                                let packages: FxHashSet<_> = resolution
-                                    .nodes
-                                    .iter()
-                                    .map(|(package, _)| &package.name)
-                                    .collect();
-                                debug!(
-                                    "Distinct solution for {env} with {} package(s)",
-                                    packages.len()
-                                );
+                            self.complete(
+                                resolution,
+                                &mut preferences,
+                                &mut resolutions,
+                                certificate.as_deref_mut().map(|c| &mut c.merged),
+                            )?;
+                            if let Some(certificate) = certificate {
+                                projections.as_mut().expect("certified").save(certificate);
                             }
-                            resolution.trace_resolution();
-                            resolutions.push(resolution)?;
                             continue 'FORK;
                         };
                         trace!(

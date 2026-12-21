@@ -311,15 +311,27 @@ impl Preferences {
     ) -> impl Iterator<
         Item = (
             &PackageName,
-            impl Iterator<Item = (&UniversalMarker, &PreferenceIndex, &Version)>,
+            impl Iterator<
+                Item = (
+                    &UniversalMarker,
+                    &PreferenceIndex,
+                    PreferenceSource,
+                    &Version,
+                ),
+            >,
         ),
     > {
         self.0.iter().map(|(name, preferences)| {
             (
                 name,
-                preferences
-                    .iter()
-                    .map(|entry| (&entry.marker, &entry.index, entry.pin.version())),
+                preferences.iter().map(|entry| {
+                    (
+                        &entry.marker,
+                        &entry.index,
+                        entry.source,
+                        entry.pin.version(),
+                    )
+                }),
             )
         })
     }

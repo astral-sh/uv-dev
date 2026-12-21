@@ -38,6 +38,20 @@ pub(crate) struct Urls {
 }
 
 impl Urls {
+    /// Return the member sources when all allowed URLs resolve to those directories.
+    pub(super) fn fixed_members(&self) -> Option<&FxHashMap<PackageName, VerbatimParsedUrl>> {
+        if !self.overrides.is_empty() {
+            return None;
+        }
+        for (name, urls) in &self.regular {
+            let member = self.workspace_members.get(name)?;
+            if urls.iter().any(|url| url.parsed_url != member.parsed_url) {
+                return None;
+            }
+        }
+        Some(&self.workspace_members)
+    }
+
     pub(crate) fn from_manifest(
         manifest: &Manifest,
         env: &ResolverEnvironment,
