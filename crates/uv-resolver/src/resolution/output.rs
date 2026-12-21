@@ -1,3 +1,5 @@
+mod components;
+pub(crate) use components::ComponentCache;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, hash_map::Entry};
 
@@ -23,9 +25,7 @@ use crate::graph_ops::{marker_reachability, simplify_conflict_markers};
 use crate::preferences::Preferences;
 use crate::resolution::{AnnotatedDist, ResolutionGraphNode, ResolverOutput};
 use crate::resolution_mode::ResolutionStrategy;
-use crate::resolver::{
-    Resolution, ResolutionDependencyEdge, ResolutionNode, ResolutionPackage, SelectedDistribution,
-};
+use crate::resolver::{Resolution, ResolutionNode, ResolutionPackage, SelectedDistribution};
 use crate::universal_marker::{ConflictMarker, UniversalMarker};
 use crate::{InMemoryIndex, MetadataResponse, Options, ResolveError, VersionsResponse};
 
@@ -77,7 +77,11 @@ impl<'a> ResolutionGraphBuilder<'a> {
     }
 
     /// Consume a completed fork, retaining artifacts and metadata only for new nodes.
-    pub(crate) fn push(&mut self, resolution: Resolution<'_>) -> Result<(), ResolveError> {
+    pub(crate) fn push(
+        &mut self,
+        resolution: Resolution<'_>,
+        components: &mut ComponentCache,
+    ) -> Result<(), ResolveError> {
         if self.fork_markers.is_empty() {
             self.graph.reserve_nodes(resolution.nodes.len());
             self.graph.reserve_edges(resolution.edges.len());
@@ -125,6 +129,7 @@ impl<'a> ResolutionGraphBuilder<'a> {
             node_indices.push(node);
         }
         drop(resolution.pins);
+        components.record(self, &node_indices, &resolution.edges, &resolution.env);
 
         // Add every edge to the graph, propagating the marker for the current fork, if
         // necessary. Only retain the duplicate-edge lookup while consuming this fork.
@@ -141,7 +146,13 @@ impl<'a> ResolutionGraphBuilder<'a> {
                 continue;
             }
 
-            add_edge(&mut self.graph, from_index, to_index, &edge, marker);
+            add_edge(
+                &mut self.graph,
+                from_index,
+                to_index,
+                edge.universal_marker(),
+                marker,
+            );
         }
         Ok(())
     }
@@ -256,14 +267,10 @@ fn add_edge(
     graph: &mut Graph<ResolutionGraphNode, UniversalMarker>,
     from_index: NodeIndex,
     to_index: NodeIndex,
-    edge: &ResolutionDependencyEdge,
+    mut edge_marker: UniversalMarker,
     marker: UniversalMarker,
 ) {
-    let edge_marker = {
-        let mut edge_marker = edge.universal_marker();
-        edge_marker.and(marker);
-        edge_marker
-    };
+    edge_marker.and(marker);
 
     if let Some(weight) = graph
         .find_edge(from_index, to_index)

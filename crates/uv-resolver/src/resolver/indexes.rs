@@ -28,6 +28,10 @@ pub(crate) struct Indexes {
 }
 
 impl Indexes {
+    pub(super) fn has_no_pins(&self) -> bool {
+        self.pins.is_empty() && self.fork_markers.is_empty()
+    }
+
     /// Determine the set of explicit, pinned indexes in the [`Manifest`].
     pub(crate) fn from_manifest(
         manifest: &Manifest,

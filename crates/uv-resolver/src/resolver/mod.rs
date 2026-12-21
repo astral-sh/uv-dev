@@ -65,7 +65,7 @@ use crate::pubgrub::{
     PubGrubPython, Range,
 };
 use crate::python_requirement::PythonRequirement;
-use crate::resolution::{ResolutionGraphBuilder, ResolverOutput};
+use crate::resolution::{ComponentCache, ResolutionGraphBuilder, ResolverOutput};
 use crate::resolution_mode::ResolutionStrategy;
 use crate::resolved::ResolvedDistRef;
 pub(crate) use crate::resolver::availability::{
@@ -362,6 +362,36 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
 }
 
 impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackages> {
+    /// The cache serves transitive, highest-version upgrades in single-project
+    /// workspaces. Leave cross-package overrides and conditional sources to
+    /// the ordinary solver, since those can couple otherwise disjoint groups.
+    fn independent_groups(&self) -> ComponentCache {
+        if self.conflicts.iter().nth(1).is_some()
+            && self.dependency_mode.is_transitive()
+            && self.options.resolution_mode == ResolutionMode::Highest
+            && self.options.fork_strategy == ForkStrategy::RequiresPython
+            && self.constraints.requirements().next().is_none()
+            && self.modifiers.global_overrides().next().is_none()
+            && self.modifiers.scoped_overrides().next().is_none()
+            && self.recorder.is_none()
+            && self.selector.prerelease_strategy().is_fork_independent()
+            && self.preferences.iter().next().is_some()
+            && self.indexes.has_no_pins()
+            && self.env.try_universal_markers().is_some()
+            && self.workspace_members.len() == 1
+            && let Some(project) = self.workspace_members.first()
+            && self.urls.only_project(project)
+            && self
+                .requirements
+                .iter()
+                .all(|r| &r.name == project && r.marker.is_true())
+        {
+            ComponentCache::new(&self.conflicts, project)
+        } else {
+            ComponentCache::default()
+        }
+    }
+
     #[instrument(skip_all)]
     fn solve(self: Arc<Self>, requests: &MetadataRequests) -> Result<ResolverOutput, ResolveError> {
         debug!(
@@ -444,7 +474,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut components = self.independent_groups();
         'FORK: while let Some(fork) = forked_states.pop() {
+            let mut try_completion = components.enabled() && fork.begin_region(&mut components);
+            let mut after_cut = false;
             let mut directories = SelectedDirectories::default();
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
@@ -475,6 +508,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             Ok(conflicts) => {
                                 for (affected, incompatibility) in conflicts {
+                                    components.stop_offering();
                                     // Conflict tracking: If there was a conflict, track affected and
                                     // culprit for all root cause incompatibilities
                                     state.record_conflict(affected, None, &incompatibility);
@@ -496,6 +530,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             )?;
                         }
 
+                        if !state.conflict_tracker.deprioritize.is_empty() {
+                            components.stop_offering();
+                        }
                         state.reprioritize_conflicts();
 
                         trace!(
@@ -572,7 +609,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 );
                             }
                             resolution.trace_resolution();
-                            resolutions.push(resolution)?;
+                            resolutions.push(resolution, &mut components)?;
                             continue 'FORK;
                         };
                         trace!(
@@ -612,6 +649,34 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 // transforming the requirements. For that case, we do another request here
                 // (idempotent due to caching).
                 self.request_package(next_package, source, Some(&directories), requests)?;
+                if after_cut && !matches!(source, PackageSource::Registry(_)) {
+                    components.stop_offering();
+                }
+
+                if try_completion
+                    && matches!(source, PackageSource::Registry(_))
+                    && next_package.name_no_root().is_some()
+                {
+                    // Give ordinary propagation and selection the full local prefix,
+                    // including checks of the source directory for each group.
+                    // Attempt completion only at the first registry choice.
+                    try_completion = false;
+                    after_cut = true;
+                    let local = self.workspace_members.first();
+                    if state
+                        .pubgrub
+                        .partial_solution
+                        .undecided_packages()
+                        .all(|(&id, _)| state.pubgrub.package_store[id].name_no_root() != local)
+                        && components.complete(&state.env, &mut resolutions, &mut preferences)
+                    {
+                        incompatibility_arena = state.pubgrub.take_incompatibility_arena();
+                        if let Some(next) = forked_states.last() {
+                            incompatibility_arena.rewind_to(&next.state.pubgrub);
+                        }
+                        continue 'FORK;
+                    }
+                }
 
                 let version = if let Some(version) = initial_version {
                     version
@@ -694,6 +759,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             continue 'FORK;
                         }
                         ResolverVersion::Unavailable(version, reason) => {
+                            components.stop_offering();
                             state.add_unavailable_version(
                                 version,
                                 reason,
@@ -744,6 +810,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                 // Retrieve that package dependencies.
                 let forked_deps = self.get_dependencies_forking(
+                    &mut components,
                     next_id,
                     next_package,
                     &version,
@@ -755,6 +822,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                 match forked_deps {
                     ForkedDependencies::Unavailable(reason) => {
+                        components.stop_offering();
                         // Then here, if we get a reason that we consider unrecoverable, we should
                         // show the derivation chain.
                         let versions = state.widen_version_to_gap(
@@ -2027,6 +2095,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     /// Given a candidate package and version, return its dependencies.
     fn get_dependencies_forking(
         &self,
+        components: &mut ComponentCache,
         id: Id<PubGrubPackage>,
         package: &PubGrubPackage,
         version: &Version,
@@ -2035,8 +2104,16 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         python_requirement: &PythonRequirement,
         pubgrub: &State<UvDependencyProvider>,
     ) -> Result<ForkedDependencies, ResolveError> {
-        let dependencies =
-            self.get_dependencies(id, package, version, pins, env, python_requirement, pubgrub)?;
+        let dependencies = self.get_dependencies(
+            components,
+            id,
+            package,
+            version,
+            pins,
+            env,
+            python_requirement,
+            pubgrub,
+        )?;
         if env.marker_environment().is_some() {
             Ok(ForkedDependencies::from_dependencies_platform_specific(
                 dependencies,
@@ -2055,6 +2132,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     #[instrument(skip_all, fields(%package, %version))]
     fn get_dependencies(
         &self,
+        components: &mut ComponentCache,
         id: Id<PubGrubPackage>,
         package: &PubGrubPackage,
         version: &Version,
@@ -2140,6 +2218,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     }
                 };
 
+                components.inspect(name, metadata);
                 return Ok(self.dependencies_from_metadata(
                     package,
                     name,
@@ -4427,5 +4506,23 @@ mod tests {
 
         // An empty list would otherwise widen to the full range.
         assert_eq!(widen_to_gap(&version, Some(&[])), Range::singleton(version));
+    }
+}
+
+impl PendingFork<'_> {
+    /// Track a root region from its first dependency split to the emitted solution.
+    fn begin_region(&self, cache: &mut ComponentCache) -> bool {
+        if matches!(self.action, ForkAction::Initial) {
+            cache.initial();
+            return false;
+        }
+        let package = &self.state.pubgrub.package_store[self.state.next];
+        if let ForkAction::Dependencies { fork, .. } = &self.action
+            && matches!(&**package, PubGrubPackageInner::Root(_))
+        {
+            return cache.enter(&fork.env);
+        }
+
+        false
     }
 }

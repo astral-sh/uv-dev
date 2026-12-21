@@ -34,6 +34,15 @@ enum PrereleasePolicy {
 }
 
 impl PrereleaseStrategy {
+    /// Explicit pre-release eligibility also depends on group selectors.
+    pub(crate) fn is_fork_independent(&self) -> bool {
+        !matches!(&self.default, PrereleasePolicy::Explicit(_))
+            && self
+                .package
+                .values()
+                .all(|policy| !matches!(policy, PrereleasePolicy::Explicit(_)))
+    }
+
     #[allow(deprecated)]
     pub(crate) fn from_prerelease(
         prerelease: &Prerelease,

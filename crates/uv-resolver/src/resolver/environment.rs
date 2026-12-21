@@ -619,6 +619,20 @@ pub(crate) fn fork_by_marker(
     ))
 }
 
+impl ResolverEnvironment {
+    pub(crate) fn group_choice(&self, item: &ConflictItem) -> Option<bool> {
+        match &self.kind {
+            Kind::Specific { .. } => None,
+            Kind::Universal {
+                include, exclude, ..
+            } => match (include.contains(item), exclude.contains(item)) {
+                (true, false) => Some(true),
+                (false, true) => Some(false),
+                _ => None,
+            },
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use std::ops::Bound;
