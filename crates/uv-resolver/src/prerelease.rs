@@ -34,6 +34,14 @@ enum PrereleasePolicy {
 }
 
 impl PrereleaseStrategy {
+    /// Whether every fork prefers stable releases but allows a prerelease fallback.
+    pub(crate) fn uses_if_necessary(&self, name: &PackageName) -> bool {
+        matches!(
+            self.package.get(name).unwrap_or(&self.default),
+            PrereleasePolicy::IfNecessary
+        )
+    }
+
     #[allow(deprecated)]
     pub(crate) fn from_prerelease(
         prerelease: &Prerelease,

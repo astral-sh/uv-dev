@@ -8,7 +8,8 @@ use uv_distribution_types::{RequiresPython, RequiresPythonRange};
 use uv_pep440::VersionSpecifiers;
 use uv_pep508::{MarkerEnvironment, MarkerTree};
 use uv_pypi_types::{
-    ConflictItem, ConflictItemRef, ConflictKind, ConflictKindRef, ResolverMarkerEnvironment,
+    ConflictItem, ConflictItemRef, ConflictKind, ConflictKindRef, Conflicts,
+    ResolverMarkerEnvironment,
 };
 
 use crate::resolver::ForkState;
@@ -200,6 +201,20 @@ impl ResolverEnvironment {
         match self.kind {
             Kind::Specific { .. } => true,
             Kind::Universal { ref markers, .. } => !markers.is_disjoint(marker),
+        }
+    }
+
+    /// Check the group restrictions decoded from an initial marker against the
+    /// current declarations. Old locks may carry additional restrictions.
+    pub(super) fn has_undeclared_group_filter(&self, conflicts: &Conflicts) -> bool {
+        match &self.kind {
+            Kind::Specific { .. } => false,
+            Kind::Universal {
+                include, exclude, ..
+            } => include
+                .iter()
+                .chain(exclude.iter())
+                .any(|item| !conflicts.contains(item.package(), item.kind().as_ref())),
         }
     }
 
