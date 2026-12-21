@@ -55,7 +55,7 @@ use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::manifest::Manifest;
 use crate::pins::FilePins;
-use crate::preferences::Preferences;
+use crate::preferences::{PackagePreferences, Preferences};
 use crate::prioritized_distribution::{
     CompatibleDist, IncompatibleDist, IncompatibleSource, IncompatibleWheel, PrioritizedDist,
     PythonRequirementKind, RegistryVariantsJson, implied_markers,
@@ -81,6 +81,7 @@ pub use crate::resolver::index::InMemoryIndex;
 use crate::resolver::index::ParsedVariantsJsonResponse;
 use crate::resolver::indexes::Indexes;
 use crate::resolver::package_source::PackageSource;
+use crate::resolver::prefetch::{Prefetch, Prefetches};
 pub use crate::resolver::provider::{
     DefaultResolverProvider, MetadataResponse, PackageVersionsResult, ResolverProvider,
     VariantsJsonResponse, VersionsResponse, WheelMetadataResult,
@@ -110,6 +111,8 @@ mod fork_map;
 mod index;
 mod indexes;
 mod package_source;
+mod prefetch;
+mod projection;
 mod provider;
 mod reporter;
 mod requests;
@@ -362,6 +365,54 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
 }
 
 impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackages> {
+    #[inline(never)]
+    fn complete(
+        &self,
+        resolution: Resolution<'_>,
+        preferences: &mut Preferences,
+        resolutions: &mut ResolutionGraphBuilder<'_>,
+        capture: Option<&mut Vec<petgraph::graph::EdgeIndex>>,
+    ) -> Result<(), ResolveError> {
+        // Let later forks reuse these versions, giving pins from the lockfile
+        // precedence when the preferences would otherwise tie.
+        //
+        // With `lowest-direct`, a transitive dependency in this fork could be a
+        // direct dependency in the next, where we'd prefer the lowest version.
+        if matches!(
+            self.options.resolution_mode,
+            ResolutionMode::Lowest | ResolutionMode::Highest
+        ) {
+            let marker = resolution
+                .env
+                .try_universal_markers()
+                .unwrap_or(UniversalMarker::TRUE);
+            for (package, version) in &resolution.nodes {
+                preferences.insert_fork(
+                    package.name.clone(),
+                    package.index.clone(),
+                    marker,
+                    version,
+                );
+            }
+        }
+
+        if tracing::enabled!(Level::DEBUG)
+            && let Some(env) = resolution.env.end_user_fork_display()
+        {
+            let packages: FxHashSet<_> = resolution
+                .nodes
+                .iter()
+                .map(|(package, _)| &package.name)
+                .collect();
+            debug!(
+                "Distinct solution for {env} with {} package(s)",
+                packages.len()
+            );
+        }
+        resolution.trace_resolution();
+        resolutions.push(resolution, capture)
+    }
+
     #[instrument(skip_all)]
     fn solve(self: Arc<Self>, requests: &MetadataRequests) -> Result<ResolverOutput, ResolveError> {
         debug!(
@@ -444,7 +495,19 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut projections = projection::Projections::new(self.as_ref(), &forked_states);
         'FORK: while let Some(fork) = forked_states.pop() {
+            let initial = matches!(fork.action, ForkAction::Initial);
+            if initial
+                && let Some(cache) = &mut projections
+                && cache
+                    .reuse(&fork.state.env, &preferences, &mut resolutions)
+                    .is_some()
+            {
+                // The next pending fork, if any, is also initial and has the
+                // same solver checkpoint. The arena is ready for it.
+                continue;
+            }
             let mut directories = SelectedDirectories::default();
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
@@ -492,6 +555,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 &self.urls,
                                 &self.indexes,
                                 &state.python_requirement,
+                                &preferences,
+                                &state.env,
                                 requests,
                             )?;
                         }
@@ -526,7 +591,16 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
-                            let (resolution, mut arena) = state.into_resolution();
+                            let solution =
+                                state.pubgrub.partial_solution.extract_solution().collect();
+                            let mut certificate = projections
+                                .as_ref()
+                                .filter(|_| initial)
+                                .and_then(|cache| cache.certify(self.as_ref(), &state, &solution));
+                            let (resolution, mut arena) = state.into_resolution(&solution);
+                            if let Some(cert) = &mut certificate {
+                                cert.bind(&resolution);
+                            }
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);
                             } else {
@@ -535,44 +609,15 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             incompatibility_arena = arena;
 
-                            // Let later forks reuse these versions, giving pins from the lockfile
-                            // precedence when the preferences would otherwise tie.
-                            //
-                            // With `lowest-direct`, a transitive dependency in this fork could be a
-                            // direct dependency in the next, where we'd prefer the lowest version.
-                            if matches!(
-                                self.options.resolution_mode,
-                                ResolutionMode::Lowest | ResolutionMode::Highest
-                            ) {
-                                let marker = resolution
-                                    .env
-                                    .try_universal_markers()
-                                    .unwrap_or(UniversalMarker::TRUE);
-                                for (package, version) in &resolution.nodes {
-                                    preferences.insert_fork(
-                                        package.name.clone(),
-                                        package.index.clone(),
-                                        marker,
-                                        version,
-                                    );
-                                }
+                            self.complete(
+                                resolution,
+                                &mut preferences,
+                                &mut resolutions,
+                                certificate.as_deref_mut().map(|c| &mut c.merged),
+                            )?;
+                            if let Some(certificate) = certificate {
+                                projections.as_mut().expect("certified").save(*certificate);
                             }
-
-                            if tracing::enabled!(Level::DEBUG)
-                                && let Some(env) = resolution.env.end_user_fork_display()
-                            {
-                                let packages: FxHashSet<_> = resolution
-                                    .nodes
-                                    .iter()
-                                    .map(|(package, _)| &package.name)
-                                    .collect();
-                                debug!(
-                                    "Distinct solution for {env} with {} package(s)",
-                                    packages.len()
-                                );
-                            }
-                            resolution.trace_resolution();
-                            resolutions.push(resolution)?;
                             continue 'FORK;
                         };
                         trace!(
@@ -1145,6 +1190,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         urls: &Urls,
         indexes: &Indexes,
         python_requirement: &PythonRequirement,
+        preferences: &Preferences,
+        env: &ResolverEnvironment,
         requests: &MetadataRequests,
     ) -> Result<(), ResolveError> {
         // Iterate over the potential packages, and fetch file metadata for any of them. These
@@ -1173,7 +1220,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 continue;
             }
             pre_visited.insert(id, range.clone());
-            requests.prefetch(name, range, python_requirement)?;
+            requests.prefetch(
+                name,
+                range,
+                python_requirement,
+                preferences.snapshot(name),
+                env,
+            )?;
         }
         Ok(())
     }
@@ -1481,7 +1534,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             name,
             range,
             version_maps,
-            preferences,
+            preferences.get(name),
             &self.installed_packages,
             &self.exclusions,
             index,
@@ -1815,7 +1868,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             name,
             &range,
             version_maps,
-            preferences,
+            preferences.get(name),
             &self.installed_packages,
             &self.exclusions,
             index,
@@ -2337,8 +2390,19 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         provider: Arc<Provider>,
         request_stream: Receiver<Request>,
     ) -> Result<(), ResolveError> {
+        let mut prefetches = Prefetches::default();
         let mut response_stream = ReceiverStream::new(request_stream)
-            .map(|request| self.process_request(request, &*provider).boxed_local())
+            .map(|request| {
+                // A waiter can wake up before `buffer_unordered` polls the new
+                // request, so record the new range as we drain the channel.
+                let prefetch = if let Request::Prefetch(name, ..) = &request {
+                    Some(prefetches.schedule(name))
+                } else {
+                    None
+                };
+                self.process_request(request, &*provider, prefetch)
+                    .boxed_local()
+            })
             // Allow as many futures as possible to start in the background.
             // Backpressure is provided by at a more granular level by `DistributionDatabase`
             // and `SourceDispatch`, as well as the bounded request channel.
@@ -2402,6 +2466,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         &self,
         request: Request,
         provider: &Provider,
+        prefetch: Option<Prefetch>,
     ) -> Result<Option<Response>, ResolveError> {
         match request {
             // TODO(konsti): This read stands in for a request to evaluate arbitrary providers
@@ -2560,7 +2625,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             }
 
             // Pre-fetch the package and distribution metadata.
-            Request::Prefetch(package_name, range, python_requirement) => {
+            Request::Prefetch(package_name, range, python_requirement, preferences, env) => {
                 // Wait for the package metadata to become available.
                 let versions_response = self
                     .index
@@ -2596,16 +2661,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     }
                 };
 
-                // We don't have access to the fork state when prefetching.
-                let env = ResolverEnvironment::universal(vec![]);
-
                 // Try to find a compatible version. If there aren't any compatible versions,
                 // short-circuit.
                 let candidate = self.selector.select(
                     &package_name,
                     &range,
                     version_map,
-                    &self.preferences,
+                    preferences.as_deref(),
                     &self.installed_packages,
                     &self.exclusions,
                     None,
@@ -2691,6 +2753,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                 // Emit a request to fetch the metadata for this version.
                 let dist = dist.for_resolution();
+                // A later range can supersede a guess while the index request is pending.
+                // Leave the archive unregistered so a solver decision can still fetch it.
+                if matches!(dist, ResolvedDistRef::InstallableRegistrySourceDist { .. })
+                    && prefetch.is_some_and(|prefetch| prefetch.is_superseded())
+                {
+                    return Ok(None);
+                }
                 if self.index.distributions().register(dist.distribution_id()) {
                     let dist = dist.to_owned();
                     if &package_name != dist.name() {
@@ -3496,11 +3565,11 @@ impl<'index> ForkState<'index> {
 
     fn into_resolution(
         mut self,
+        solution: &FxHashMap<Id<PubGrubPackage>, Version>,
     ) -> (
         Resolution<'index>,
         IncompatibilityArena<UvDependencyProvider>,
     ) {
-        let solution: FxHashMap<_, _> = self.pubgrub.partial_solution.extract_solution().collect();
         // Node order can affect diagnostic order and which artifact hashes `requirements.txt`
         // emits when it merges the same package version from different sources.
         let nodes: FxHashMap<_, _> = solution
@@ -3550,7 +3619,7 @@ impl<'index> ForkState<'index> {
             .filter_map(|package| self.pubgrub.dependencies(*package).size_hint().1)
             .sum();
         let mut edges: Vec<ResolutionDependencyEdge> = Vec::with_capacity(edge_count);
-        for (package, self_version) in &solution {
+        for (package, self_version) in solution {
             let (self_name, self_kind) = match &*self.pubgrub.package_store[*package] {
                 PubGrubPackageInner::Package { name, kind, .. } => (Some(name), kind),
                 PubGrubPackageInner::Root(_) => (None, &PackageNodeKind::Base),
@@ -3706,7 +3775,6 @@ fn widen_to_gap(version: &Version, known_versions: Option<&[Version]>) -> Range<
 
 /// Fetch the metadata for an item
 #[derive(Debug)]
-#[expect(clippy::large_enum_variant)]
 pub(crate) enum Request {
     /// A request to fetch the metadata for a package.
     Package(PackageName, Option<IndexMetadata>),
@@ -3722,7 +3790,13 @@ pub(crate) enum Request {
         response: oneshot::Sender<Option<ParsedVariantsJsonResponse>>,
     },
     /// A request to pre-fetch the metadata for a package and the best-guess distribution.
-    Prefetch(PackageName, Range<Version>, PythonRequirement),
+    Prefetch(
+        PackageName,
+        Range<Version>,
+        PythonRequirement,
+        Option<Arc<PackagePreferences>>,
+        ResolverEnvironment,
+    ),
 }
 
 impl<'a> From<ResolvedDistRef<'a>> for Request {
@@ -3780,7 +3854,7 @@ impl Display for Request {
             Self::WheelVariant { wheel, .. } => {
                 write!(f, "Variant metadata `{}`", wheel.wheel_filename())
             }
-            Self::Prefetch(package_name, range, _) => {
+            Self::Prefetch(package_name, range, ..) => {
                 write!(f, "Prefetch {package_name} {range}")
             }
         }

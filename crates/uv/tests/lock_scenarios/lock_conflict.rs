@@ -12145,3 +12145,658 @@ fn conflicting_extras_reuse_pin_from_same_index() -> Result<()> {
 
     Ok(())
 }
+
+/// Both dark and preview conflict with light. Omitting light lets the solver
+/// leave dark unspecified in both the preview and non-preview forks.
+/// Dark mode needs the codec on every platform. Its paint extra is used only
+/// in previews on Windows. Dropping previews must also drop the paint extra,
+/// even when both the viewer and codec remain reachable.
+#[test]
+fn dropping_one_conflicting_extra_preserves_independent_paths() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.viewer.versions."1.0"]
+        extras.svg = ["codec[paint]; sys_platform == 'win32'"]
+        sdist = false
+
+        [packages.viewer.versions."2.0"]
+        extras.svg = ["codec[paint]; sys_platform == 'win32'"]
+        sdist = false
+
+        [packages.codec.versions."1.0"]
+        extras.paint = ["palette"]
+        sdist = false
+
+        [packages.palette.versions."1.0"]
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["viewer"]
+
+        [project.optional-dependencies]
+        dark = ["codec"]
+        # Only light splits by Python version, so the saved lock keeps
+        # the conflict conditions on the initial forks of the upgrade.
+        light = [
+            "codec==1.0; python_version < '3.13'",
+            "codec; python_version >= '3.13'",
+        ]
+        preview = ["viewer[svg]"]
+
+        [dependency-groups]
+        docs = ["palette"]
+
+        [tool.uv]
+        constraint-dependencies = [
+            "viewer==2.0; sys_platform == 'win32'",
+            "viewer==1.0; sys_platform != 'win32'",
+        ]
+        conflicts = [
+            [{ extra = "light" }, { extra = "preview" }],
+            [{ extra = "light" }, { extra = "dark" }],
+        ]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .arg("--upgrade-package").arg("viewer"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    let export = ["--frozen", "--no-hashes", "--no-header", "--no-annotate"];
+    uv_snapshot!(context.filters(), context.export().args(export).arg("--extra=dark"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    codec==1.0
+    viewer==1.0 ; sys_platform != 'win32'
+    viewer==2.0 ; sys_platform == 'win32'
+    ");
+
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .arg("--extra=dark").arg("--extra=preview"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    codec==1.0
+    palette==1.0 ; sys_platform == 'win32'
+    viewer==1.0 ; sys_platform != 'win32'
+    viewer==2.0 ; sys_platform == 'win32'
+    ");
+    // Omitting preview keeps the independent path through the docs group.
+    uv_snapshot!(context.filters(), context.export().args(export).args(["--only-group", "docs"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    palette==1.0
+    ");
+
+    Ok(())
+}
+
+/// Without either extra, the driver permits both versions. The preference
+/// learned in the constrained fork still selects version 1 for the driver.
+#[test]
+fn dropping_the_last_bound_keeps_the_learned_preference() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.driver.versions."1"]
+        requires = ["anchor"]
+        sdist = false
+
+        [packages.anchor.versions."1"]
+        sdist = false
+
+        [packages.anchor.versions."2"]
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["driver"]
+
+        [project.optional-dependencies]
+        dark = ["anchor<=1"]
+        light = [
+            "anchor==1; sys_platform == 'linux'",
+            "anchor<=1; sys_platform != 'linux'",
+        ]
+
+        [tool.uv]
+        conflicts = [[{ extra = "dark" }, { extra = "light" }]]
+        "#,
+    )?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "anchor==1", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "anchor"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--offline", "--no-hashes", "--no-header", "--no-annotate",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    anchor==1
+    driver==1
+    ");
+    Ok(())
+}
+
+/// The paint extra requests tile directly on Windows. Without the extra,
+/// the first path to tile is unconditional and needs a macOS wheel.
+#[test]
+fn dropping_an_extra_preserves_required_wheel_coverage() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.parent.versions]
+        "1" = { requires = ["bridge"], sdist = false }
+        "2" = { requires = ["bridge"], sdist = false }
+
+        [packages.bridge.versions."1"]
+        requires = ["tile"]
+        sdist = false
+
+        [packages.tile.versions."1"]
+        sdist = false
+
+        [packages.tile.versions."2"]
+        wheel_tags = ["py3-none-win_amd64", "py3-none-manylinux_2_17_x86_64"]
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = [
+            "parent; sys_platform == 'linux'",
+            "parent==1; sys_platform != 'linux'",
+        ]
+
+        [project.optional-dependencies]
+        basic = []
+        paint = [
+            "tile; sys_platform == 'win32'",
+            # Keep separate Python regions in the initial paint lock.
+            "parent==1; sys_platform == 'linux' and python_version < '3.13'",
+            "parent==2; sys_platform == 'linux' and python_version >= '3.13'",
+        ]
+
+        [tool.uv]
+        conflicts = [[{extra = "basic"}, {extra = "paint"}]]
+        required-environments = ["sys_platform == 'darwin'"]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "tile==1"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "tile"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    Updated tile v1 -> v1, v2
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--python-platform", "aarch64-apple-darwin"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + bridge==1
+     + parent==1
+     + tile==1
+    ");
+    Ok(())
+}
+
+/// A local version found only on a find-links page still needs a platform
+/// split. The default install should keep the public version on Linux.
+#[test]
+fn local_version_on_find_links_preserves_platform_split() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let index = PackseServer::from_inline_toml(
+        r#"
+        [packages.client.versions]
+        "1" = { requires = ["tile"] }
+        "2" = { requires = ["tile"] }
+
+        [packages.plugin.versions]
+        "1" = { requires = ["tile>=1"] }
+        "2" = { requires = ["tile==1+cpu"] }
+
+        [packages.tile.versions."1"]
+        "#,
+    )?;
+    let wheels = PackseServer::from_inline_toml(
+        r#"
+        [packages.tile.versions."1+cpu"]
+        wheel_tags = ["py3-none-win_amd64"]
+        sdist = false
+        "#,
+    )?;
+    let url = wheels.file_url("tile-1+cpu-py3-none-win_amd64.whl");
+    context
+        .temp_dir
+        .child("links.html")
+        .write_str(&format!(r#"<a href="{url}">Windows wheel</a>"#))?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = [
+            "client; sys_platform == 'darwin'",
+            "client==1; sys_platform != 'darwin'",
+        ]
+
+        [project.optional-dependencies]
+        basic = []
+        windows = [
+            "plugin",
+            "client==1; sys_platform == 'darwin' and python_version < '3.13'",
+            "client==2; sys_platform == 'darwin' and python_version >= '3.13'",
+        ]
+
+        [tool.uv]
+        find-links = ["links.html"]
+        conflicts = [[{extra = "basic"}, {extra = "windows"}]]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(index.index_url())
+        .args(["-P", "plugin==1", "-P", "tile===1"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(index.index_url())
+        .args(["-P", "plugin", "--refresh"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    Updated plugin v1 -> v2
+    Updated tile v1 -> v1, v1+cpu
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--python-platform", "x86_64-unknown-linux-gnu"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + client==1
+     + tile==1
+    ");
+    Ok(())
+}
+
+/// The production group keeps both dependencies reachable in every fork. Removing
+/// an extra can lift one or both direct bounds, even if several extras imposed
+/// the same bound in the original fork. The digital extra puts both newer
+/// releases in the lock as preferences on either side of a Python split.
+#[test]
+fn frozen_exports_respect_overlapping_direct_constraints() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.manual.versions."1.0"]
+        requires = ["ink", "paper"]
+        sdist = false
+        [packages.ink.versions."1.0"]
+        sdist = false
+        [packages.ink.versions."2.0"]
+        sdist = false
+        [packages.paper.versions."1.0"]
+        sdist = false
+        [packages.paper.versions."2.0"]
+        sdist = false
+        [packages.cover.versions."1.0"]
+        sdist = false
+        [packages.cover.versions."2.0"]
+        sdist = false
+        "#,
+    )?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "book"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        production = ["manual"]
+
+        [project.optional-dependencies]
+        digital = [
+            "ink==2.0",
+            "paper==2.0",
+            "cover==1.0; python_version < '3.13'",
+            "cover==2.0; python_version >= '3.13'",
+        ]
+        print = ["ink==1.0", "paper==1.0"]
+        diagrams = ["ink==1.0"]
+        inserts = ["paper==1.0"]
+        new-ink = []
+        new-paper = []
+
+        [tool.uv]
+        package = false
+        conflicts = [
+            [{extra = "print"}, {extra = "new-ink"}],
+            [{extra = "diagrams"}, {extra = "new-ink"}],
+            [{extra = "print"}, {extra = "new-paper"}],
+            [{extra = "inserts"}, {extra = "new-paper"}],
+            [{extra = "digital"}, {extra = "print"}],
+            [{extra = "digital"}, {extra = "diagrams"}],
+            [{extra = "digital"}, {extra = "inserts"}],
+        ]
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .arg("--upgrade-package").arg("manual"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    ");
+
+    let export = [
+        "--frozen",
+        "--no-hashes",
+        "--no-header",
+        "--no-annotate",
+        "--group",
+        "production",
+    ];
+    // Each pin is constrained by print and by a separate extra.
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .arg("--extra=print").arg("--extra=diagrams").arg("--extra=inserts"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ink==1.0
+    manual==1.0
+    paper==1.0
+    ");
+
+    // Removing print and inserts leaves only the diagrams constraint.
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .arg("--extra=diagrams").arg("--extra=new-paper"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ink==1.0
+    manual==1.0
+    paper==2.0
+    ");
+
+    // Removing print and diagrams leaves only the inserts constraint.
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .arg("--extra=inserts").arg("--extra=new-ink"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ink==2.0
+    manual==1.0
+    paper==1.0
+    ");
+
+    // With neither constraint, both newer preferences apply again.
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .arg("--extra=new-ink").arg("--extra=new-paper"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ink==2.0
+    manual==1.0
+    paper==2.0
+    ");
+
+    Ok(())
+}
+
+/// An extra and a dependency group can share a name and need different
+/// versions of the same package. Dropping an unrelated extra must preserve
+/// that choice, including on upgrades that reuse the locked partitions.
+#[test]
+fn group_and_extra_with_same_name_lock_independently() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.scale.versions."1.0"]
+        sdist = false
+        [packages.scale.versions."2.0"]
+        sdist = false
+        [packages.ticks.versions."1.0"]
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "chart"
+        version = "0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        legacy = [
+            "scale==2.0; sys_platform == 'win32'",
+            "scale>=1; sys_platform != 'win32'",
+        ]
+        grid = ["ticks"]
+        paper = ["ticks; sys_platform == 'win32'"]
+
+        [dependency-groups]
+        legacy = ["scale==1.0"]
+
+        [tool.uv]
+        conflicts = [
+            [{extra = "legacy"}, {group = "legacy"}],
+            [{extra = "grid"}, {extra = "paper"}],
+        ]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().arg("--upgrade-package=ticks")
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    let export = ["--frozen", "--no-hashes", "--no-header", "--no-annotate"];
+    uv_snapshot!(context.filters(), context.export().args(export).arg("--group=legacy"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    scale==1.0
+    ");
+    uv_snapshot!(context.filters(), context.export().args(export)
+        .args(["--extra=legacy", "--extra=grid"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    scale==1.0 ; sys_platform != 'win32'
+    scale==2.0 ; sys_platform == 'win32'
+    ticks==1.0
+    ");
+    Ok(())
+}
+
+/// Both anchor versions occur in the lock. With neither extra enabled,
+/// upgrading anchor should keep the newer version selected by the first lock.
+#[test]
+fn upgrading_with_neither_extra_keeps_the_newer_anchor() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.driver.versions."1"]
+        requires = ["anchor"]
+        sdist = false
+
+        [packages.anchor.versions]
+        "1" = { sdist = false }
+        "2" = { sdist = false }
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["driver"]
+
+        [project.optional-dependencies]
+        dark = ["anchor<=1"]
+        light = [
+            "anchor==2; sys_platform == 'linux'",
+            "anchor>=2; sys_platform != 'linux'",
+        ]
+
+        [tool.uv]
+        conflicts = [[{ extra = "dark" }, { extra = "light" }]]
+        "#,
+    )?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "anchor"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--offline", "--no-hashes", "--no-header", "--no-annotate",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    anchor==2
+    driver==1
+    ");
+    Ok(())
+}
+
+/// The dark fork picks blocker 2 because anchor 1 is required. Its resulting
+/// bound on anchor only applies after selecting that version of blocker.
+/// With neither extra, the resolver chooses anchor first.
+#[test]
+fn upgrading_driver_preserves_anchor_before_blocker() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.driver.versions."1"]
+        requires = ["anchor", "blocker"]
+        sdist = false
+
+        [packages.anchor.versions]
+        "1" = { sdist = false }
+        "2" = { sdist = false }
+
+        [packages.blocker.versions]
+        "1" = { requires = ["anchor==2"], sdist = false }
+        "2" = { requires = ["anchor==1"], sdist = false }
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["driver"]
+
+        [project.optional-dependencies]
+        dark = ["anchor<=1"]
+        light = [
+            "anchor==2; sys_platform == 'linux'",
+            "anchor>=2; sys_platform != 'linux'",
+        ]
+
+        [tool.uv]
+        conflicts = [[{ extra = "dark" }, { extra = "light" }]]
+        "#,
+    )?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--default-index").arg(server.index_url())
+        .args(["--upgrade-package", "driver"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--offline", "--no-hashes", "--no-header", "--no-annotate",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    anchor==2
+    blocker==1
+    driver==1
+    ");
+    Ok(())
+}

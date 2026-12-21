@@ -437,6 +437,11 @@ test-log = { version = "0.2.16", features = [
 ], default-features = false }
 tokio-rustls = { version = "0.26.2", default-features = false }
 
+# Use the solved graph API until it is released (charliermarsh/pubgrub#1).
+[patch.crates-io]
+astral-pubgrub = { git = "https://github.com/charliermarsh/pubgrub", rev = "a053a7e36765c58ac8b433deed81571851e1e4aa" }
+astral-version-ranges = { git = "https://github.com/charliermarsh/pubgrub", rev = "a053a7e36765c58ac8b433deed81571851e1e4aa" }
+
 [workspace.lints.rust]
 unsafe_code = "warn"
 unreachable_pub = "warn"

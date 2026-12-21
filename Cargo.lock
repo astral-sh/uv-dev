@@ -263,8 +263,7 @@ dependencies = [
 [[package]]
 name = "astral-pubgrub"
 version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73b349cbc6c24307c261a3cedb2ac126b247cc04e122090981e04daadd2d9295"
+source = "git+https://github.com/charliermarsh/pubgrub?rev=a053a7e36765c58ac8b433deed81571851e1e4aa#a053a7e36765c58ac8b433deed81571851e1e4aa"
 dependencies = [
  "astral-version-ranges",
  "indexmap",
@@ -313,8 +312,7 @@ dependencies = [
 [[package]]
 name = "astral-version-ranges"
 version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b315acc4dc7f0d3ccdd557a01b6a89fa2d896e99a450b98e829fc8152f0b2f98"
+source = "git+https://github.com/charliermarsh/pubgrub?rev=a053a7e36765c58ac8b433deed81571851e1e4aa#a053a7e36765c58ac8b433deed81571851e1e4aa"
 dependencies = [
  "smallvec",
 ]
