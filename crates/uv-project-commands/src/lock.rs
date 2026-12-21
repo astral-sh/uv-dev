@@ -176,6 +176,7 @@ pub async fn lock(
             printer,
             preview,
         )
+        .for_lock_command()
         .with_refresh(&refresh)
         .with_lockfile_contents_check(
             matches!(&refresh, Refresh::All(..))

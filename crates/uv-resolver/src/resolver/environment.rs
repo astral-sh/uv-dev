@@ -495,6 +495,38 @@ impl ResolverEnvironment {
     /// conflicting extras/groups.
     ///
     /// This returns `None` when this does not correspond to a fork.
+    pub(super) fn local_marker<'id>(
+        &self,
+        arena: &uv_pep508::marker::local::Arena<'id>,
+    ) -> Option<uv_pep508::marker::local::Marker<'id>> {
+        let Kind::Universal {
+            markers,
+            include,
+            exclude,
+            ..
+        } = &self.kind
+        else {
+            return None;
+        };
+        let mut m = arena.import(*markers);
+        for c in include.iter() {
+            m = arena.and(
+                m,
+                arena.extra(uv_resolver_types::universal_marker::encode_conflict_item(c)),
+            );
+        }
+        for c in exclude.iter() {
+            m = arena.and(
+                m,
+                arena
+                    .extra(uv_resolver_types::universal_marker::encode_conflict_item(c))
+                    .negate(),
+            );
+        }
+        Some(m)
+    }
+
+    /// Return the universal marker for this fork, if any.
     pub(crate) fn try_universal_markers(&self) -> Option<UniversalMarker> {
         match self.kind {
             Kind::Specific { .. } => None,

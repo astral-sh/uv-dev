@@ -117,6 +117,39 @@ between forks is written to the lockfile. When performing a new resolution, the 
 lockfile are used to ensure the resolution is stable. When requirements change, new forks may be
 added to the saved forks.
 
+### Sharing work across targeted upgrade forks
+
+In a workspace with many conflicting extras, uv can make the same decisions hundreds of times as
+it resolves combinations of those extras. After solving a fork, uv has current file selections
+and metadata that can help it finish several other forks together.
+
+For a targeted upgrade, preferences from the lock suggest which versions to try. Starting from the
+workspace member, uv tracks which forks could need each dependency. For each such fork the
+requirements must agree on one release. Its selected files must be usable throughout that fork.
+
+When recording resolution inputs, uv resolves each fork individually so it can record exactly
+which declarations contributed to the lock.
+
+To bound the cost of tracking reachability, uv checks up to 2,048 forks at a time. Hints span all
+of the inherited forks, so uv budgets their mask storage separately. A lock with thousands of
+requirement markers can also exhaust the allowance for caching marker checks. In either case uv
+can continue with individual solves.
+
+For a competing locked version to win, some requirement that introduces the package must allow
+that version. Requirements from packages decided earlier can also rule it out. For example, all
+local project sections are processed before uv chooses a package from the registry. An unmarked
+project dependency is discovered before a purely transitive dependency, so its bounds are already
+known when uv chooses the transitive version. This check excludes cases such as exact pins that
+could raise the transitive package’s priority.
+
+uv also checks whether the new requirements would subdivide the fork, even if the same version
+works on both sides of the split.
+
+When the upgrade would add a fork, needs conflict exclusions to expand a recursive project extra,
+or cannot establish a unique choice, uv resolves the fork individually. Each attempt counts the
+forks it checks against a budget of sixteen times the initial number of forks. This limits
+repeated attempts when each completed fork reveals a new release.
+
 ## Wheel tags
 
 While uv's resolution is universal with respect to environment markers, this doesn't extend to wheel

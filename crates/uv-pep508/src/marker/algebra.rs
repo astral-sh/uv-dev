@@ -72,6 +72,7 @@ use crate::{
 };
 
 pub(super) mod isop;
+pub mod local;
 mod platform;
 
 /// The global node interner.

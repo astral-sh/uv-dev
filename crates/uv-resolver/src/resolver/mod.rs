@@ -28,8 +28,8 @@ use uv_distribution::{
 use uv_distribution_types::{
     BuiltDist, DerivationChain, Dist, DistErrorKind, Identifier, IndexCapabilities, IndexLocations,
     IndexMetadata, IndexUrl, InstalledDist, Name, RemoteSource, RequestedDist, Requirement,
-    RequiresPython, ResolutionRecorder, ResolvedDist, SourceDist, SupportedVariantProperties,
-    VariantsJsonContent, VersionOrUrlRef,
+    ResolutionRecorder, ResolvedDist, SourceDist, SupportedVariantProperties, VariantsJsonContent,
+    VersionOrUrlRef,
 };
 use uv_git::GitResolver;
 use uv_normalize::PackageName;
@@ -102,6 +102,7 @@ use uv_configuration::ForkStrategy;
 
 mod availability;
 mod batch_prefetch;
+mod completion;
 mod derivation;
 mod environment;
 mod fork_map;
@@ -128,6 +129,7 @@ pub struct Resolver<Provider: ResolverProvider, InstalledPackages: InstalledPack
 /// resolution, across all forks.
 struct ResolverState<InstalledPackages: InstalledPackagesProvider> {
     recorder: Option<ResolutionRecorder>,
+
     project: Option<PackageName>,
     requirements: Vec<Requirement>,
     constraints: Constraints,
@@ -360,6 +362,56 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
 }
 
 impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackages> {
+    fn remember(&self, resolution: &Resolution, preferences: &mut Preferences) {
+        // Let later forks reuse these versions, giving pins from the lockfile
+        // precedence when the preferences would otherwise tie.
+        //
+        // With `lowest-direct`, a transitive dependency in this fork could be a
+        // direct dependency in the next, where we'd prefer the lowest version.
+        if matches!(
+            self.options.resolution_mode,
+            ResolutionMode::Lowest | ResolutionMode::Highest
+        ) {
+            let marker = resolution
+                .env
+                .try_universal_markers()
+                .unwrap_or(UniversalMarker::TRUE);
+            for (package, version) in &resolution.nodes {
+                preferences.insert_fork(
+                    package.name.clone(),
+                    package.index.clone(),
+                    marker,
+                    version,
+                );
+            }
+        }
+
+        if tracing::enabled!(Level::DEBUG)
+            && let Some(env) = resolution.env.end_user_fork_display()
+        {
+            let packages: FxHashSet<_> = resolution
+                .nodes
+                .iter()
+                .map(|(package, _)| &package.name)
+                .collect();
+            debug!(
+                "Distinct solution for {env} with {} package(s)",
+                packages.len()
+            );
+        }
+        resolution.trace_resolution();
+    }
+
+    fn output_graph(&self) -> ResolutionGraphBuilder<'_> {
+        ResolutionGraphBuilder::new(
+            self.project.as_ref(),
+            &self.workspace_members,
+            &self.preferences,
+            &self.hasher,
+            &self.index,
+            &self.git,
+        )
+    }
     #[instrument(skip_all)]
     fn solve(self: Arc<Self>, requests: &MetadataRequests) -> Result<ResolverOutput, ResolveError> {
         debug!(
@@ -426,6 +478,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 forked_states.sort_by(|a, b| cmp_requires_python(&a.env, &b.env));
             }
         }
+        let mut completion = completion::Completion::new(self.as_ref(), &forked_states);
         let mut forked_states: Vec<_> = forked_states
             .into_iter()
             .map(|state| PendingFork {
@@ -433,14 +486,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 action: ForkAction::Initial,
             })
             .collect();
-        let mut resolutions = ResolutionGraphBuilder::new(
-            self.project.as_ref(),
-            &self.workspace_members,
-            &self.preferences,
-            &self.hasher,
-            &self.index,
-            &self.git,
-        );
+        let mut resolutions = self.output_graph();
 
         'FORK: while let Some(fork) = forked_states.pop() {
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
@@ -523,7 +569,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 start.elapsed().as_secs_f32()
                             );
 
-                            let (resolution, mut arena) = state.into_resolution();
+                            let (resolution, pins, mut arena) = state.into_resolution();
                             if let Some(next) = forked_states.last() {
                                 arena.rewind_to(&next.state.pubgrub);
                             } else {
@@ -532,44 +578,39 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             incompatibility_arena = arena;
 
-                            // Let later forks reuse these versions, giving pins from the lockfile
-                            // precedence when the preferences would otherwise tie.
-                            //
-                            // With `lowest-direct`, a transitive dependency in this fork could be a
-                            // direct dependency in the next, where we'd prefer the lowest version.
-                            if matches!(
-                                self.options.resolution_mode,
-                                ResolutionMode::Lowest | ResolutionMode::Highest
-                            ) {
-                                let marker = resolution
-                                    .env
-                                    .try_universal_markers()
-                                    .unwrap_or(UniversalMarker::TRUE);
-                                for (package, version) in &resolution.nodes {
-                                    preferences.insert_fork(
-                                        package.name.clone(),
-                                        package.index.clone(),
-                                        marker,
-                                        version,
-                                    );
-                                }
-                            }
-
-                            if tracing::enabled!(Level::DEBUG)
-                                && let Some(env) = resolution.env.end_user_fork_display()
+                            if completion
+                                .as_mut()
+                                .is_some_and(|c| c.observe(&resolution, &pins).is_none())
                             {
-                                let packages: FxHashSet<_> = resolution
-                                    .nodes
-                                    .iter()
-                                    .map(|(package, _)| &package.name)
-                                    .collect();
-                                debug!(
-                                    "Distinct solution for {env} with {} package(s)",
-                                    packages.len()
-                                );
+                                completion = None;
                             }
-                            resolution.trace_resolution();
-                            resolutions.push(resolution)?;
+                            self.remember(&resolution, &mut preferences);
+                            resolutions.push(resolution, &pins)?;
+                            drop(pins);
+
+                            // Every split of the current fork goes above the
+                            // pending initial states. An initial fork at the
+                            // top means no descendants remain on the stack.
+                            if let Some(c) = &mut completion
+                                && forked_states
+                                    .last()
+                                    .is_some_and(|f| matches!(f.action, ForkAction::Initial))
+                                && let Some(batch) =
+                                    c.batch(self.as_ref(), &preferences, forked_states.len())
+                            {
+                                c.emit(batch, |certified, batch_pins| {
+                                    let fork = forked_states.pop().expect("certified initial fork");
+                                    debug_assert!(matches!(fork.action, ForkAction::Initial));
+                                    debug_assert_eq!(fork.state.env, certified.env);
+                                    if let Some(next) = forked_states.last() {
+                                        incompatibility_arena.rewind_to(&next.state.pubgrub);
+                                    } else {
+                                        incompatibility_arena = IncompatibilityArena::default();
+                                    }
+                                    self.remember(&certified, &mut preferences);
+                                    resolutions.push(certified, batch_pins)
+                                })?;
+                            }
                             continue 'FORK;
                         };
                         trace!(
@@ -1549,9 +1590,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         // Only recheck that upper bound: missing wheels for newer Python versions do not establish
         // an upper bound on the release's Python support.
         if env.marker_environment().is_none()
-            && let Some(upper_bound) = python_requirement.target().range().upper().specifier()
-            && !dist
-                .matches_python_requirement(&RequiresPython::from_specifiers(upper_bound.into()))
+            && !dist.matches_python_upper_bound(python_requirement.target())
         {
             return Ok(Some(ResolverVersion::Unavailable(
                 candidate.version().clone(),
@@ -2240,27 +2279,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             })
             .map(PubGrubDependency::from);
 
-        let (requirements, context) = match kind {
-            PackageNodeKind::Group(group) => (
-                metadata
-                    .dependency_groups
-                    .get(group)
-                    .map_or(&[][..], AsRef::as_ref),
-                RequirementContext::Group { name, version },
-            ),
-            PackageNodeKind::Extra(extra) => (
-                metadata.requires_dist.as_ref(),
-                RequirementContext::Extra {
-                    name,
-                    version,
-                    extra,
-                },
-            ),
-            PackageNodeKind::Base => (
-                metadata.requires_dist.as_ref(),
-                RequirementContext::Package { name, version },
-            ),
-        };
+        let (requirements, context) = metadata_section(metadata, name, version, kind);
         let expander =
             RequirementExpander::new(&self.constraints, &self.modifiers, env, python_requirement);
         let requirements = expander.expand(requirements, context);
@@ -3457,7 +3476,8 @@ impl<'index> ForkState<'index> {
     fn into_resolution(
         mut self,
     ) -> (
-        Resolution<'index>,
+        Resolution,
+        FilePins<'index>,
         IncompatibilityArena<UvDependencyProvider>,
     ) {
         let solution: FxHashMap<_, _> = self.pubgrub.partial_solution.extract_solution().collect();
@@ -3608,9 +3628,9 @@ impl<'index> ForkState<'index> {
             Resolution {
                 nodes,
                 edges,
-                pins: self.pins,
                 env: self.env,
             },
+            self.pins,
             arena,
         )
     }
@@ -3825,6 +3845,54 @@ enum ForkedDependencies {
     RequiresPython(VersionSpecifiers),
 }
 
+/// Pair the requirements declared in a metadata section with their modifier scope.
+fn metadata_section<'a>(
+    metadata: &'a Metadata,
+    name: &'a PackageName,
+    version: &'a Version,
+    kind: &'a PackageNodeKind,
+) -> (&'a [Requirement], RequirementContext<'a>) {
+    match kind {
+        PackageNodeKind::Group(group) => (
+            metadata
+                .dependency_groups
+                .get(group)
+                .map_or(&[][..], AsRef::as_ref),
+            RequirementContext::Group { name, version },
+        ),
+        PackageNodeKind::Extra(extra) => (
+            metadata.requires_dist.as_ref(),
+            RequirementContext::Extra {
+                name,
+                version,
+                extra,
+            },
+        ),
+        PackageNodeKind::Base => (
+            metadata.requires_dist.as_ref(),
+            RequirementContext::Package { name, version },
+        ),
+    }
+}
+
+/// Fork when sibling requirements have different markers. Keeping a single
+/// solution otherwise limits the number of forks, but can miss conflicts
+/// between requirements from different parents.
+///
+/// Also fork when the marker raises the Python lower bound. For example, a
+/// project supporting Python 3.10 can select a version requiring Python 3.11
+/// if the dependency is conditional on `python_version >= '3.11'`.
+fn fork_on_markers(
+    mut markers: impl Iterator<Item = MarkerTree>,
+    python: &PythonRequirement,
+) -> bool {
+    let Some(first) = markers.next() else {
+        return false;
+    };
+    markers.any(|marker| marker != first)
+        || marker::requires_python(first).is_some_and(|bound| python.raises(&bound))
+}
+
 impl ForkedDependencies {
     /// Turn a flat list of dependencies into a potential set of forked
     /// groups of dependencies.
@@ -3892,18 +3960,10 @@ impl ForkedDependencies {
         let mut forks = vec![Fork::new(env.clone())];
         let mut diverging_packages = BTreeSet::new();
         for (name, deps) in name_to_deps {
-            // Fork when sibling requirements have different markers. Keeping a single
-            // solution otherwise limits the number of forks, but can miss conflicts
-            // between requirements from different parents.
-            //
-            // Also fork when the marker raises the Python lower bound. For example, a
-            // project supporting Python 3.10 can select a version requiring Python 3.11
-            // if the dependency is conditional on `python_version >= '3.11'`.
-            let first_marker = deps[0].package.marker();
-            let fork_on_requirements = deps.iter().any(|dep| dep.package.marker() != first_marker)
-                || marker::requires_python(first_marker)
-                    .is_some_and(|bound| python_requirement.raises(&bound));
-
+            let fork_on_requirements = fork_on_markers(
+                deps.iter().map(|dep| dep.package.marker()),
+                python_requirement,
+            );
             for dep in deps {
                 let dependency_marker = dep.package.marker();
                 if fork_on_requirements && !dependency_marker.is_true() {

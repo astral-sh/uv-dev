@@ -17018,6 +17018,336 @@ fn lock_upgrade_package() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "test-universal")]
+const THREE_CONFLICT_SETS: &str = indoc! {r#"
+    [project]
+    name = "project"
+    version = "0.1.0"
+    requires-python = ">=3.12"
+    dependencies = ["six>=1.16"]
+
+    [project.optional-dependencies]
+    legacy = ["sniffio==1.3.0 ; python_version < '3.13'", "sniffio==1.3.1 ; python_version >= '3.13'"]
+    modern = ["sniffio"]
+    portable = ["colorama==0.4.5 ; sys_platform != 'win32'", "colorama==0.4.6 ; sys_platform == 'win32'"]
+    native = ["colorama"]
+
+    [dependency-groups]
+    ci = ["packaging==24.1 ; platform_machine == 'x86_64'", "packaging==24.2 ; platform_machine != 'x86_64'"]
+    release = ["packaging"]
+
+    [tool.uv]
+    conflicts = [
+        [{extra = "legacy"}, {extra = "modern"}],
+        [{extra = "portable"}, {extra = "native"}],
+        [{group = "ci"}, {group = "release"}],
+    ]
+"#};
+
+/// An upgrade must prune unused exclusions even when an override names the same package.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_prunes_unused_exclusion() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
+    let project = THREE_CONFLICT_SETS.replace(
+        "[tool.uv]",
+        indoc! { r#"
+            [tool.uv]
+            preview-features = ["resolution-inputs"]
+            override-dependencies = ["unused==1"]
+            exclude-dependencies = ["unused"]
+        "# },
+    );
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&project.replace("six>=1.16", "six==1.16.0"))?;
+    context.lock().assert().success();
+
+    pyproject.write_str(&project)?;
+    uv_snapshot!(context.filters(), context.lock().args(["-P", "six"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    Updated six v1.16.0 -> v1.17.0
+    ");
+    assert!(!context.read("uv.lock").contains("\"unused\""));
+    context
+        .lock()
+        .args(["--check", "--refresh"])
+        .assert()
+        .success();
+    Ok(())
+}
+
+/// A relock should not have to add marker partitions that the upgrade skipped.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_adds_sibling_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
+    let project = THREE_CONFLICT_SETS;
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&project.replace("six>=1.16", "six==1.16.0"))?;
+    context.lock().assert().success();
+
+    pyproject.write_str(&project.replace(
+        "six>=1.16",
+        r#"six>=1.16", "six>=1.17 ; implementation_name == 'cpython'"#,
+    ))?;
+    uv_snapshot!(context.filters(), context.lock().args(["-P", "six"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    Updated six v1.16.0 -> v1.17.0
+    ");
+    let lock = context.read("uv.lock");
+    assert_eq!(uv_lock::Lock::from_toml(&lock)?.fork_markers().len(), 128);
+    context
+        .lock()
+        .args(["--check", "--refresh"])
+        .assert()
+        .success();
+    Ok(())
+}
+
+/// Selecting bundle must respect the exclusion of modern from the legacy fork.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_respects_excluded_recursive_extra() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
+    let project = THREE_CONFLICT_SETS.replace(
+        r#"modern = ["sniffio"]"#,
+        indoc! {r#"
+            modern = ["sniffio", "project[inner]"]
+            inner = ["idna==3.7"]
+            bundle = ["project[modern]"]
+        "#},
+    );
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&project.replace("six>=1.16", "six==1.16.0"))?;
+    context.lock().assert().success();
+
+    pyproject.write_str(&project)?;
+    context.lock().args(["-P", "six"]).assert().success();
+    uv_snapshot!(context.filters(), context.export().args([
+            "--frozen",
+            "--no-header",
+            "--no-annotate",
+            "--no-hashes",
+            "--extra",
+            "bundle",
+            "--extra",
+            "legacy",
+        ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    six==1.17.0
+    sniffio==1.3.0 ; python_full_version < '3.13'
+    sniffio==1.3.1 ; python_full_version >= '3.13'
+    ");
+    uv_snapshot!(context.filters(), context.export().args([
+            "--frozen",
+            "--no-header",
+            "--no-annotate",
+            "--no-hashes",
+            "--extra",
+            "bundle",
+            "--extra",
+            "modern",
+        ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    idna==3.7
+    six==1.17.0
+    sniffio==1.3.1
+    ");
+    Ok(())
+}
+
+/// Lowering the h11 cutoff removes the preferred h11 release. The newest
+/// httpcore release is still available, but no remaining h11 satisfies it.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_with_a_cutoff_conflict() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
+    let project = THREE_CONFLICT_SETS
+        .replace(r#"["six>=1.16"]"#, r#"["six>=1.16", "httpcore"]"#)
+        .replace(
+            "[tool.uv]",
+            indoc! {r#"
+            [tool.uv]
+            exclude-newer-package.httpcore = "2025-05-01T00:00:00Z"
+            exclude-newer-package.certifi = "2025-05-01T00:00:00Z"
+        "#},
+        );
+    let seed = project.replace("six>=", "six==").replace(
+        "[tool.uv]",
+        "[tool.uv]\nexclude-newer-package.h11 = \"2025-05-01T00:00:00Z\"",
+    );
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&seed)?;
+    context.lock().assert().success();
+
+    pyproject.write_str(&project)?;
+    uv_snapshot!(context.filters(), context.lock().args(["--upgrade-package", "six"]), @r"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolving despite existing lockfile: Exclude-newer override removed for package `h11`
+    Resolved 11 packages in [TIME]
+    Updated h11 v0.16.0 -> v0.14.0
+    Updated httpcore v1.0.9 -> v1.0.8
+    Updated six v1.16.0 -> v1.17.0
+    ");
+    context
+        .lock()
+        .args(["--check", "--refresh"])
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--no-header", "--no-annotate", "--no-hashes"
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    certifi==2025.4.26
+    h11==0.14.0
+    httpcore==1.0.8
+    six==1.17.0
+    ");
+    Ok(())
+}
+
+/// An extra can add a marker proxy for the package itself. Here the proxy
+/// considers h11 0.16, which dropped Python 3.7. Even the legacy fork splits.
+#[test]
+#[cfg(feature = "test-universal")]
+fn targeted_upgrade_keeps_self_dependency_split() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-05-01T00:00:00Z");
+    let project = indoc! {r#"
+        [project]
+        name = "example"
+        version = "1"
+        requires-python = ">=3.7"
+        dependencies = ["six>=1.16"]
+
+        [project.optional-dependencies]
+        legacy = ["h11[fast]==0.14.0"]
+        modern = ["h11==0.16.0; python_version >= '3.8'"]
+        old-sniffio = ["sniffio==1.3.0"]
+        new-sniffio = ["sniffio==1.3.1"]
+        old-idna = ["idna==3.6"]
+        new-idna = ["idna==3.7"]
+        old-colorama = ["colorama==0.4.5"]
+        new-colorama = ["colorama==0.4.6"]
+
+        [tool.uv]
+        conflicts = [
+            [{extra = "legacy"}, {extra = "modern"}],
+            [{extra = "old-sniffio"}, {extra = "new-sniffio"}],
+            [{extra = "old-idna"}, {extra = "new-idna"}],
+            [{extra = "old-colorama"}, {extra = "new-colorama"}],
+        ]
+
+        [[tool.uv.dependency-metadata]]
+        name = "h11"
+        version = "0.14.0"
+        requires-python = ">=3.7"
+        provides-extras = ["fast"]
+        requires-dist = ["h11; extra == 'fast' and sys_platform == 'win32'"]
+    "#};
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    let seed = project
+        .replace("six>=", "six==")
+        .replace("h11[fast]", "h11");
+    pyproject.write_str(&seed)?;
+    context.lock().assert().success();
+    context.lock().arg("--refresh").assert().success();
+
+    pyproject.write_str(project)?;
+    context
+        .lock()
+        .args(["--upgrade-package", "six"])
+        .assert()
+        .success();
+
+    // The first refresh can reorder forks. If a split was omitted, it also
+    // adds new markers and the following check still asks for a relock.
+    context.lock().arg("--refresh").assert().success();
+    context
+        .lock()
+        .args(["--refresh", "--check"])
+        .assert()
+        .success();
+    Ok(())
+}
+
+/// A targeted upgrade can resolve many environments in one traversal. Check
+/// installation markers within each side of a conflict and ensure that new
+/// incompatibilities across independent conflict sets are still reported.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_across_conflicting_extras() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
+    let project =
+        THREE_CONFLICT_SETS.replace("modern = [", r#"modern = ["markdown-it-py==3.0.0", "#);
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&project.replace("six>=", "six=="))?;
+    uv_snapshot!(context.filters(),context.lock(),@"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 10 packages in [TIME]
+    ");
+    // Each conflict allows neither feature, the unconditional feature,
+    // or either marker branch of the conditional feature.
+    let lock = context.read("uv.lock");
+    assert_eq!(uv_lock::Lock::from_toml(&lock)?.fork_markers().len(), 64);
+
+    // Once colorama has split the portable extra by platform, only one
+    // of these two siblings remains. Its interpreter condition doesn't
+    // require an additional split.
+    pyproject.write_str(&project.replace(
+        "portable = [",
+        r#"portable = ["six ; sys_platform != 'win32'", "six ; sys_platform == 'win32' and implementation_name == 'cpython'", "#,
+    ))?;
+    // The exports below should exercise a solve that used a batch.
+    context
+        .lock()
+        .args(["--upgrade-package", "six"])
+        .env("RUST_LOG", "uv_resolver::resolver::completion=debug")
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("accepted=true"));
+    uv_snapshot!(context.filters(),context.export().args(["--frozen","--no-header","--no-annotate","--no-hashes","--extra","legacy","--extra","portable","--group","ci"]),@"
+    exit_code: 0 (success)
+    ----- stdout -----
+    colorama==0.4.5 ; sys_platform != 'win32'
+    colorama==0.4.6 ; sys_platform == 'win32'
+    packaging==24.1 ; platform_machine == 'x86_64'
+    packaging==24.2 ; platform_machine != 'x86_64'
+    six==1.17.0
+    sniffio==1.3.0 ; python_full_version < '3.13'
+    sniffio==1.3.1 ; python_full_version >= '3.13'
+    ");
+    uv_snapshot!(context.filters(), context.export().args(["--frozen","--no-header","--no-annotate","--no-hashes","--extra","modern"]),@"
+    exit_code: 0 (success)
+    ----- stdout -----
+    markdown-it-py==3.0.0
+    mdurl==0.1.2
+    six==1.17.0
+    sniffio==1.3.1
+    ");
+
+    let inconsistent = project
+        .replace("modern = [", "modern = [\"six<1.17\", ")
+        .replace("native = [", "native = [\"six>=1.17\", ");
+    pyproject.write_str(&inconsistent)?;
+    uv_snapshot!(context.filters(),context.lock().args(["--upgrade-package","six"]),@"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies for split (markers: python_full_version >= '3.12'; included: project[group:release], project[modern], project[native]; excluded: project[group:ci], project[legacy], project[portable])
+      cause: Because project[modern] depends on six<1.17 and project[native] depends on six>=1.17, we can conclude that project[native] and project[modern] are incompatible.
+             And because your project requires project[modern] and project[native], we can conclude that your project's requirements are unsatisfiable.
+    ");
+    Ok(())
+}
+
 /// Upgrade all packages in a dependency group with `--upgrade-group`.
 #[cfg(feature = "test-universal")]
 #[test]

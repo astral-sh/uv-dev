@@ -4,6 +4,10 @@ use rustc_hash::FxHashMap;
 use uv_configuration::{Prerelease, PrereleaseMode, specifier_opts_into_prereleases};
 use uv_distribution_types::{Requirement, RequirementSource};
 use uv_normalize::PackageName;
+use uv_pep508::{
+    MarkerTree,
+    marker::local::{Arena, Marker},
+};
 
 use crate::resolver::ForkSet;
 use crate::{DependencyMode, Manifest, ResolverEnvironment};
@@ -89,6 +93,31 @@ impl PrereleaseStrategy {
         packages
     }
 
+    /// Return a sufficient region for using a pre-release preference.
+    ///
+    /// Every nonempty fork contained in this region uses the returned mode,
+    /// even after further splitting. With explicit opt-in, each such fork
+    /// still intersects some enabling requirement.
+    pub(crate) fn permission<'id>(
+        &self,
+        name: &PackageName,
+        arena: &Arena<'id>,
+    ) -> Option<(PrereleaseSelection, Marker<'id>)> {
+        let all = arena.import(MarkerTree::TRUE);
+        match self.package.get(name).unwrap_or(&self.default) {
+            PrereleasePolicy::Disallow => None,
+            PrereleasePolicy::Allow => Some((PrereleaseSelection::Allow, all)),
+            PrereleasePolicy::IfNecessary => Some((PrereleaseSelection::PreferStable, all)),
+            PrereleasePolicy::Explicit(packages) => {
+                // One enabling requirement suffices for forks contained in its marker.
+                // Other forks can use the ordinary policy check without constructing
+                // a union of all explicit opt-ins.
+                let marker = packages.unscoped_markers(name).next()?;
+                Some((PrereleaseSelection::PreferStable, arena.import(marker)))
+            }
+        }
+    }
+
     /// Returns the pre-release candidate selection policy for a package.
     ///
     /// Pre-releases remain in the candidate universe but, unless they are globally allowed, are
@@ -124,4 +153,55 @@ pub(crate) enum PrereleaseSelection {
     /// Prefer stable candidates, falling back to pre-releases only after stable candidates are
     /// exhausted.
     PreferStable,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PrereleasePolicy, PrereleaseSelection, PrereleaseStrategy};
+    use rustc_hash::FxHashMap;
+    use std::borrow::Cow;
+    use uv_distribution_types::Requirement;
+    use uv_normalize::PackageName;
+    use uv_pep508::marker::local::scope;
+    use uv_pypi_types::VerbatimParsedUrl;
+
+    #[test]
+    fn permission_under_further_splits() {
+        let requirements = [
+            "example>=2a1; python_version < '3.12'",
+            "example>=2a1; sys_platform != 'linux'",
+            "example>=1",
+            "other>=2a1",
+        ]
+        .into_iter()
+        .map(|s| {
+            let req = s
+                .parse::<uv_pep508::Requirement<VerbatimParsedUrl>>()
+                .unwrap();
+            Cow::Owned(Requirement::from(req))
+        });
+        let name: PackageName = "example".parse().unwrap();
+        let mut package = FxHashMap::default();
+        package.insert(
+            name.clone(),
+            PrereleasePolicy::Explicit(PrereleaseStrategy::explicit_packages(requirements)),
+        );
+        let strategy = PrereleaseStrategy {
+            default: PrereleasePolicy::Allow,
+            package,
+        };
+        scope(|arena| {
+            let (mode, allowed) = strategy.permission(&name, &arena).unwrap();
+            assert_eq!(mode, PrereleaseSelection::PreferStable);
+            let newer = arena.import("python_version >= '3.12'".parse().unwrap());
+            let linux = arena.import("sys_platform == 'linux'".parse().unwrap());
+            assert!(arena.is_disjoint(newer.negate(), allowed.negate()));
+            assert!(arena.is_disjoint(linux.negate(), allowed.negate()));
+            // The inherited Python fork intersects both the enabling
+            // requirement and a Linux region without permission.
+            assert!(!arena.is_disjoint(newer, allowed));
+            assert!(!arena.is_disjoint(newer, allowed.negate()));
+            assert!(arena.is_disjoint(arena.and(newer, linux), allowed));
+        });
+    }
 }

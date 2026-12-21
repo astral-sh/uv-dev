@@ -144,6 +144,13 @@ impl<'a> CompatibleDist<'a> {
         })
     }
 
+    /// A narrowed Python upper bound can exclude every available wheel.
+    pub(crate) fn matches_python_upper_bound(&self, python: &RequiresPython) -> bool {
+        python.range().upper().specifier().is_none_or(|bound| {
+            self.matches_python_requirement(&RequiresPython::from_specifiers(bound.into()))
+        })
+    }
+
     /// Return the `requires-python` specifier for the distribution, if any.
     pub(crate) fn requires_python(&self) -> Option<&VersionSpecifiers> {
         match self {

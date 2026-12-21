@@ -17,6 +17,7 @@ pub(crate) mod parse;
 mod simplify;
 mod tree;
 
+pub use algebra::local;
 pub use environment::{MarkerEnvironment, MarkerEnvironmentBuilder};
 pub use lowering::{
     CanonicalMarkerValueExtra, CanonicalMarkerValueString, CanonicalMarkerValueVersion,

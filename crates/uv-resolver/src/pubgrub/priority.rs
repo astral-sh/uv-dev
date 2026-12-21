@@ -23,7 +23,9 @@ use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, PubGrubPython, Range};
 /// See: <https://github.com/pypa/pip/blob/ef78c129b1a966dbbbdb8ebfffc43723e89110d1/src/pip/_internal/resolution/resolvelib/provider.py#L120>
 ///
 /// Our main priority is the package name, the earlier we encounter a package, the higher its
-/// priority. This way, all virtual packages of the same name will be applied in a batch. To ensure
+/// priority. See also `completion::rank`, which relies on a direct registry dependency
+/// having higher priority than a later transitive one without a singleton constraint.
+/// This way, all virtual packages of the same name will be applied in a batch. To ensure
 /// determinism, we also track the discovery order of virtual packages as secondary order.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PubGrubPriorities {
