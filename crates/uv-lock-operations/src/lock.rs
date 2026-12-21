@@ -1040,7 +1040,10 @@ async fn do_lock(
                     }),
             );
             let options = uv_resolver::Options {
+                // The lock recorder needs to distinguish requirements actually
+                // used from those considered during speculative completion.
                 complete_inherited_forks: lock_command
+                    && recorder.is_none()
                     && !upgrade.is_none()
                     && !upgrade.is_all()
                     && forks_lock.is_some_and(|lock| lock.conflicts() == &conflicts),

@@ -367,13 +367,24 @@ impl<'index> Completion<'index> {
             let end = start + tier.len();
             tiers.resize(end, start..end);
         }
+        if state.preferences.by_name().next().is_none()
+            || state
+                .preferences
+                .by_name()
+                .any(|(_, entries)| entries.iter().any(|e| e.source() != PreferenceSource::Lock))
+        {
+            return None;
+        }
         let cells: Vec<_> = forks
             .iter()
             .rev()
             .map(|f| (f.env.clone(), f.python_requirement.clone()))
             .collect();
         let checks = ConflictChecks::new(&state.conflicts, root)?;
-        let hints = Hints::new(&cells, state, &checks)?;
+        let hints = local::scope(|arena| {
+            let mut partition = Regions::new(arena, &cells, state, &checks, true)?;
+            Hints::new(&cells, state, &mut partition)
+        })?;
         Some(Box::new(Self {
             root: (root.clone(), source.to_verbatim_parsed_url()?),
             tiers,
@@ -880,7 +891,7 @@ impl Completion<'_> {
         window: Window,
     ) -> Option<Proof<Solution>> {
         local::scope(|arena| {
-            // Hint construction already checked the whole input partition.
+            // We checked the full partition when constructing Completion.
             let mut regions = Regions::new(
                 arena,
                 &self.cells[window.clone()],

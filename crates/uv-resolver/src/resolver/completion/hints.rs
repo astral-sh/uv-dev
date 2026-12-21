@@ -1,9 +1,11 @@
 //! Propose a version for each name in each initial fork. More specific
 //! lockfile markers give useful hints even when not all the versions
 //! have markers. The proof checks preference order independently.
+use smallvec::SmallVec;
+
 use super::{
-    Cell, CellSet, FxHashMap, InstalledPackagesProvider, PackageName, PreferenceSource, Regions,
-    ResolverState, Version, Window, local,
+    Cell, CellSet, FxHashMap, InstalledPackagesProvider, PackageName, Regions, ResolverState,
+    Version, Window,
 };
 
 pub(super) struct Hints(FxHashMap<PackageName, Vec<(Version, CellSet)>>);
@@ -12,73 +14,67 @@ impl Hints {
     pub(super) fn new<I: InstalledPackagesProvider>(
         cells: &[Cell],
         state: &ResolverState<I>,
-        checks: &super::ConflictChecks,
+        r: &mut Regions<'_>,
     ) -> Option<Self> {
-        if state.preferences.by_name().next().is_none()
-            || state
-                .preferences
-                .by_name()
-                .any(|(_, entries)| entries.iter().any(|e| e.source() != PreferenceSource::Lock))
-        {
-            return None;
+        let empty = CellSet::matching(cells, |_| false);
+        let mut initial: FxHashMap<_, SmallVec<[usize; 1]>> = FxHashMap::default();
+        for (i, (env, _)) in cells.iter().enumerate() {
+            initial.entry(env.fork_markers()?).or_default().push(i);
         }
-        local::scope(|arena| {
-            let mut r = Regions::new(arena, cells, state, checks, true)?;
-            let empty = CellSet::matching(cells, |_| false);
-            let mut initial = FxHashMap::default();
-            for (i, (env, _)) in cells.iter().enumerate() {
-                let cell = initial
-                    .entry(env.fork_markers()?)
-                    .or_insert_with(|| empty.clone());
-                cell.0[i / 64] |= 1 << (i % 64);
+        let mut hints = FxHashMap::default();
+        for (name, entries) in state.preferences.by_name() {
+            let first = entries.first()?.pin().version();
+            if entries.iter().all(|e| e.pin().version() == first) {
+                hints.insert(name.clone(), vec![(first.clone(), r.all.clone())]);
+                continue;
             }
-            let mut hints = FxHashMap::default();
-            for (name, entries) in state.preferences.by_name() {
-                let first = entries.first()?.pin().version();
-                if entries.iter().all(|e| e.pin().version() == first) {
-                    hints.insert(name.clone(), vec![(first.clone(), r.all.clone())]);
+            let mut unmarked = None;
+            // Use at most one word per fork for this package's
+            // marked-version masks. A lock with a distinct release in
+            // every region is better served by individual solves.
+            let limit = cells.len() / empty.0.len();
+            let mut marked = FxHashMap::default();
+            for e in entries {
+                let v = e.pin().version();
+                let m = e.marker().combined();
+                if m.is_true() {
+                    unmarked = unmarked.max(Some(v));
                     continue;
                 }
-                let mut unmarked = None;
-                let mut marked = FxHashMap::default();
-                for e in entries {
-                    let v = e.pin().version();
-                    let m = e.marker().combined();
-                    if m.is_true() {
-                        unmarked = unmarked.max(Some(v));
-                        continue;
+                let (scope, outside) = marked.entry(v).or_insert_with(|| (empty.clone(), None));
+                if let Some(cell) = initial.get(&m) {
+                    for &i in cell {
+                        scope.insert(i);
                     }
-                    let (scope, outside) = marked.entry(v).or_insert_with(|| (empty.clone(), None));
-                    if let Some(cell) = initial.get(&m) {
-                        scope.unite(cell);
-                    } else {
-                        let excluded = r.arena.import(m).negate();
-                        *outside =
-                            Some(outside.map_or(excluded, |prior| r.arena.and(prior, excluded)));
-                    }
+                } else {
+                    let excluded = r.arena.import(m).negate();
+                    *outside = Some(outside.map_or(excluded, |prior| r.arena.and(prior, excluded)));
                 }
-                let mut proposals = Vec::new();
-                let mut remainder = r.all.clone();
-                let mut marked: Vec<_> = marked.into_iter().collect();
-                marked.sort_unstable_by(|(x, _), (y, _)| y.cmp(x));
-                for (v, (mut scope, outside)) in marked {
-                    if let Some(excluded) = outside {
-                        // Find the regions touched by any marker for this version in one pass.
-                        scope.unite(r.touches(excluded.negate()));
-                    }
-                    let assign = remainder.intersect(&scope);
-                    if !assign.empty() {
-                        proposals.push((v.clone(), assign));
-                        remainder = remainder.without(&scope);
-                    }
+                if marked.len() > limit {
+                    return None;
                 }
-                if let Some(v) = unmarked.filter(|_| !remainder.empty()) {
-                    proposals.push((v.clone(), remainder));
-                }
-                hints.insert(name.clone(), proposals);
             }
-            Some(Self(hints))
-        })
+            let mut proposals = Vec::new();
+            let mut remainder = r.all.clone();
+            let mut marked: Vec<_> = marked.into_iter().collect();
+            marked.sort_unstable_by(|(x, _), (y, _)| y.cmp(x));
+            for (v, (mut scope, outside)) in marked {
+                if let Some(excluded) = outside {
+                    // Find the regions touched by any marker for this version in one pass.
+                    scope.unite(r.touches(excluded.negate()));
+                }
+                let assign = remainder.intersect(&scope);
+                if !assign.empty() {
+                    proposals.push((v.clone(), assign));
+                    remainder = remainder.without(&scope);
+                }
+            }
+            if let Some(v) = unmarked.filter(|_| !remainder.empty()) {
+                proposals.push((v.clone(), remainder));
+            }
+            hints.insert(name.clone(), proposals);
+        }
+        Some(Self(hints))
     }
     pub(super) fn versions(
         &self,

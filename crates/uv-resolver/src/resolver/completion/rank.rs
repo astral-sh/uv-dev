@@ -235,8 +235,11 @@ mod tests {
     use super::super::{
         Assignments, CellSet, PackageName, Range, ResolverEnvironment, Version, local,
     };
-    use super::{Bound, Bounds};
+    use super::Bounds;
     use crate::{Preference, preferences::Preferences};
+    use uv_distribution_types::{Requirement, RequirementSource};
+    use uv_pypi_types::VerbatimParsedUrl;
+    use uv_resolver_types::PackageNodeKind;
 
     #[test]
     fn competing_unmarked_preferences() {
@@ -264,45 +267,51 @@ mod tests {
                 memo: super::FxHashMap::default(),
                 active: super::FxHashMap::default(),
             };
-            let mut bounds = Bounds::default();
+            let mut bounds = Bounds::new(&prefs);
             let unique = |bounds: &Bounds| {
                 bounds
                     .compare(&regions, &project, &plan, &prefs, std::iter::once(&env))
                     .unwrap()
                     .empty()
             };
-            let pin = Range::from("==1".parse::<uv_pep440::VersionSpecifiers>().unwrap());
-            // A pin outside this environment cannot eliminate version 2.
-
-            let helper: PackageName = "helper".parse().unwrap();
-            let constraint = |parent| Bound {
-                base: true,
-                parent,
-                range: pin.clone(),
-                required: scope.clone(),
+            let add = |bounds: &mut Bounds, parent: &PackageName, requirement: &str| {
+                let req = Requirement::from(
+                    requirement
+                        .parse::<uv_pep508::Requirement<VerbatimParsedUrl>>()
+                        .unwrap(),
+                );
+                let RequirementSource::Registry { specifier, .. } = &req.source else {
+                    panic!("expected a registry requirement")
+                };
+                let section = ((parent.clone(), Version::new([1])), PackageNodeKind::Base);
+                bounds.insert(
+                    &project,
+                    &section,
+                    &req,
+                    &Range::from(specifier.clone()),
+                    &scope,
+                );
             };
-            bounds
-                .dependencies
-                .insert(name.clone(), vec![constraint(helper.clone())]);
-            // The only path to the color package excludes version 2.
+
+            let helper = "helper".parse().unwrap();
+            let other = "peer".parse().unwrap();
+
+            add(&mut bounds, &helper, "color<2");
             assert!(unique(&bounds));
-            // An alternative path leaves version 2 available.
-            let any = Bound {
-                base: false,
-                parent: helper.clone(),
-                range: Range::full(),
-                required: scope.clone(),
-            };
-            bounds.dependencies.get_mut(&name).unwrap().push(any);
+            add(&mut bounds, &other, "color");
             assert!(!unique(&bounds));
-            bounds.direct.insert(helper, scope.clone());
+
+            // The project introduces the helper before any purely transitive name.
+            add(&mut bounds, &project, "helper");
             assert!(unique(&bounds));
 
-            bounds.early.insert(name.clone(), scope.clone());
+            // A singleton can give color priority before the helper is decided.
+            add(&mut bounds, &other, "color==1");
             assert!(!unique(&bounds));
-            bounds.dependencies.get_mut(&name).unwrap()[0] = constraint(project.clone());
+
+            add(&mut bounds, &project, "color<2");
             assert!(unique(&bounds));
-            bounds.proxies.insert(name, scope.clone());
+            add(&mut bounds, &helper, "color[extra]");
             assert!(!unique(&bounds));
         });
     }

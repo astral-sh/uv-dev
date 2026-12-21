@@ -17044,6 +17044,40 @@ const THREE_CONFLICT_SETS: &str = indoc! {r#"
     ]
 "#};
 
+/// An upgrade must prune unused exclusions even when an override names the same package.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_prunes_unused_exclusion() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
+    let project = THREE_CONFLICT_SETS.replace(
+        "[tool.uv]",
+        indoc! { r#"
+            [tool.uv]
+            preview-features = ["resolution-inputs"]
+            override-dependencies = ["unused==1"]
+            exclude-dependencies = ["unused"]
+        "# },
+    );
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&project.replace("six>=1.16", "six==1.16.0"))?;
+    context.lock().assert().success();
+
+    pyproject.write_str(&project)?;
+    uv_snapshot!(context.filters(), context.lock().args(["-P", "six"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    Updated six v1.16.0 -> v1.17.0
+    ");
+    assert!(!context.read("uv.lock").contains("\"unused\""));
+    context
+        .lock()
+        .args(["--check", "--refresh"])
+        .assert()
+        .success();
+    Ok(())
+}
+
 /// A relock should not have to add marker partitions that the upgrade skipped.
 #[cfg(feature = "test-universal")]
 #[test]
@@ -17093,9 +17127,7 @@ fn targeted_upgrade_respects_excluded_recursive_extra() -> Result<()> {
 
     pyproject.write_str(&project)?;
     context.lock().args(["-P", "six"]).assert().success();
-    let bundle = |extra: &str| {
-        let mut cmd = context.export();
-        cmd.args([
+    uv_snapshot!(context.filters(), context.export().args([
             "--frozen",
             "--no-header",
             "--no-annotate",
@@ -17103,18 +17135,24 @@ fn targeted_upgrade_respects_excluded_recursive_extra() -> Result<()> {
             "--extra",
             "bundle",
             "--extra",
-            extra,
-        ]);
-        cmd
-    };
-    uv_snapshot!(context.filters(), bundle("legacy"), @"
+            "legacy",
+        ]), @"
     exit_code: 0 (success)
     ----- stdout -----
     six==1.17.0
     sniffio==1.3.0 ; python_full_version < '3.13'
     sniffio==1.3.1 ; python_full_version >= '3.13'
     ");
-    uv_snapshot!(context.filters(), bundle("modern"), @"
+    uv_snapshot!(context.filters(), context.export().args([
+            "--frozen",
+            "--no-header",
+            "--no-annotate",
+            "--no-hashes",
+            "--extra",
+            "bundle",
+            "--extra",
+            "modern",
+        ]), @"
     exit_code: 0 (success)
     ----- stdout -----
     idna==3.7

@@ -127,6 +127,10 @@ For a targeted upgrade, preferences from the lock suggest which versions to try.
 workspace member, uv tracks which forks could need each dependency. For each such fork the
 requirements must agree on one release. Its selected files must be usable throughout that fork.
 
+When recording resolution inputs, uv resolves each fork individually so it can record exactly
+which declarations contributed to the lock. It also uses individual solves when storing the
+masks for one package’s marked releases would cost more than one word per fork.
+
 For a competing locked version to win, some requirement that introduces the package must allow
 that version. Requirements from packages decided earlier can also rule it out. For example, all
 local project sections are processed before uv chooses a package from the registry. An unmarked
