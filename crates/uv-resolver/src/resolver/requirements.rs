@@ -15,8 +15,7 @@ use uv_pep440::Version;
 use uv_pep508::MarkerTree;
 use uv_pypi_types::ConflictItemRef;
 
-use crate::python_requirement::PythonRequirement;
-use crate::resolver::environment::ResolverEnvironment;
+use super::plans::Applicability;
 
 /// The dependency scope whose requirements are being expanded.
 #[derive(Clone, Copy)]
@@ -63,24 +62,19 @@ impl<'a> RequirementContext<'a> {
 pub(super) struct RequirementExpander<'a> {
     constraints: &'a Constraints,
     modifiers: &'a DependencyModifiers,
-    env: &'a ResolverEnvironment,
-    python_requirement: &'a PythonRequirement,
-    python_marker: MarkerTree,
+    applicability: Applicability<'a>,
 }
 
 impl<'a> RequirementExpander<'a> {
     pub(super) fn new(
         constraints: &'a Constraints,
         modifiers: &'a DependencyModifiers,
-        env: &'a ResolverEnvironment,
-        python_requirement: &'a PythonRequirement,
+        applicability: Applicability<'a>,
     ) -> Self {
         Self {
             constraints,
             modifiers,
-            env,
-            python_requirement,
-            python_marker: python_requirement.to_marker_tree(),
+            applicability,
         }
     }
 
@@ -109,8 +103,6 @@ impl<'a> RequirementExpander<'a> {
             return Either::Left(requirements);
         }
 
-        let python_marker = self.python_marker;
-        let env = self.env;
         let mut requirements = requirements.collect::<Vec<_>>();
 
         // Transitively process all extras that are recursively included, starting with the current
@@ -158,9 +150,7 @@ impl<'a> RequirementExpander<'a> {
                     .marker
                     .simplify_extras(slice::from_ref(&extra))
                     .simplify_not_extras_with(|candidate| candidate != &extra);
-                if python_marker.is_disjoint(applicable_marker)
-                    || !env.included_by_marker(applicable_marker)
-                {
+                if !self.applicability.includes(applicable_marker, None, None) {
                     continue;
                 }
                 if name == &requirement.name {
@@ -240,38 +230,17 @@ impl<'a> RequirementExpander<'a> {
         requirement: &Requirement,
         extra: Option<&ExtraName>,
     ) -> bool {
-        let env = self.env;
-        let python_marker = self.python_marker;
-        let python_requirement = self.python_requirement;
         // If the requirement isn't relevant for the current platform, skip it.
         let extras = extra.map_or(&[][..], slice::from_ref);
-        if !requirement.evaluate_markers(env.marker_environment(), extras) {
-            return false;
-        }
-        if let Some(source_extra) = extra
-            && !env.included_by_group(ConflictItemRef::from((&requirement.name, source_extra)))
-        {
+        if !requirement.evaluate_markers(self.applicability.marker_environment(), extras) {
             return false;
         }
 
-        // If the requirement would not be selected with any Python version
-        // supported by the root, skip it.
-        if python_marker.is_disjoint(requirement.marker) {
-            trace!(
-                "Skipping {requirement} because of Requires-Python: {requires_python}",
-                requires_python = python_requirement.target(),
-            );
-            return false;
-        }
-
-        // If we're in a fork in universal mode, ignore any dependency that isn't part of
-        // this fork (but will be part of another fork).
-        if !env.included_by_marker(requirement.marker) {
-            trace!("Skipping {requirement} because of {env}");
-            return false;
-        }
-
-        true
+        self.applicability.includes(
+            requirement.marker,
+            extra.map(|extra| ConflictItemRef::from((&requirement.name, extra))),
+            Some(requirement),
+        )
     }
 
     /// The constraints applicable to the requirement, filtered by Python version, the markers of
