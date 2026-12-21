@@ -117,6 +117,25 @@ between forks is written to the lockfile. When performing a new resolution, the 
 lockfile are used to ensure the resolution is stable. When requirements change, new forks may be
 added to the saved forks.
 
+### Sharing work across targeted upgrade forks
+
+In a workspace with many conflicting extras, uv can make the same decisions hundreds of times as
+it resolves combinations of those extras. After solving a fork, uv has current file selections
+and metadata that can help it finish several other forks together.
+
+For a targeted upgrade, preferences from the lock suggest which versions to try. Starting from the
+workspace member, uv tracks which forks could need each dependency. For each such fork the
+requirements must agree on one release. Its selected files must be usable throughout that fork.
+
+The resolver also checks that it would honor the preference order. For example, an earlier decision might
+require a version range that excludes a higher preference. Only decisions that have already passed
+this check can exclude a preference. The excluding requirement must apply throughout the fork.
+If it applies only on Linux and the fork includes other platforms, uv still needs to find another
+reason to exclude that preference.
+
+The resolver keeps the original markers in the result. If these checks are inconclusive, it
+resolves the fork individually.
+
 ## Wheel tags
 
 While uv's resolution is universal with respect to environment markers, this doesn't extend to wheel

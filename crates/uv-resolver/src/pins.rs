@@ -85,6 +85,13 @@ impl<'index> FilePins<'index> {
         Ok(())
     }
 
+    /// Copy exactly the file selected by a completed fork.
+    pub(crate) fn copy_from(&mut self, other: &Self, key: (PackageName, Version)) -> Option<()> {
+        let value = other.0.get(&key)?;
+        self.0.insert(key, value.clone());
+        Some(())
+    }
+
     /// Retain the metadata used to select a URL package's version.
     pub(crate) fn insert_url(
         &mut self,

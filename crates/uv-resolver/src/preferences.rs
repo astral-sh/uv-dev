@@ -177,11 +177,28 @@ pub(crate) enum PreferenceSource {
 }
 
 #[derive(Debug, Clone)]
-struct Entry {
+pub(crate) struct Entry {
     marker: UniversalMarker,
     index: PreferenceIndex,
     pin: Pin,
     source: PreferenceSource,
+}
+
+impl Entry {
+    /// Return the [`UniversalMarker`] associated with the entry.
+    pub(crate) fn marker(&self) -> &UniversalMarker {
+        &self.marker
+    }
+
+    /// Return the pinned data associated with the entry.
+    pub(crate) fn pin(&self) -> &Pin {
+        &self.pin
+    }
+
+    /// Return the source of the entry.
+    pub(crate) fn source(&self) -> PreferenceSource {
+        self.source
+    }
 }
 
 /// Pinned versions to reuse during resolution when possible.
@@ -192,6 +209,17 @@ struct Entry {
 pub struct Preferences(FxHashMap<PackageName, Vec<Entry>>);
 
 impl Preferences {
+    pub(crate) fn get(&self, package_name: &PackageName) -> &[Entry] {
+        self.0
+            .get(package_name)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn by_name(&self) -> impl Iterator<Item = (&PackageName, &[Entry])> {
+        self.0.iter().map(|(n, entries)| (n, entries.as_slice()))
+    }
+
     /// Create a map of pinned packages from an iterator of [`Preference`] entries.
     ///
     /// The provided [`ResolverEnvironment`] will be used to filter the preferences
@@ -414,7 +442,7 @@ pub(crate) struct Pin {
 
 impl Pin {
     /// Return the version of the pinned package.
-    fn version(&self) -> &Version {
+    pub(crate) fn version(&self) -> &Version {
         &self.version
     }
 

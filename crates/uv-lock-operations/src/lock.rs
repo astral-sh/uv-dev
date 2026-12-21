@@ -131,6 +131,7 @@ pub struct LockOperation<'env> {
     refresh: Option<&'env Refresh>,
     lockfile_downgrade: LockfileDowngrade,
     check_lockfile_contents: bool,
+    lock_command: bool,
     settings: &'env ResolverSettings,
     client_builder: &'env BaseClientBuilder<'env>,
     state: &'env UniversalState,
@@ -163,6 +164,7 @@ impl<'env> LockOperation<'env> {
             refresh: None,
             lockfile_downgrade: LockfileDowngrade::Disallow,
             check_lockfile_contents: false,
+            lock_command: false,
             settings,
             client_builder,
             state,
@@ -175,6 +177,12 @@ impl<'env> LockOperation<'env> {
         }
     }
 
+    /// Indicate that returning the lock ends this operation.
+    #[must_use]
+    pub fn for_lock_command(mut self) -> Self {
+        self.lock_command = true;
+        self
+    }
     /// Set the external constraints for the [`LockOperation`].
     #[must_use]
     pub fn with_constraints(mut self, constraints: Vec<NameRequirementSpecification>) -> Self {
@@ -253,6 +261,7 @@ impl<'env> LockOperation<'env> {
                     LockInput::Parsed(Box::new(existing)),
                     self.mode,
                     check_lockfile_contents,
+                    self.lock_command,
                     self.constraints,
                     self.first_party_exclusions,
                     self.refresh,
@@ -323,6 +332,7 @@ impl<'env> LockOperation<'env> {
                     existing,
                     self.mode,
                     check_lockfile_contents,
+                    self.lock_command,
                     self.constraints,
                     self.first_party_exclusions,
                     self.refresh,
@@ -372,6 +382,7 @@ async fn do_lock(
     input: LockInput,
     mode: LockMode<'_>,
     check_lockfile_contents: Option<String>,
+    lock_command: bool,
     external: Vec<NameRequirementSpecification>,
     first_party_exclusions: BTreeSet<PackageName>,
     refresh: Option<&Refresh>,
@@ -1028,6 +1039,15 @@ async fn do_lock(
                             .unwrap_or_default()
                     }),
             );
+            let resolver_env = if lock_command
+                && !upgrade.is_none()
+                && !upgrade.is_all()
+                && forks_lock.is_some_and(|l| l.conflicts() == &conflicts)
+            {
+                resolver_env.for_workspace_upgrade()
+            } else {
+                resolver_env
+            };
 
             // Expand the available extras for each workspace member.
             let member_requirements = ExtrasResolver::new(&hasher, state.index(), database)

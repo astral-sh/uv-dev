@@ -286,3 +286,11 @@ fn same_resource(a: &ParsedUrl, b: &ParsedUrl, git: &GitResolver) -> bool {
         _ => false,
     }
 }
+
+impl Urls {
+    pub(super) fn only(&self, name: &PackageName) -> bool {
+        self.overrides.is_empty()
+            && self.regular.keys().all(|p| p == name)
+            && self.workspace_members.keys().all(|p| p == name)
+    }
+}

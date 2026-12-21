@@ -101,3 +101,9 @@ impl Indexes {
         self.pins.get(name, env)
     }
 }
+
+impl Indexes {
+    pub(super) fn is_empty(&self) -> bool {
+        self.pins.is_empty()
+    }
+}

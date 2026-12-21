@@ -70,6 +70,21 @@ impl<T> Default for ForkMap<T> {
 }
 
 impl<T> ForkMap<T> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Markers sufficient to match the name without knowing which
+    /// conflicting features a fork includes.
+    pub(crate) fn unscoped_markers(&self, name: &PackageName) -> impl Iterator<Item = MarkerTree> {
+        self.0
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.scope.selector.is_none())
+            .map(|e| e.scope.marker)
+    }
+
     pub(super) fn matching_entries(
         &self,
         name: &PackageName,

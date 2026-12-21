@@ -102,6 +102,7 @@ use uv_configuration::ForkStrategy;
 
 mod availability;
 mod batch_prefetch;
+mod completion;
 mod derivation;
 mod environment;
 mod fork_map;
@@ -127,7 +128,9 @@ pub struct Resolver<Provider: ResolverProvider, InstalledPackages: InstalledPack
 /// State that is shared between the prefetcher and the PubGrub solver during
 /// resolution, across all forks.
 struct ResolverState<InstalledPackages: InstalledPackagesProvider> {
+    workspace_upgrade: bool,
     recorder: Option<ResolutionRecorder>,
+
     project: Option<PackageName>,
     requirements: Vec<Requirement>,
     constraints: Constraints,
@@ -222,7 +225,8 @@ impl<'a, Context: BuildContext, InstalledPackages: InstalledPackagesProvider>
             options.minimum_libc_version,
         );
 
-        Ok(Self::new_custom_io(
+        let upgrade = env.workspace_upgrade;
+        let mut resolver = Self::new_custom_io(
             manifest,
             options,
             hasher,
@@ -238,7 +242,9 @@ impl<'a, Context: BuildContext, InstalledPackages: InstalledPackagesProvider>
             build_context.locations(),
             provider,
             installed_packages,
-        ))
+        );
+        resolver.state.workspace_upgrade = upgrade;
+        Ok(resolver)
     }
 }
 
@@ -264,6 +270,7 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
         installed_packages: InstalledPackages,
     ) -> Self {
         let state = ResolverState {
+            workspace_upgrade: false,
             index: index.clone(),
             git: git.clone(),
             capabilities: capabilities.clone(),
@@ -360,6 +367,56 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
 }
 
 impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackages> {
+    fn remember(&self, resolution: &Resolution<'_>, preferences: &mut Preferences) {
+        // Let later forks reuse these versions, giving pins from the lockfile
+        // precedence when the preferences would otherwise tie.
+        //
+        // With `lowest-direct`, a transitive dependency in this fork could be a
+        // direct dependency in the next, where we'd prefer the lowest version.
+        if matches!(
+            self.options.resolution_mode,
+            ResolutionMode::Lowest | ResolutionMode::Highest
+        ) {
+            let marker = resolution
+                .env
+                .try_universal_markers()
+                .unwrap_or(UniversalMarker::TRUE);
+            for (package, version) in &resolution.nodes {
+                preferences.insert_fork(
+                    package.name.clone(),
+                    package.index.clone(),
+                    marker,
+                    version,
+                );
+            }
+        }
+
+        if tracing::enabled!(Level::DEBUG)
+            && let Some(env) = resolution.env.end_user_fork_display()
+        {
+            let packages: FxHashSet<_> = resolution
+                .nodes
+                .iter()
+                .map(|(package, _)| &package.name)
+                .collect();
+            debug!(
+                "Distinct solution for {env} with {} package(s)",
+                packages.len()
+            );
+        }
+        resolution.trace_resolution();
+    }
+
+    fn output_graph(&self) -> ResolutionGraphBuilder<'_> {
+        ResolutionGraphBuilder::new(
+            self.project.as_ref(),
+            &self.workspace_members,
+            &self.preferences,
+            &self.hasher,
+            &self.index,
+            &self.git,
+        )
+    }
     #[instrument(skip_all)]
     fn solve(self: Arc<Self>, requests: &MetadataRequests) -> Result<ResolverOutput, ResolveError> {
         debug!(
@@ -426,6 +483,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 forked_states.sort_by(|a, b| cmp_requires_python(&a.env, &b.env));
             }
         }
+        let mut completion = completion::Completion::new(self.as_ref(), &forked_states);
         let mut forked_states: Vec<_> = forked_states
             .into_iter()
             .map(|state| PendingFork {
@@ -433,14 +491,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 action: ForkAction::Initial,
             })
             .collect();
-        let mut resolutions = ResolutionGraphBuilder::new(
-            self.project.as_ref(),
-            &self.workspace_members,
-            &self.preferences,
-            &self.hasher,
-            &self.index,
-            &self.git,
-        );
+        let mut resolutions = self.output_graph();
 
         'FORK: while let Some(fork) = forked_states.pop() {
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
@@ -532,44 +583,38 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             }
                             incompatibility_arena = arena;
 
-                            // Let later forks reuse these versions, giving pins from the lockfile
-                            // precedence when the preferences would otherwise tie.
-                            //
-                            // With `lowest-direct`, a transitive dependency in this fork could be a
-                            // direct dependency in the next, where we'd prefer the lowest version.
-                            if matches!(
-                                self.options.resolution_mode,
-                                ResolutionMode::Lowest | ResolutionMode::Highest
-                            ) {
-                                let marker = resolution
-                                    .env
-                                    .try_universal_markers()
-                                    .unwrap_or(UniversalMarker::TRUE);
-                                for (package, version) in &resolution.nodes {
-                                    preferences.insert_fork(
-                                        package.name.clone(),
-                                        package.index.clone(),
-                                        marker,
-                                        version,
-                                    );
-                                }
-                            }
-
-                            if tracing::enabled!(Level::DEBUG)
-                                && let Some(env) = resolution.env.end_user_fork_display()
+                            if completion
+                                .as_mut()
+                                .is_some_and(|c| c.observe(&resolution).is_none())
                             {
-                                let packages: FxHashSet<_> = resolution
-                                    .nodes
-                                    .iter()
-                                    .map(|(package, _)| &package.name)
-                                    .collect();
-                                debug!(
-                                    "Distinct solution for {env} with {} package(s)",
-                                    packages.len()
-                                );
+                                completion = None;
                             }
-                            resolution.trace_resolution();
+                            self.remember(&resolution, &mut preferences);
                             resolutions.push(resolution)?;
+
+                            // Every split of the current fork goes above the
+                            // pending initial states. An initial fork at the
+                            // top means no descendants remain on the stack.
+                            if let Some(c) = &mut completion
+                                && forked_states
+                                    .last()
+                                    .is_some_and(|f| matches!(f.action, ForkAction::Initial))
+                                && let Some(batch) =
+                                    c.batch(self.as_ref(), &preferences, forked_states.len())
+                            {
+                                c.emit(batch, |certified| {
+                                    let fork = forked_states.pop().expect("certified initial fork");
+                                    debug_assert!(matches!(fork.action, ForkAction::Initial));
+                                    debug_assert_eq!(fork.state.env, certified.env);
+                                    if let Some(next) = forked_states.last() {
+                                        incompatibility_arena.rewind_to(&next.state.pubgrub);
+                                    } else {
+                                        incompatibility_arena = IncompatibilityArena::default();
+                                    }
+                                    self.remember(&certified, &mut preferences);
+                                    resolutions.push(certified)
+                                })?;
+                            }
                             continue 'FORK;
                         };
                         trace!(

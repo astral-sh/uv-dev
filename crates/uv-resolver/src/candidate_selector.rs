@@ -177,7 +177,7 @@ impl CandidateSelector {
     /// To keep repeated locks stable, [`Preferences::ranked`] tries pins whose markers overlap
     /// the current fork first. If none work, reusing a pin from another fork can reduce the
     /// number of distinct versions in the lockfile.
-    fn get_preferred<'a, InstalledPackages: InstalledPackagesProvider>(
+    pub(crate) fn get_preferred<'a, InstalledPackages: InstalledPackagesProvider>(
         &'a self,
         package_name: &'a PackageName,
         range: &Range<Version>,

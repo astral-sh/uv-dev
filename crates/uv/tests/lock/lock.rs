@@ -17018,6 +17018,90 @@ fn lock_upgrade_package() -> Result<()> {
     Ok(())
 }
 
+/// A targeted upgrade can resolve many environments in one traversal. Check
+/// installation markers within each side of a conflict and ensure that new
+/// incompatibilities across independent conflict sets are still reported.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_across_conflicting_extras() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
+    let project = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["six>=1.16"]
+
+        [project.optional-dependencies]
+        legacy = ["sniffio==1.3.0 ; python_version < '3.13'", "sniffio==1.3.1 ; python_version >= '3.13'"]
+        modern = ["sniffio"]
+        portable = ["colorama==0.4.5 ; sys_platform != 'win32'", "colorama==0.4.6 ; sys_platform == 'win32'"]
+        native = ["colorama"]
+
+        [dependency-groups]
+        ci = ["packaging==24.1 ; platform_machine == 'x86_64'", "packaging==24.2 ; platform_machine != 'x86_64'"]
+        release = ["packaging"]
+
+        [tool.uv]
+        conflicts = [
+            [{extra = "legacy"}, {extra = "modern"}],
+            [{extra = "portable"}, {extra = "native"}],
+            [{group = "ci"}, {group = "release"}],
+        ]
+    "#};
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&project.replace("six>=", "six=="))?;
+    uv_snapshot!(context.filters(),context.lock(),@"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    ");
+    // Each conflict allows neither feature, the unconditional feature,
+    // or either marker branch of the conditional feature.
+    let lock = context.read("uv.lock");
+    assert_eq!(uv_lock::Lock::from_toml(&lock)?.fork_markers().len(), 64);
+
+    pyproject.write_str(project)?;
+    // The exports below should exercise a solve that used a batch.
+    context
+        .lock()
+        .args(["--upgrade-package", "six"])
+        .env("RUST_LOG", "uv_resolver::resolver::completion=debug")
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("accepted=true"));
+    uv_snapshot!(context.filters(),context.export().args(["--frozen","--no-header","--no-annotate","--no-hashes","--extra","legacy","--extra","portable","--group","ci"]),@"
+    exit_code: 0 (success)
+    ----- stdout -----
+    colorama==0.4.5 ; sys_platform != 'win32'
+    colorama==0.4.6 ; sys_platform == 'win32'
+    packaging==24.1 ; platform_machine == 'x86_64'
+    packaging==24.2 ; platform_machine != 'x86_64'
+    six==1.17.0
+    sniffio==1.3.0 ; python_full_version < '3.13'
+    sniffio==1.3.1 ; python_full_version >= '3.13'
+    ");
+    uv_snapshot!(context.filters(), context.export().args(["--frozen","--no-header","--no-annotate","--no-hashes","--extra","modern"]),@"
+    exit_code: 0 (success)
+    ----- stdout -----
+    six==1.17.0
+    sniffio==1.3.1
+    ");
+
+    let inconsistent = project
+        .replace("modern = [", "modern = [\"six<1.17\", ")
+        .replace("native = [", "native = [\"six>=1.17\", ");
+    pyproject.write_str(&inconsistent)?;
+    uv_snapshot!(context.filters(),context.lock().args(["--upgrade-package","six"]),@"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies for split (markers: python_full_version >= '3.12'; included: project[group:release], project[modern], project[native]; excluded: project[group:ci], project[legacy], project[portable])
+      cause: Because project[modern] depends on six<1.17 and project[native] depends on six>=1.17, we can conclude that project[native] and project[modern] are incompatible.
+             And because your project requires project[modern] and project[native], we can conclude that your project's requirements are unsatisfiable.
+    ");
+    Ok(())
+}
+
 /// Upgrade all packages in a dependency group with `--upgrade-group`.
 #[cfg(feature = "test-universal")]
 #[test]

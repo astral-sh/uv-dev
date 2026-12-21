@@ -144,6 +144,12 @@ impl<'a> CompatibleDist<'a> {
         })
     }
 
+    /// Union of Python markers from selectable files.
+    pub(crate) fn python_markers(&self) -> MarkerTree {
+        self.prioritized()
+            .map_or(MarkerTree::TRUE, |dist| dist.0.python_markers)
+    }
+
     /// Return the `requires-python` specifier for the distribution, if any.
     pub(crate) fn requires_python(&self) -> Option<&VersionSpecifiers> {
         match self {

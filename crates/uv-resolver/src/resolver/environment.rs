@@ -67,6 +67,7 @@ use crate::{PythonRequirement, ResolveError};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolverEnvironment {
     kind: Kind,
+    pub(super) workspace_upgrade: bool,
 }
 
 /// The specific kind of resolver environment.
@@ -123,6 +124,16 @@ enum Kind {
 }
 
 impl ResolverEnvironment {
+    /// Allow the default provider to prove solutions across initial forks.
+    ///
+    /// Use this for a targeted upgrade whose inputs, markers and preferences
+    /// were loaded from a workspace project and its lockfile.
+    #[must_use]
+    pub fn for_workspace_upgrade(mut self) -> Self {
+        self.workspace_upgrade = true;
+        self
+    }
+
     /// Create a resolver environment that is fixed to one and only one marker
     /// environment.
     ///
@@ -131,7 +142,10 @@ impl ResolverEnvironment {
     /// environment.
     pub fn specific(marker_env: ResolverMarkerEnvironment) -> Self {
         let kind = Kind::Specific { marker_env };
-        Self { kind }
+        Self {
+            kind,
+            workspace_upgrade: false,
+        }
     }
 
     /// Create a resolver environment for producing a multi-platform
@@ -160,7 +174,10 @@ impl ResolverEnvironment {
             include: Arc::new(crate::FxHashbrownSet::default()),
             exclude: Arc::new(crate::FxHashbrownSet::default()),
         };
-        Self { kind }
+        Self {
+            kind,
+            workspace_upgrade: false,
+        }
     }
 
     /// Returns the marker environment corresponding to this resolver
@@ -290,7 +307,10 @@ impl ResolverEnvironment {
                     include: Arc::clone(include),
                     exclude: Arc::clone(exclude),
                 };
-                Self { kind }
+                Self {
+                    kind,
+                    workspace_upgrade: self.workspace_upgrade,
+                }
             }
         }
     }
@@ -352,7 +372,10 @@ impl ResolverEnvironment {
                     include: Arc::new(include),
                     exclude: Arc::new(exclude),
                 };
-                Some(Self { kind })
+                Some(Self {
+                    kind,
+                    workspace_upgrade: self.workspace_upgrade,
+                })
             }
         }
     }
@@ -495,6 +518,38 @@ impl ResolverEnvironment {
     /// conflicting extras/groups.
     ///
     /// This returns `None` when this does not correspond to a fork.
+    pub(super) fn local_marker<'id>(
+        &self,
+        arena: &uv_pep508::marker::local::Arena<'id>,
+    ) -> Option<uv_pep508::marker::local::Marker<'id>> {
+        let Kind::Universal {
+            markers,
+            include,
+            exclude,
+            ..
+        } = &self.kind
+        else {
+            return None;
+        };
+        let mut m = arena.import(*markers);
+        for c in include.iter() {
+            m = arena.and(
+                m,
+                arena.extra(uv_resolver_types::universal_marker::encode_conflict_item(c)),
+            );
+        }
+        for c in exclude.iter() {
+            m = arena.and(
+                m,
+                arena
+                    .extra(uv_resolver_types::universal_marker::encode_conflict_item(c))
+                    .negate(),
+            );
+        }
+        Some(m)
+    }
+
+    /// Return the universal marker for this fork, if any.
     pub(crate) fn try_universal_markers(&self) -> Option<UniversalMarker> {
         match self.kind {
             Kind::Specific { .. } => None,
