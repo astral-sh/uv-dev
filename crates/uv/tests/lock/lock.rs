@@ -17144,7 +17144,13 @@ fn targeted_upgrade_across_conflicting_extras() -> Result<()> {
     let lock = context.read("uv.lock");
     assert_eq!(uv_lock::Lock::from_toml(&lock)?.fork_markers().len(), 64);
 
-    pyproject.write_str(project)?;
+    // Once colorama has split the portable extra by platform, only one
+    // of these two siblings remains. Its interpreter condition doesn't
+    // require an additional split.
+    pyproject.write_str(&project.replace(
+        "portable = [",
+        r#"portable = ["six ; sys_platform != 'win32'", "six ; sys_platform == 'win32' and implementation_name == 'cpython'", "#,
+    ))?;
     // The exports below should exercise a solve that used a batch.
     context
         .lock()

@@ -46,6 +46,9 @@ use uv_preview::PreviewFeature;
 struct CellSet(Box<[u64]>);
 
 impl CellSet {
+    fn insert(&mut self, index: usize) {
+        self.0[index / 64] |= 1 << (index % 64);
+    }
     fn contains(&self, index: usize) -> bool {
         self.0[index / 64] & (1 << (index % 64)) != 0
     }
@@ -670,20 +673,36 @@ impl Completion<'_> {
                     .push(requirement.marker);
             }
             for markers in siblings.values() {
-                // Individual forks can only raise the Python lower bound.
-                if super::fork_on_markers(markers.iter().copied(), &state.python_requirement) {
-                    for &marker in markers {
-                        if marker.is_true() {
-                            continue;
-                        }
-                        let marker = regions.arena.import(marker);
-                        if regions.unsplit.iter().enumerate().any(|(i, &cell)| {
-                            scope.contains(i)
-                                && !regions.arena.is_disjoint(cell, marker)
-                                && !regions.arena.is_disjoint(cell, marker.negate())
-                        }) {
-                            return None;
-                        }
+                // If no split is possible at the project's Python minimum,
+                // none is possible at a higher minimum in an individual fork.
+                if !super::fork_on_markers(markers.iter().copied(), &state.python_requirement) {
+                    continue;
+                }
+                let arena = &regions.arena;
+                for (i, &cell) in regions.unsplit.iter().enumerate() {
+                    if !scope.contains(i) || missing.contains(i) {
+                        continue;
+                    }
+                    let crosses = markers.iter().any(|&marker| {
+                        let marker = arena.import(marker);
+                        !arena.is_disjoint(cell, marker)
+                            && !arena.is_disjoint(cell, marker.negate())
+                    });
+                    if !crosses {
+                        continue;
+                    }
+                    // RequirementExpander removes siblings disjoint from
+                    // either the fork or its Python versions before the
+                    // ordinary solver decides whether to split on this name.
+                    let (env, python) = &self.cells[window.start + i];
+                    let py = arena.import(python.to_marker_tree());
+                    let env = arena.import(env.fork_markers()?);
+                    let applicable = markers.iter().copied().filter(|&marker| {
+                        let marker = arena.import(marker);
+                        !arena.is_disjoint(env, marker) && !arena.is_disjoint(py, marker)
+                    });
+                    if super::fork_on_markers(applicable, python) {
+                        missing.insert(i);
                     }
                 }
             }
