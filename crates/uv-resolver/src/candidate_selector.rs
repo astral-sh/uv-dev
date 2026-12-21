@@ -218,10 +218,8 @@ impl CandidateSelector {
                 // Sort the preferences by priority.
                 let highest = self.use_highest_version(package_name, env);
                 preferences.sort_by_key(|entry| {
-                    let marker = entry.marker();
-
                     // Prefer preferences that match the current environment.
-                    let matches_env = env.included_by_marker(marker.pep508());
+                    let matches_env = entry.matches(env);
 
                     // Prefer the latest (or earliest) version.
                     let version = if highest {
