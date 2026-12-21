@@ -52621,3 +52621,70 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
 
     Ok(())
 }
+
+/// When relocking, a pin from another platform is still a preference. If
+/// several versions satisfy the new range, prefer the matching platform's pin.
+#[test]
+fn relock_with_one_or_more_eligible_pins() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.branch.versions]
+        "1" = { sdist = false }
+        "2" = { sdist = false }
+        "3" = { sdist = false }
+
+        [packages.shared.versions]
+        "1" = { sdist = false }
+        "1.5" = { sdist = false }
+        "2" = { sdist = false }
+        "3" = { sdist = false }
+    "#})?;
+    let project = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = [
+            "branch==1 ; sys_platform == 'linux'",
+            "branch==2 ; sys_platform == 'win32'",
+            "branch==3 ; sys_platform != 'linux' and sys_platform != 'win32'",
+            SHARED
+        ]
+    "#};
+    let seed = indoc! {r#"
+        "shared==2 ; sys_platform == 'linux' or sys_platform == 'win32'",
+        "shared==1 ; sys_platform != 'linux' and sys_platform != 'win32'"
+    "#};
+    let relock = indoc! {r#"
+        "shared<2 ; sys_platform == 'linux'",
+        "shared>=2 ; sys_platform == 'win32'",
+        "shared"
+    "#};
+    let manifest = context.temp_dir.child("pyproject.toml");
+    manifest.write_str(&project.replace("SHARED", seed))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    ");
+    manifest.write_str(&project.replace("SHARED", relock))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--default-index").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 6 packages in [TIME]
+    ");
+
+    // Linux can take 1.5, but prefers the pin to 1 from another platform.
+    // Both pins are eligible on macOS, which should retain its pin to 1.
+    let export = ["--frozen", "--no-hashes", "--no-header", "--no-annotate"];
+    uv_snapshot!(context.filters(), context.export().args(export), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    branch==1 ; sys_platform == 'linux'
+    branch==2 ; sys_platform == 'win32'
+    branch==3 ; sys_platform != 'linux' and sys_platform != 'win32'
+    shared==1 ; sys_platform != 'win32'
+    shared==2 ; sys_platform == 'win32'
+    ");
+    Ok(())
+}

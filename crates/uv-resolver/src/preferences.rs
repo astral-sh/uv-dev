@@ -356,20 +356,23 @@ impl Preferences {
                 && index.is_none_or(|index| entry.index.matches(index))
         });
 
-        // Marker checks can be expensive. Skip them when at most one pin matches the
-        // index, since there's nothing to rank.
-        let multiple_pins = entries.len() > 1
-            && index.is_none_or(|index| {
-                entries
-                    .iter()
-                    .filter(|entry| entry.index.matches(index))
-                    .nth(1)
-                    .is_some()
-            });
+        // If all eligible pins would select the same candidate, marker priority
+        // can't affect the result. Version equality ignores trailing zeros, and
+        // the source of a prerelease affects whether we can select it.
+        let mut pins = eligible.clone();
+        let first = pins.next()?;
+        let version = first.pin.version();
+        let same_pin = pins.all(|entry| {
+            let other = entry.pin.version();
+            version == other
+                && version.release().len() == other.release().len()
+                && (first.source == entry.source || !version.any_prerelease())
+        });
 
-        // A second pass can check the same marker twice, but we only need it if the
-        // caller exhausts the matching pins. Often the first match is enough.
-        let ranked = if multiple_pins {
+        let ranked = if same_pin {
+            Either::Left(std::iter::once(first))
+        } else {
+            // Only check non-matching pins if the caller exhausts the matching ones.
             let matching = eligible
                 .clone()
                 .filter(move |entry| env.included_by_marker(entry.marker.pep508()));
@@ -377,8 +380,6 @@ impl Preferences {
                 eligible.filter(move |entry| !env.included_by_marker(entry.marker.pep508()));
 
             Either::Right(matching.chain(fallbacks))
-        } else {
-            Either::Left(eligible)
         };
 
         Some(ranked.map(|entry| (entry.pin.version(), entry.source)))
