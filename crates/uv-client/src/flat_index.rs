@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use futures::{FutureExt, StreamExt};
-use reqwest::Response;
 use tracing::{Instrument, debug, info_span, warn};
+use uv_reqwest::Response;
 
 use uv_cache::{Cache, CacheBucket};
 use uv_cache_key::cache_digest;
@@ -231,7 +231,7 @@ impl<'a> FlatIndexClient<'a> {
                 // This ensures that we handle redirects and other URL transformations correctly.
                 let url = SafeUrl::from_url(response.url().clone());
 
-                let text = response.text().await.map_err(|err| {
+                let text = response.text_utf8_lossy().await.map_err(|err| {
                     ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
                 })?;
                 let unarchived = Self::parse_html(&text, &url)

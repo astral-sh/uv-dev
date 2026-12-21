@@ -3,12 +3,12 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use async_http_range_reader::AsyncHttpRangeReaderError;
 use async_zip::error::ZipError;
 use owo_colors::OwoColorize;
-use reqwest::Response;
 use serde::Deserialize;
 use tracing::warn;
+use uv_http_range_reader::AsyncHttpRangeReaderError;
+use uv_reqwest::Response;
 
 use crate::base_client::{CertificateSource, TlsCaStores};
 use crate::middleware::OfflineError;
@@ -100,7 +100,7 @@ impl ProblemDetails {
     pub async fn try_from_response(response: Response) -> Option<Self> {
         let is_problem = response
             .headers()
-            .get(reqwest::header::CONTENT_TYPE)
+            .get(uv_reqwest::header::CONTENT_TYPE)
             .and_then(|ct| ct.to_str().ok())
             .is_some_and(|content_type| is_media_type(content_type, Self::CONTENT_TYPE));
         if !is_problem {
@@ -208,7 +208,7 @@ impl Error {
                 // skips the middleware error that carries the HTTP status.
                 if let Some(AsyncHttpRangeReaderError::IoError(io)) = range_reader_error(error) {
                     io.get_ref()
-                        .and_then(|source| source.downcast_ref::<reqwest_middleware::Error>())
+                        .and_then(|source| source.downcast_ref::<uv_reqwest_middleware::Error>())
                         .is_some_and(request_is_user_failure)
                 } else {
                     !uv_extract::is_transport_error(error)
@@ -276,19 +276,19 @@ impl Error {
         ErrorKind::BadHtml { source: err, url }.into()
     }
 
-    /// Create an [`Error`] from a [`reqwest_middleware::Error`].
+    /// Create an [`Error`] from a [`uv_reqwest_middleware::Error`].
     pub(crate) fn from_reqwest_middleware(
         url: SafeUrl,
-        err: reqwest_middleware::Error,
+        err: uv_reqwest_middleware::Error,
         start: Instant,
         certificate_source: CertificateSource,
     ) -> Self {
-        if let reqwest_middleware::Error::Middleware(ref underlying) = err {
+        if let uv_reqwest_middleware::Error::Middleware(ref underlying) = err {
             if let Some(offline_err) = underlying.downcast_ref::<OfflineError>() {
                 return ErrorKind::Offline(offline_err.url().to_string()).into();
             }
-            if let Some(reqwest_retry::RetryError::WithRetries { retries, .. }) =
-                underlying.downcast_ref::<reqwest_retry::RetryError>()
+            if let Some(uv_reqwest_retry::RetryError::WithRetries { retries, .. }) =
+                underlying.downcast_ref::<uv_reqwest_retry::RetryError>()
             {
                 let retries = *retries;
                 return Self::new(
@@ -376,26 +376,26 @@ impl Error {
             ErrorKind::WrappedReqwestError(_, err) if let Some(status) = err.status() => {
                 // If the server doesn't support HEAD requests, we can't check for range
                 // requests.
-                if status == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+                if status == uv_reqwest::StatusCode::METHOD_NOT_ALLOWED {
                     return true;
                 }
 
                 // In some cases, registries return a 404 for HEAD requests when they're not
                 // supported. In the worst case, we'll now just proceed to attempt to stream the
                 // entire file, so it's fine to be somewhat lenient here.
-                if status == reqwest::StatusCode::NOT_FOUND {
+                if status == uv_reqwest::StatusCode::NOT_FOUND {
                     return true;
                 }
 
                 // In some cases, registries (like PyPICloud) return a 403 for HEAD requests
                 // when they're not supported. Again, it's better to be lenient here.
-                if status == reqwest::StatusCode::FORBIDDEN {
+                if status == uv_reqwest::StatusCode::FORBIDDEN {
                     return true;
                 }
 
                 // In some cases, registries (like Alibaba Cloud) return a 400 for HEAD requests
                 // when they're not supported. Again, it's better to be lenient here.
-                if status == reqwest::StatusCode::BAD_REQUEST {
+                if status == uv_reqwest::StatusCode::BAD_REQUEST {
                     return true;
                 }
             }
@@ -617,10 +617,10 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
-    /// Create an [`ErrorKind`] from a [`reqwest::Error`].
+    /// Create an [`ErrorKind`] from a [`uv_reqwest::Error`].
     pub(crate) fn from_reqwest(
         url: SafeUrl,
-        error: reqwest::Error,
+        error: uv_reqwest::Error,
         certificate_source: CertificateSource,
     ) -> Self {
         Self::WrappedReqwestError(
@@ -629,10 +629,10 @@ impl ErrorKind {
         )
     }
 
-    /// Create an [`ErrorKind`] from a [`reqwest::Error`] with problem details.
+    /// Create an [`ErrorKind`] from a [`uv_reqwest::Error`] with problem details.
     pub fn from_reqwest_with_problem_details(
         url: SafeUrl,
-        error: reqwest::Error,
+        error: uv_reqwest::Error,
         problem_details: Option<ProblemDetails>,
     ) -> Self {
         Self::WrappedReqwestError(
@@ -645,11 +645,11 @@ impl ErrorKind {
 /// Handle the case with no internet by explicitly telling the user instead of showing an obscure
 /// DNS error.
 ///
-/// Wraps a [`reqwest_middleware::Error`] instead of an [`reqwest::Error`] since the actual reqwest
+/// Wraps a [`uv_reqwest_middleware::Error`] instead of an [`uv_reqwest::Error`] since the actual reqwest
 /// error may be below some context in the [`anyhow::Error`].
 #[derive(Debug)]
 pub struct WrappedReqwestError {
-    error: reqwest_middleware::Error,
+    error: uv_reqwest_middleware::Error,
     context: Option<Box<WrappedReqwestErrorContext>>,
 }
 
@@ -659,9 +659,9 @@ enum WrappedReqwestErrorContext {
     TlsCertificateSource(CertificateSource),
 }
 
-fn request_is_user_failure(error: &reqwest_middleware::Error) -> bool {
-    WrappedReqwestError::reqwest_error(error).and_then(reqwest::Error::status)
-        == Some(reqwest::StatusCode::NOT_FOUND)
+fn request_is_user_failure(error: &uv_reqwest_middleware::Error) -> bool {
+    WrappedReqwestError::reqwest_error(error).and_then(uv_reqwest::Error::status)
+        == Some(uv_reqwest::StatusCode::NOT_FOUND)
 }
 
 impl WrappedReqwestError {
@@ -672,7 +672,7 @@ impl WrappedReqwestError {
 
     /// Create a new `WrappedReqwestError` with optional problem details
     pub fn with_problem_details(
-        error: reqwest_middleware::Error,
+        error: uv_reqwest_middleware::Error,
         problem_details: Option<ProblemDetails>,
     ) -> Self {
         Self {
@@ -707,34 +707,36 @@ impl WrappedReqwestError {
     /// We attach the number of errors outside by adding the retry counts from the retry middleware
     /// and from uv's outer retry loop for streaming bodies. Stripping the inner count from the
     /// error context avoids showing two numbers.
-    fn filter_retries_from_error(error: reqwest_middleware::Error) -> reqwest_middleware::Error {
+    fn filter_retries_from_error(
+        error: uv_reqwest_middleware::Error,
+    ) -> uv_reqwest_middleware::Error {
         match error {
-            reqwest_middleware::Error::Middleware(error) => {
-                match error.downcast::<reqwest_retry::RetryError>() {
+            uv_reqwest_middleware::Error::Middleware(error) => {
+                match error.downcast::<uv_reqwest_retry::RetryError>() {
                     Ok(
-                        reqwest_retry::RetryError::WithRetries { err, .. }
-                        | reqwest_retry::RetryError::Error(err),
+                        uv_reqwest_retry::RetryError::WithRetries { err, .. }
+                        | uv_reqwest_retry::RetryError::Error(err),
                     ) => err,
-                    Err(error) => reqwest_middleware::Error::Middleware(error),
+                    Err(error) => uv_reqwest_middleware::Error::Middleware(error),
                 }
             }
-            error @ reqwest_middleware::Error::Reqwest(_) => error,
+            error @ uv_reqwest_middleware::Error::Reqwest(_) => error,
         }
     }
 
-    /// Return the inner [`reqwest::Error`] from the error chain, if it exists.
-    pub fn inner(&self) -> Option<&reqwest::Error> {
+    /// Return the inner [`uv_reqwest::Error`] from the error chain, if it exists.
+    pub fn inner(&self) -> Option<&uv_reqwest::Error> {
         Self::reqwest_error(&self.error)
     }
 
-    fn reqwest_error(error: &reqwest_middleware::Error) -> Option<&reqwest::Error> {
+    fn reqwest_error(error: &uv_reqwest_middleware::Error) -> Option<&uv_reqwest::Error> {
         match error {
-            reqwest_middleware::Error::Reqwest(err) => Some(err),
-            reqwest_middleware::Error::Middleware(err) => err.chain().find_map(|err| {
-                if let Some(err) = err.downcast_ref::<reqwest::Error>() {
+            uv_reqwest_middleware::Error::Reqwest(err) => Some(err),
+            uv_reqwest_middleware::Error::Middleware(err) => err.chain().find_map(|err| {
+                if let Some(err) = err.downcast_ref::<uv_reqwest::Error>() {
                     Some(err)
-                } else if let Some(reqwest_middleware::Error::Reqwest(err)) =
-                    err.downcast_ref::<reqwest_middleware::Error>()
+                } else if let Some(uv_reqwest_middleware::Error::Reqwest(err)) =
+                    err.downcast_ref::<uv_reqwest_middleware::Error>()
                 {
                     Some(err)
                 } else {
@@ -788,8 +790,8 @@ impl WrappedReqwestError {
     }
 }
 
-impl From<reqwest::Error> for WrappedReqwestError {
-    fn from(error: reqwest::Error) -> Self {
+impl From<uv_reqwest::Error> for WrappedReqwestError {
+    fn from(error: uv_reqwest::Error) -> Self {
         Self {
             // No need to filter retries as this error does not have retries.
             error: error.into(),
@@ -798,8 +800,8 @@ impl From<reqwest::Error> for WrappedReqwestError {
     }
 }
 
-impl From<reqwest_middleware::Error> for WrappedReqwestError {
-    fn from(error: reqwest_middleware::Error) -> Self {
+impl From<uv_reqwest_middleware::Error> for WrappedReqwestError {
+    fn from(error: uv_reqwest_middleware::Error) -> Self {
         Self {
             error: Self::filter_retries_from_error(error),
             context: None,
@@ -808,7 +810,7 @@ impl From<reqwest_middleware::Error> for WrappedReqwestError {
 }
 
 impl Deref for WrappedReqwestError {
-    type Target = reqwest_middleware::Error;
+    type Target = uv_reqwest_middleware::Error;
 
     fn deref(&self) -> &Self::Target {
         &self.error

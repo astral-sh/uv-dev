@@ -5,15 +5,15 @@ use std::{io, iter};
 use http::status::StatusCode;
 use http::{Extensions, Method};
 use itertools::Itertools;
-use reqwest::{Request, Response};
-use reqwest_middleware::{Middleware, Next};
-use reqwest_retry::policies::ExponentialBackoff;
-use reqwest_retry::{
+use rustls::{AlertDescription, Error as RustlsError};
+use tracing::{debug, trace};
+use uv_reqwest::{Request, Response};
+use uv_reqwest_middleware::{Middleware, Next};
+use uv_reqwest_retry::policies::ExponentialBackoff;
+use uv_reqwest_retry::{
     RetryPolicy, RetryTransientMiddleware, Retryable, RetryableStrategy, default_on_request_error,
     default_on_request_success,
 };
-use rustls::{AlertDescription, Error as RustlsError};
-use tracing::{debug, trace};
 
 use uv_redacted::SafeUrl;
 
@@ -29,7 +29,7 @@ impl Middleware for UvRetryMiddleware {
         request: Request,
         extensions: &mut Extensions,
         next: Next<'_>,
-    ) -> reqwest_middleware::Result<Response> {
+    ) -> uv_reqwest_middleware::Result<Response> {
         // RetryableStrategy::handle receives only the result, so carry this request's method
         // into the strategy that classifies its errors.
         let strategy = UvRetryableStrategy(request.method().clone());
@@ -44,7 +44,7 @@ impl Middleware for UvRetryMiddleware {
 struct UvRetryableStrategy(Method);
 
 impl RetryableStrategy for UvRetryableStrategy {
-    fn handle(&self, res: &Result<Response, reqwest_middleware::Error>) -> Option<Retryable> {
+    fn handle(&self, res: &Result<Response, uv_reqwest_middleware::Error>) -> Option<Retryable> {
         let retryable = match res {
             Ok(success) => default_on_request_success(success),
             Err(err) => retryable_on_request_failure_inner(err, Some(&self.0)),
@@ -114,7 +114,7 @@ impl RetryState {
     pub async fn send(
         &mut self,
         request: RequestBuilder<'_>,
-    ) -> reqwest_middleware::Result<Response> {
+    ) -> uv_reqwest_middleware::Result<Response> {
         let result = request.send().await;
         self.record_request_retries(result.as_ref());
         result
@@ -136,19 +136,19 @@ impl RetryState {
     /// Account for retries performed by the middleware before handling a response or error.
     ///
     /// Call once per request, including successful requests whose bodies may later fail.
-    fn record_request_retries(&mut self, result: Result<&Response, &reqwest_middleware::Error>) {
+    fn record_request_retries(&mut self, result: Result<&Response, &uv_reqwest_middleware::Error>) {
         let retries = match result {
             Ok(response) => response
                 .extensions()
-                .get::<reqwest_retry::RetryCount>()
+                .get::<uv_reqwest_retry::RetryCount>()
                 .map_or(0, |retries| retries.value()),
-            Err(reqwest_middleware::Error::Middleware(err)) => {
-                match err.downcast_ref::<reqwest_retry::RetryError>() {
-                    Some(reqwest_retry::RetryError::WithRetries { retries, .. }) => *retries,
-                    Some(reqwest_retry::RetryError::Error(_)) | None => 0,
+            Err(uv_reqwest_middleware::Error::Middleware(err)) => {
+                match err.downcast_ref::<uv_reqwest_retry::RetryError>() {
+                    Some(uv_reqwest_retry::RetryError::WithRetries { retries, .. }) => *retries,
+                    Some(uv_reqwest_retry::RetryError::Error(_)) | None => 0,
                 }
             }
-            Err(reqwest_middleware::Error::Reqwest(_)) => 0,
+            Err(uv_reqwest_middleware::Error::Reqwest(_)) => 0,
         };
         self.total_retries += retries;
     }
@@ -176,7 +176,7 @@ impl RetryState {
                 let retry_decision = self
                     .retry_policy
                     .should_retry(self.start_time, self.total_retries);
-                if let reqwest_retry::RetryDecision::Retry { execute_after } = retry_decision {
+                if let uv_reqwest_retry::RetryDecision::Retry { execute_after } = retry_decision {
                     let duration = execute_after
                         .duration_since(now)
                         .unwrap_or_else(|_| Duration::default());
@@ -206,7 +206,7 @@ impl RetryState {
 
 /// Whether the error looks like a network error that should be retried.
 ///
-/// This is an extension over [`reqwest_middleware::default_on_request_failure`], which is missing
+/// This is an extension over [`uv_reqwest_middleware::default_on_request_failure`], which is missing
 /// a number of cases:
 /// * Inside the reqwest or reqwest-middleware error is an `io::Error` such as a broken pipe
 /// * When streaming a response, a reqwest error may be hidden several layers behind errors
@@ -243,15 +243,15 @@ fn retryable_on_request_failure_inner(
     let mut current_source = Some(err);
     while let Some(source) = current_source {
         // Handle different kinds of reqwest error nesting not accessible by downcast.
-        let reqwest_err = if let Some(reqwest_err) = source.downcast_ref::<reqwest::Error>() {
+        let reqwest_err = if let Some(reqwest_err) = source.downcast_ref::<uv_reqwest::Error>() {
             Some(reqwest_err)
         } else if let Some(reqwest_err) = source
             .downcast_ref::<WrappedReqwestError>()
             .and_then(|err| err.inner())
         {
             Some(reqwest_err)
-        } else if let Some(reqwest_middleware::Error::Reqwest(reqwest_err)) =
-            source.downcast_ref::<reqwest_middleware::Error>()
+        } else if let Some(uv_reqwest_middleware::Error::Reqwest(reqwest_err)) =
+            source.downcast_ref::<uv_reqwest_middleware::Error>()
         {
             Some(reqwest_err)
         } else {
@@ -343,8 +343,8 @@ pub trait RetriableError: std::error::Error + Sized + 'static {
 
 /// Whether the error is a status code error that is retryable.
 ///
-/// Port of `reqwest_retry::default_on_request_success`.
-fn is_retryable_status_error(reqwest_err: &reqwest::Error) -> bool {
+/// Port of `uv_reqwest_retry::default_on_request_success`.
+fn is_retryable_status_error(reqwest_err: &uv_reqwest::Error) -> bool {
     let Some(status) = reqwest_err.status() else {
         return false;
     };
@@ -353,7 +353,7 @@ fn is_retryable_status_error(reqwest_err: &reqwest::Error) -> bool {
         || status == StatusCode::TOO_MANY_REQUESTS
 }
 
-fn is_tls_certificate_error(reqwest_err: &reqwest::Error) -> bool {
+fn is_tls_certificate_error(reqwest_err: &uv_reqwest::Error) -> bool {
     let Some(rustls_error) = find_source::<RustlsError>(reqwest_err) else {
         return false;
     };
@@ -393,11 +393,11 @@ fn request_error_url<'a>(err: &'a (dyn Error + 'static)) -> Option<&'a SafeUrl> 
         }
     })
     .find_map(|err| {
-        err.downcast_ref::<reqwest::Error>()
-            .and_then(reqwest::Error::url)
+        err.downcast_ref::<uv_reqwest::Error>()
+            .and_then(uv_reqwest::Error::url)
             .or_else(|| {
-                err.downcast_ref::<reqwest_middleware::Error>()
-                    .and_then(reqwest_middleware::Error::url)
+                err.downcast_ref::<uv_reqwest_middleware::Error>()
+                    .and_then(uv_reqwest_middleware::Error::url)
             })
             .or_else(|| {
                 err.downcast_ref::<WrappedReqwestError>()
@@ -437,11 +437,11 @@ mod tests {
 
     use anyhow::Result;
     use insta::assert_debug_snapshot;
-    use reqwest::Client;
-    use reqwest_middleware::ClientWithMiddleware;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
     use tracing_test::traced_test;
+    use uv_reqwest::Client;
+    use uv_reqwest_middleware::ClientWithMiddleware;
     use wiremock::matchers::path;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -471,7 +471,7 @@ mod tests {
         let error = response.expect_err("invalid response must fail");
         assert!(error.is_request());
         assert!(retryable_on_request_failure(&error).is_none());
-        let result = Err(reqwest_middleware::Error::Reqwest(error));
+        let result = Err(uv_reqwest_middleware::Error::Reqwest(error));
         assert!(UvRetryableStrategy(Method::POST).handle(&result).is_none());
         assert!(UvRetryableStrategy(Method::HEAD).handle(&result) == Some(Retryable::Transient));
         Ok(())
@@ -522,10 +522,11 @@ mod tests {
         let err = response
             .error_for_status()
             .expect_err("expected a 503 response");
-        let err = reqwest_middleware::Error::middleware(reqwest_retry::RetryError::WithRetries {
-            retries: 1,
-            err: err.into(),
-        });
+        let err =
+            uv_reqwest_middleware::Error::middleware(uv_reqwest_retry::RetryError::WithRetries {
+                retries: 1,
+                err: err.into(),
+            });
         assert!(matches!(
             UvRetryableStrategy(Method::GET).handle(&Err(err)),
             Some(Retryable::Transient)
@@ -579,7 +580,7 @@ mod tests {
                 Err(err) => retryable_on_request_failure(&err) == Some(Retryable::Transient),
             };
 
-            // Ensure we're retrying the same status code as the reqwest_retry crate. We may choose
+            // Ensure we're retrying the same status code as `uv-reqwest-retry`. We may choose
             // to deviate from this later.
             assert_eq!(middleware_retry, uv_retry);
             if uv_retry {

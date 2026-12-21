@@ -1,7 +1,7 @@
-use reqwest_middleware::ClientWithMiddleware;
 use serde_json::{Value, json};
 use thiserror::Error;
 use uv_pypi_types::HashDigest;
+use uv_reqwest_middleware::ClientWithMiddleware;
 use uv_sigstore::{SIGSTORE_AUDIENCE, sign_statement};
 
 use crate::trusted_publishing::{TrustedPublishingError, get_oidc_token};

@@ -5,13 +5,13 @@ use base64::prelude::BASE64_STANDARD;
 use rcgen::{
     CertificateParams, CertificateSigningRequest, DistinguishedName, KeyPair, PublicKeyData as _,
 };
-use reqwest_middleware::ClientWithMiddleware;
 use rustls_pki_types::CertificateDer;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+use uv_reqwest_middleware::ClientWithMiddleware;
 use x509_parser::{error::X509Error, nom, parse_x509_certificate};
 
 use uv_auth::{OidcTokenError, decode_oidc_token};
@@ -134,11 +134,11 @@ pub enum FulcioError {
     #[error("Failed to construct the Fulcio certificate signing request")]
     CertificateRequest(#[source] rcgen::Error),
     #[error("Failed to obtain a signing certificate from Fulcio")]
-    Request(#[source] reqwest_middleware::Error),
+    Request(#[source] uv_reqwest_middleware::Error),
     #[error(transparent)]
     Status(HttpStatusError),
     #[error("Failed to read the Fulcio certificate response")]
-    Response(#[source] reqwest::Error),
+    Response(#[source] uv_reqwest::Error),
     #[error("Invalid Fulcio certificate response at {line}:{column}")]
     Json { line: usize, column: usize },
     #[error("Fulcio returned an empty certificate chain")]
@@ -158,9 +158,9 @@ mod tests {
     use std::error::Error;
 
     use rcgen::KeyPair;
-    use reqwest::Client;
-    use reqwest_middleware::ClientBuilder;
     use serde_json::json;
+    use uv_reqwest::Client;
+    use uv_reqwest_middleware::ClientBuilder;
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

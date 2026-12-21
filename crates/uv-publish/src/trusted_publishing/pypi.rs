@@ -1,10 +1,10 @@
 //! Services that implement PyPI's Trusted Publishing interfaces.
 
-use reqwest_middleware::ClientWithMiddleware;
 use tracing::{debug, trace};
 use uv_auth::decode_oidc_token;
 use uv_client::BaseClient;
 use uv_redacted::SafeUrl;
+use uv_reqwest_middleware::ClientWithMiddleware;
 
 use crate::trusted_publishing::{
     Audience, BurnTokenRequest, MintTokenRequest, PublishToken, TrustedPublishingError,
@@ -94,7 +94,7 @@ impl TrustedPublishingService for PyPIPublishingService<'_> {
 
     async fn exchange_token(
         &self,
-        oidc_token: ambient_id::IdToken,
+        oidc_token: uv_ambient_id::IdToken,
     ) -> Result<super::TrustedPublishingToken, super::TrustedPublishingError> {
         // Prefer HTTPS for OIDC minting; allow HTTP only in test builds
         let scheme: &str = if cfg!(feature = "test") {

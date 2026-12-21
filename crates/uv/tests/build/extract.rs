@@ -11,8 +11,8 @@ async fn unzip(url: &str) -> anyhow::Result<(), uv_extract::Error> {
         .build();
 
     let download = || async {
-        let response = reqwest::get(url).await?;
-        Ok::<_, reqwest::Error>(response)
+        let response = uv_reqwest::get(url).await?;
+        Ok::<_, uv_reqwest::Error>(response)
     };
 
     let response = download.retry(backoff).await.unwrap();
@@ -34,8 +34,8 @@ async fn unzip_seekable(url: &str) -> anyhow::Result<(), uv_extract::Error> {
         .build();
 
     let download = || async {
-        let response = reqwest::get(url).await?;
-        Ok::<_, reqwest::Error>(response)
+        let response = uv_reqwest::get(url).await?;
+        Ok::<_, uv_reqwest::Error>(response)
     };
 
     let response = download.retry(backoff).await.unwrap();

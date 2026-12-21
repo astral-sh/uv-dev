@@ -1,0 +1,40 @@
+[package]
+name = "uv-axoupdater"
+description = "uv's fork of axoupdater, a self-updater for cargo-dist"
+version = "0.0.110"
+edition = { workspace = true }
+rust-version = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[features]
+default = ["github_releases"]
+blocking = ["tokio"]
+github_releases = ["uv-reqwest/json"]
+
+[dependencies]
+uv-reqwest = { workspace = true, features = ["default-tls"] }
+
+axoasset = { workspace = true, features = ["json-serde"] }
+axoprocess = { version = "0.2.0", default-features = false }
+axotag = { version = "0.3.0", default-features = false }
+camino = { version = "1.2.2", default-features = false, features = ["serde1"] }
+homedir = { version = "0.3.3", default-features = false, features = ["windows-coinitialize"] }
+miette = { version = "7.6.0", default-features = false, features = ["derive"] }
+serde = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, optional = true }
+url = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+self-replace = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+wiremock = { workspace = true }

@@ -6,16 +6,16 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use async_http_range_reader::AsyncHttpRangeReader;
 use futures::{FutureExt, StreamExt, TryStreamExt};
 use http::{HeaderMap, StatusCode};
 use itertools::Either;
-use reqwest::{Proxy, Response};
 use rustc_hash::FxHashMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, Semaphore};
 use tracing::{Instrument, Span, debug, info_span, instrument, trace, warn};
+use uv_http_range_reader::AsyncHttpRangeReader;
+use uv_reqwest::{Proxy, Response};
 
 use uv_auth::{CredentialsCache, Indexes};
 use uv_cache::{Cache, CacheBucket, CacheEntry, WheelCache};
@@ -99,7 +99,7 @@ impl<'a> RegistryClientBuilder<'a> {
     }
 
     #[must_use]
-    pub fn with_reqwest_client(mut self, client: reqwest::Client) -> Self {
+    pub fn with_reqwest_client(mut self, client: uv_reqwest::Client) -> Self {
         self.base_client_builder = self.base_client_builder.custom_client(client);
         self
     }
@@ -746,7 +746,7 @@ impl RegistryClient {
                         .await
                     }
                     MediaType::PypiV1Html | MediaType::TextHtml => {
-                        let text = response.text().await.map_err(|err| {
+                        let text = response.text_utf8_lossy().await.map_err(|err| {
                             ErrorKind::from_reqwest(
                                 url.clone(),
                                 err,
@@ -931,7 +931,7 @@ impl RegistryClient {
                         SimpleIndexMetadata::from_pypi_index(data)
                     }
                     MediaType::PypiV1Html | MediaType::TextHtml => {
-                        let text = response.text().await.map_err(|err| {
+                        let text = response.text_utf8_lossy().await.map_err(|err| {
                             ErrorKind::from_reqwest(
                                 url.clone(),
                                 err,
@@ -1397,8 +1397,8 @@ impl RegistryClient {
             // [1]: https://github.com/seanmonstar/reqwest/pull/2840
             // [2]: https://github.com/astral-sh/async_http_range_reader/pull/3#discussion_r2700194798
             headers.insert(
-                reqwest::header::ACCEPT_ENCODING,
-                reqwest::header::HeaderValue::from_static("identity"),
+                uv_reqwest::header::ACCEPT_ENCODING,
+                uv_reqwest::header::HeaderValue::from_static("identity"),
             );
             // This response callback is special, we actually make a number of subsequent requests to
             // fetch the file from the remote zip.
@@ -1480,7 +1480,7 @@ impl RegistryClient {
                 // Specify identity encoding to get consistent .whl downloading
                 // behavior from servers. ref: https://github.com/pypa/pip/pull/1688
                 "accept-encoding",
-                reqwest::header::HeaderValue::from_static("identity"),
+                uv_reqwest::header::HeaderValue::from_static("identity"),
             )
             .build()
             .map_err(|err| {
@@ -1538,7 +1538,7 @@ impl RegistryClient {
     }
 
     /// Handle a specific `reqwest` error, and convert it to [`io::Error`].
-    fn handle_response_errors(&self, err: reqwest::Error) -> std::io::Error {
+    fn handle_response_errors(&self, err: uv_reqwest::Error) -> std::io::Error {
         if err.is_timeout() {
             // Assumption: The connect timeout with the 10s default is not the culprit.
             std::io::Error::new(

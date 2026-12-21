@@ -2591,7 +2591,7 @@ pub fn decode_token(content: &[&str]) -> String {
         .join("_")
 }
 
-/// Simulates `reqwest::blocking::get` but returns bytes directly, and disables
+/// Simulates `uv_reqwest::blocking::get` but returns bytes directly, and disables
 /// certificate verification, passing through the `BaseClient`
 #[tokio::main(flavor = "current_thread")]
 pub async fn download_to_disk(url: &str, path: &Path) {

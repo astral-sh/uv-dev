@@ -205,7 +205,7 @@ pub(crate) struct CachePolicyBuilder {
 
 impl CachePolicyBuilder {
     /// Create a new builder of a cache policy, starting with the request.
-    pub(crate) fn new(request: &reqwest::Request) -> Self {
+    pub(crate) fn new(request: &uv_reqwest::Request) -> Self {
         let config = CacheConfig::default();
         let request_headers = request.headers().clone();
         let request = Request::from(request);
@@ -218,7 +218,7 @@ impl CachePolicyBuilder {
 
     /// Return a new policy given the response to the request that this builder
     /// was created with.
-    pub(crate) fn build(self, response: &reqwest::Response) -> CachePolicy {
+    pub(crate) fn build(self, response: &uv_reqwest::Response) -> CachePolicy {
         let vary = Vary::from_request_response_headers(&self.request_headers, response.headers());
         CachePolicy {
             config: self.config,
@@ -283,7 +283,7 @@ impl ArchivedCachePolicy {
     /// This applies only the conditions from [`Self::before_request`] that produce
     /// [`BeforeRequest::NoMatch`]. It intentionally skips freshness, `Vary`, and `no-cache`
     /// checks because those produce [`BeforeRequest::Stale`], which an allow-stale caller accepts.
-    pub(crate) fn matches_stale_request(&self, request: &reqwest::Request) -> bool {
+    pub(crate) fn matches_stale_request(&self, request: &uv_reqwest::Request) -> bool {
         self.is_storable()
             && self.request.uri == request.url().as_str()
             && (request.method() == http::Method::GET || request.method() == http::Method::HEAD)
@@ -314,7 +314,7 @@ impl ArchivedCachePolicy {
     /// it is suitable as a revalidation request.
     ///
     /// [RFC 9111 S4]: https://www.rfc-editor.org/rfc/rfc9111.html#section-4
-    pub(crate) fn before_request(&self, request: &mut reqwest::Request) -> BeforeRequest {
+    pub(crate) fn before_request(&self, request: &mut uv_reqwest::Request) -> BeforeRequest {
         let now = SystemTime::now();
         // If the response was never storable, then we just bail out
         // completely.
@@ -406,7 +406,7 @@ impl ArchivedCachePolicy {
     pub(crate) fn after_response(
         &self,
         cache_policy_builder: CachePolicyBuilder,
-        response: &reqwest::Response,
+        response: &uv_reqwest::Response,
     ) -> AfterResponse {
         let mut new_policy = cache_policy_builder.build(response);
         if self.is_modified(&new_policy) {
@@ -500,7 +500,7 @@ impl ArchivedCachePolicy {
     /// is added if the cached response had a valid `Last-Modified` header.
     ///
     /// [RFC 9111 S4.3.1]: https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3.1
-    fn set_revalidation_headers(&self, request: &mut reqwest::Request) {
+    fn set_revalidation_headers(&self, request: &mut uv_reqwest::Request) {
         // As per [RFC 9110 13.1.2] and [RFC 9111 S4.3.1], if our stored
         // response has an etag, we should send it back via the `If-None-Match`
         // header. The idea is that the server should only "do" the request if
@@ -739,7 +739,7 @@ impl ArchivedCachePolicy {
     /// to be revalidated with the origin server.
     ///
     /// [RFC 9111 S4.2]: https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2
-    fn is_fresh(&self, now: SystemTime, request: &reqwest::Request) -> bool {
+    fn is_fresh(&self, now: SystemTime, request: &uv_reqwest::Request) -> bool {
         let freshness_lifetime = self.freshness_lifetime().as_secs();
         let age = self.age(now).as_secs();
 
@@ -989,7 +989,7 @@ impl ArchivedCachePolicy {
         Duration::ZERO
     }
 
-    fn new_cache_policy_builder(&self, request: &reqwest::Request) -> CachePolicyBuilder {
+    fn new_cache_policy_builder(&self, request: &uv_reqwest::Request) -> CachePolicyBuilder {
         let request_headers = request.headers().clone();
         CachePolicyBuilder {
             config: self.config.clone(),
@@ -1043,8 +1043,8 @@ struct Request {
     unix_timestamp: u64,
 }
 
-impl<'a> From<&'a reqwest::Request> for Request {
-    fn from(from: &'a reqwest::Request) -> Self {
+impl<'a> From<&'a uv_reqwest::Request> for Request {
+    fn from(from: &'a uv_reqwest::Request) -> Self {
         Self {
             uri: from.url().to_string(),
             method: Method::from(from.method()),
@@ -1140,8 +1140,8 @@ impl ArchivedResponse {
     }
 }
 
-impl<'a> From<&'a reqwest::Response> for Response {
-    fn from(from: &'a reqwest::Response) -> Self {
+impl<'a> From<&'a uv_reqwest::Response> for Response {
+    fn from(from: &'a uv_reqwest::Response) -> Self {
         Self {
             status: from.status().as_u16(),
             headers: ResponseHeaders::from(from.headers()),
@@ -1492,15 +1492,15 @@ mod tests {
 
     use super::*;
 
-    fn http_request(method: http::Method, uri: &str) -> reqwest::Request {
-        reqwest::Request::new(method, uri.parse().unwrap())
+    fn http_request(method: http::Method, uri: &str) -> uv_reqwest::Request {
+        uv_reqwest::Request::new(method, uri.parse().unwrap())
     }
 
     fn archived_cache_policy(
-        request: &reqwest::Request,
+        request: &uv_reqwest::Request,
         response: http::response::Builder,
     ) -> OwnedArchive<CachePolicy> {
-        let response = reqwest::Response::from(response.body(Vec::new()).unwrap());
+        let response = uv_reqwest::Response::from(response.body(Vec::new()).unwrap());
         CachePolicyBuilder::new(request)
             .build(&response)
             .to_archived()
@@ -1540,14 +1540,14 @@ mod tests {
     #[test]
     fn age_saturates_on_huge_age_header() {
         let request =
-            reqwest::Request::new(http::Method::GET, "https://example.com/".parse().unwrap());
+            uv_reqwest::Request::new(http::Method::GET, "https://example.com/".parse().unwrap());
         let http_response = http::Response::builder()
             .status(http::StatusCode::OK)
             .header(http::header::AGE, u64::MAX.to_string())
             .header(http::header::CACHE_CONTROL, format!("max-age={}", u64::MAX))
             .body(Vec::new())
             .unwrap();
-        let response = reqwest::Response::from(http_response);
+        let response = uv_reqwest::Response::from(http_response);
 
         let policy = CachePolicyBuilder::new(&request).build(&response);
         let archived = policy.to_archived();

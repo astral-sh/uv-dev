@@ -2,14 +2,17 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
-use reqsign::aws::DefaultSigner as AwsDefaultSigner;
-use reqsign::azure::DefaultSigner as AzureDefaultSigner;
-use reqsign::google::DefaultSigner as GcsDefaultSigner;
+use reqsign::{OsEnv, Signer, aws, azure, google};
+#[cfg(not(target_arch = "wasm32"))]
+use reqsign_command_execute_tokio::TokioCommandExecute;
+#[cfg(not(target_arch = "wasm32"))]
+use reqsign_file_read_tokio::TokioFileRead;
 use tracing::debug;
 use url::ParseError;
 
 use uv_preview::{Preview, PreviewFeature};
 use uv_redacted::SafeUrl;
+use uv_reqsign_http_send::ReqwestHttpSend;
 use uv_static::EnvVars;
 use uv_warnings::warn_user_once;
 
@@ -59,6 +62,22 @@ impl HuggingFaceProvider {
     }
 }
 
+pub(crate) type AwsDefaultSigner = Signer<aws::Credential>;
+pub(crate) type AzureDefaultSigner = Signer<azure::Credential>;
+pub(crate) type GcsDefaultSigner = Signer<google::Credential>;
+
+/// Use the default credential sources with uv's HTTP transport for credential requests.
+fn signing_context() -> reqsign::Context {
+    let context = reqsign::Context::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    let context = context
+        .with_command_execute(TokioCommandExecute)
+        .with_file_read(TokioFileRead);
+    context
+        .with_http_send(ReqwestHttpSend::default())
+        .with_env(OsEnv)
+}
+
 /// The [`SafeUrl`] for the S3 endpoint, if set.
 static S3_ENDPOINT_URL: LazyLock<Result<Option<SafeUrl>, ParseError>> =
     LazyLock::new(|| endpoint_url(EnvVars::UV_S3_ENDPOINT_URL));
@@ -105,7 +124,11 @@ impl S3EndpointProvider {
                     .map(Cow::Owned)
                     .unwrap_or_else(|_| Cow::Borrowed("us-east-1"))
             });
-        reqsign::aws::default_signer("s3", &region)
+        Signer::new(
+            signing_context(),
+            aws::DefaultCredentialProvider::new(),
+            aws::RequestSigner::new("s3", &region),
+        )
     }
 }
 
@@ -146,7 +169,11 @@ impl GcsEndpointProvider {
     /// This is potentially expensive as it may invoke credential helpers, so the result
     /// should be cached.
     pub(crate) fn create_signer() -> GcsDefaultSigner {
-        reqsign::google::default_signer("storage.googleapis.com")
+        Signer::new(
+            signing_context(),
+            google::DefaultCredentialProvider::new(),
+            google::RequestSigner::new("storage.googleapis.com"),
+        )
     }
 }
 
@@ -187,7 +214,11 @@ impl AzureEndpointProvider {
     /// This is potentially expensive as it may invoke credential helpers, so the result
     /// should be cached.
     pub(crate) fn create_signer() -> AzureDefaultSigner {
-        reqsign::azure::default_signer()
+        Signer::new(
+            signing_context(),
+            azure::DefaultCredentialProvider::new(),
+            azure::RequestSigner::new(),
+        )
     }
 }
 

@@ -2,6 +2,7 @@
 members = ["crates/*"]
 exclude = [
   "scripts",
+  "crates/uv-reqwest/examples/wasm_github_fetch",
   # Needs nightly
   "crates/uv-trampoline",
 ]
@@ -17,9 +18,11 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 uv = { version = "0.14.0", path = "crates/uv", default-features = false }
+uv-ambient-id = { version = "0.0.110", path = "crates/uv-ambient-id", default-features = false }
 uv-audit = { version = "0.0.110", path = "crates/uv-audit" }
 uv-audit-operations = { version = "0.0.110", path = "crates/uv-audit-operations" }
 uv-auth = { version = "0.0.110", path = "crates/uv-auth" }
+uv-axoupdater = { version = "0.0.110", path = "crates/uv-axoupdater", default-features = false }
 uv-bin-install = { version = "0.0.110", path = "crates/uv-bin-install" }
 uv-build-backend = { version = "0.0.110", path = "crates/uv-build-backend" }
 uv-build-commands = { version = "0.0.110", path = "crates/uv-build-commands" }
@@ -49,6 +52,7 @@ uv-fs = { version = "0.0.110", path = "crates/uv-fs", features = [
 uv-git = { version = "0.0.110", path = "crates/uv-git" }
 uv-git-types = { version = "0.0.110", path = "crates/uv-git-types" }
 uv-globfilter = { version = "0.0.110", path = "crates/uv-globfilter" }
+uv-http-range-reader = { version = "0.0.110", path = "crates/uv-http-range-reader", default-features = false }
 uv-install-operations = { version = "0.0.110", path = "crates/uv-install-operations" }
 uv-install-wheel = { version = "0.0.110", path = "crates/uv-install-wheel", default-features = false }
 uv-installer = { version = "0.0.110", path = "crates/uv-installer" }
@@ -86,8 +90,12 @@ uv-python-interpreter = { version = "0.0.110", path = "crates/uv-python-interpre
 uv-python-managed = { version = "0.0.110", path = "crates/uv-python-managed" }
 uv-python-types = { version = "0.0.110", path = "crates/uv-python-types" }
 uv-redacted = { version = "0.0.110", path = "crates/uv-redacted" }
+uv-reqsign-http-send = { version = "0.0.110", path = "crates/uv-reqsign-http-send", default-features = false }
 uv-requirements = { version = "0.0.110", path = "crates/uv-requirements" }
 uv-requirements-txt = { version = "0.0.110", path = "crates/uv-requirements-txt" }
+uv-reqwest = { version = "0.0.110", path = "crates/uv-reqwest", default-features = false }
+uv-reqwest-middleware = { version = "0.0.110", path = "crates/uv-reqwest-middleware", default-features = false }
+uv-reqwest-retry = { version = "0.0.110", path = "crates/uv-reqwest-retry", default-features = false }
 uv-resolve-operations = { version = "0.0.110", path = "crates/uv-resolve-operations" }
 uv-resolver = { version = "0.0.110", path = "crates/uv-resolver" }
 uv-resolver-types = { version = "0.0.110", path = "crates/uv-resolver-types" }
@@ -114,12 +122,10 @@ uv-windows = { version = "0.0.110", path = "crates/uv-windows" }
 uv-workspace = { version = "0.0.110", path = "crates/uv-workspace" }
 uv-workspace-commands = { version = "0.0.110", path = "crates/uv-workspace-commands" }
 
-ambient-id = { version = "0.0.11", default-features = false, features = [
-  "reqwest-middleware",
-] }
 anstream = { version = "1.0.0", default-features = false, features = ["auto", "wincon"] }
 anyhow = { version = "1.0.89", default-features = false, features = ["std"] }
 arcstr = { version = "1.2.0", default-features = false }
+axoasset = { version = "2.0.1", default-features = false }
 arrayvec = { version = "0.7.6", default-features = false }
 astral-html = { version = "0.0.4", default-features = false }
 astral-ini = { version = "0.0.2", default-features = false }
@@ -131,12 +137,10 @@ async-compression = { version = "0.4.12", default-features = false, features = [
   "zstd",
 ] }
 async-trait = { version = "0.1.82", default-features = false }
-async_http_range_reader = { version = "0.12.0", package = "astral_async_http_range_reader", default-features = false }
 async_zip = { version = "0.0.24", package = "astral_async_zip", default-features = false, features = [
   "deflate",
 ] }
 aws-lc-rs = { version = "1.18.0", default-features = false }
-axoupdater = { version = "0.10.0", default-features = false }
 backon = { version = "1.3.0", default-features = false, features = [
   "std",
   "std-blocking-sleep",
@@ -256,32 +260,10 @@ regex-automata = { version = "0.4.8", default-features = false, features = [
   "std",
   "syntax",
 ] }
-reqsign = { version = "0.20.0", features = [
-  "aws",
-  "azure",
-  "google",
-  "default-context",
-], default-features = false }
-reqwest = { version = "0.13.1", default-features = false, features = [
-  "json",
-  "gzip",
-  "deflate",
-  "zstd",
-  "stream",
-  "system-proxy",
-  "rustls",
-  "socks",
-  "multipart",
-  "http2",
-  "query",
-] }
-reqwest-middleware = { version = "0.5.1", package = "astral-reqwest-middleware", default-features = false, features = [
-  "multipart",
-  "query",
-] }
-reqwest-retry = { version = "0.9.1", package = "astral-reqwest-retry", default-features = false, features = [
-  "tracing",
-] }
+reqsign = { version = "0.20.7", default-features = false, features = ["aws", "azure", "google"] }
+reqsign-command-execute-tokio = { version = "3.0.7", default-features = false }
+reqsign-core = { version = "3.3.2", default-features = false }
+reqsign-file-read-tokio = { version = "3.0.7", default-features = false }
 rkyv = { version = "0.8.14", default-features = false, features = ["bytecheck", "std"] }
 rmp-serde = { version = "1.3.0", default-features = false }
 rustc-hash = { version = "2.0.0", default-features = false, features = ["std"] }

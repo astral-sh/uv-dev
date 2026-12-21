@@ -207,7 +207,7 @@ jobs:
           curl --proto '=https' --tlsv1.2 -LsSf \
             "https://github.com/astral-sh/hawk/releases/download/${HAWK_VERSION}/cargo-hawk-installer.sh" | sh
       - name: "Hawk"
-        run: cargo hawk check -D warnings
+        run: cargo check-visibility -D warnings
 
   shear:
     name: "cargo shear"

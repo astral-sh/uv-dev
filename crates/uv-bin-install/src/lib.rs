@@ -13,8 +13,6 @@ use std::task::{Context, Poll};
 use std::time::{Duration, SystemTimeError};
 
 use futures::{StreamExt, TryStreamExt};
-use reqwest_retry::Retryable;
-use reqwest_retry::policies::ExponentialBackoff;
 use serde::Deserialize;
 use thiserror::Error;
 use tokio::io::{AsyncRead, ReadBuf};
@@ -22,6 +20,8 @@ use tokio_util::compat::FuturesAsyncReadCompatExt;
 use uv_client::retryable_on_request_failure;
 use uv_distribution_filename::LegacySourceDistExtension;
 use uv_distribution_filename::SourceDistExtension;
+use uv_reqwest_retry::Retryable;
+use uv_reqwest_retry::policies::ExponentialBackoff;
 use uv_static::{astral_mirror_base_url, astral_mirror_url_from_env, custom_astral_mirror_url};
 
 use uv_cache::{Cache, CacheBucket, CacheEntry, Error as CacheError};
@@ -343,14 +343,14 @@ pub enum Error {
     Download {
         url: SafeUrl,
         #[source]
-        source: reqwest_middleware::Error,
+        source: uv_reqwest_middleware::Error,
     },
 
     #[error("Failed to read from: {url}")]
     Stream {
         url: SafeUrl,
         #[source]
-        source: reqwest::Error,
+        source: uv_reqwest::Error,
     },
 
     #[error("Failed to parse URL: {url}")]
@@ -394,7 +394,7 @@ pub enum Error {
     ManifestFetch {
         url: String,
         #[source]
-        source: reqwest_middleware::Error,
+        source: uv_reqwest_middleware::Error,
     },
 
     #[error("Failed to parse version manifest")]
@@ -543,7 +543,7 @@ async fn fetch_and_find_matching_version(
         .error_for_status()
         .map_err(|err| Error::ManifestFetch {
             url: manifest_url.to_string(),
-            source: reqwest_middleware::Error::Reqwest(err),
+            source: uv_reqwest_middleware::Error::Reqwest(err),
         })?;
 
     // Parse a single JSON line and check if it matches the constraints and platform.
@@ -569,7 +569,7 @@ async fn fetch_and_find_matching_version(
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|err| Error::ManifestFetch {
             url: manifest_url.to_string(),
-            source: reqwest_middleware::Error::Reqwest(err),
+            source: uv_reqwest_middleware::Error::Reqwest(err),
         })?;
         buffer.extend_from_slice(&chunk);
 
@@ -777,13 +777,13 @@ async fn download_and_unpack(
 
     let inner_retries = response
         .extensions()
-        .get::<reqwest_retry::RetryCount>()
+        .get::<uv_reqwest_retry::RetryCount>()
         .map(|retries| retries.value());
 
     if let Err(status_error) = response.error_for_status_ref() {
         let err = Error::Download {
             url: download_url.clone(),
-            source: reqwest_middleware::Error::from(status_error),
+            source: uv_reqwest_middleware::Error::from(status_error),
         };
         if let Some(retries) = inner_retries {
             return Err(Error::RetriedError {
@@ -799,7 +799,7 @@ async fn download_and_unpack(
     // Get the download size from headers if available
     let size = response
         .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
+        .get(uv_reqwest::header::CONTENT_LENGTH)
         .and_then(|val| val.to_str().ok())
         .and_then(|val| val.parse::<u64>().ok());
 

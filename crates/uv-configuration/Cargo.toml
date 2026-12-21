@@ -30,6 +30,7 @@ uv-platform-tags = { workspace = true }
 uv-preview = { workspace = true }
 uv-pypi-types = { workspace = true }
 uv-redacted = { workspace = true }
+uv-reqwest = { workspace = true }
 uv-static = { workspace = true }
 uv-warnings = { workspace = true }
 
@@ -39,7 +40,6 @@ either = { workspace = true }
 fs-err = { workspace = true }
 indexmap = { workspace = true }
 jiff = { workspace = true, features = ["serde"] }
-reqwest = { workspace = true }
 rustc-hash = { workspace = true }
 same-file = { workspace = true }
 schemars = { workspace = true, optional = true }

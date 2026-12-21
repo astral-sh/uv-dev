@@ -1,8 +1,8 @@
 use crate::{Error, ErrorKind};
-use async_http_range_reader::AsyncHttpRangeReader;
 use futures::io::BufReader;
 use tokio_util::compat::TokioAsyncReadCompatExt;
 use uv_distribution_filename::WheelFilename;
+use uv_http_range_reader::AsyncHttpRangeReader;
 use uv_metadata::{WheelMetadata, find_archive_dist_info, read_archive_variant_entry};
 use uv_redacted::SafeUrl;
 

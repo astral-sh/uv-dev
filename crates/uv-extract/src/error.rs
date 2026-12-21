@@ -172,7 +172,7 @@ impl Error {
 /// A truncated ZIP can produce an upstream read error even when the entire
 /// response arrived. Check the underlying cause before attributing it to the transfer.
 pub fn is_transport_error(error: &(dyn std::error::Error + 'static)) -> bool {
-    if error.is::<reqwest::Error>() {
+    if error.is::<uv_reqwest::Error>() {
         return true;
     }
     if let Some(error) = error.downcast_ref::<std::io::Error>() {

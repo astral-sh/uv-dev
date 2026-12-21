@@ -22,6 +22,17 @@ uv-netrc = { workspace = true }
 uv-once-map = { workspace = true }
 uv-preview = { workspace = true }
 uv-redacted = { workspace = true }
+uv-reqsign-http-send = { workspace = true }
+uv-reqwest = { workspace = true, features = [
+  "deflate",
+  "gzip",
+  "http2",
+  "rustls",
+  "socks",
+  "system-proxy",
+  "zstd",
+] }
+uv-reqwest-middleware = { workspace = true }
 uv-small-str = { workspace = true }
 uv-state = { workspace = true }
 uv-static = { workspace = true }
@@ -35,8 +46,6 @@ http = { workspace = true }
 itertools = { workspace = true }
 percent-encoding = { workspace = true }
 reqsign = { workspace = true }
-reqwest = { workspace = true }
-reqwest-middleware = { workspace = true }
 rustc-hash = { workspace = true }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
@@ -46,6 +55,10 @@ tokio = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqsign-command-execute-tokio = { workspace = true }
+reqsign-file-read-tokio = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }

@@ -25,11 +25,11 @@ uv-once-map = { workspace = true }
 uv-pep440 = { workspace = true }
 uv-pep508 = { workspace = true }
 uv-pypi-types = { workspace = true }
+uv-reqwest = { workspace = true }
 uv-torch = { workspace = true }
 
 indexmap = { workspace = true }
 petgraph = { workspace = true }
-reqwest = { workspace = true }
 rustc-hash = { workspace = true }
 thiserror = { workspace = true }
 

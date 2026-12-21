@@ -6,13 +6,13 @@ use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use hex::FromHex as _;
 use itertools::Itertools as _;
-use reqwest::{StatusCode, header::LOCATION};
-use reqwest_middleware::ClientWithMiddleware;
 use rustls_pki_types::CertificateDer;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+use uv_reqwest::{StatusCode, header::LOCATION};
+use uv_reqwest_middleware::ClientWithMiddleware;
 
 use crate::dsse::SignedEnvelope;
 use crate::http_status::{HttpStatusError, Service};
@@ -241,17 +241,17 @@ pub enum RekorError {
     #[error("Failed to serialize the DSSE envelope")]
     Envelope(#[source] serde_json::Error),
     #[error("Failed to submit entry to Rekor")]
-    Request(#[source] reqwest_middleware::Error),
+    Request(#[source] uv_reqwest_middleware::Error),
     #[error("Failed to retrieve existing Rekor entry {id}")]
     Lookup {
         id: String,
         #[source]
-        source: reqwest_middleware::Error,
+        source: uv_reqwest_middleware::Error,
     },
     #[error(transparent)]
     Status(HttpStatusError),
     #[error("Invalid Rekor response")]
-    Response(#[source] reqwest::Error),
+    Response(#[source] uv_reqwest::Error),
     #[error("Expected one Rekor entry, got {0}")]
     EntryCount(usize),
     #[error("Invalid Rekor DSSE entry")]

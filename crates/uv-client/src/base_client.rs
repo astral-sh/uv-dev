@@ -10,13 +10,15 @@ use http::header::{
     PROXY_AUTHORIZATION, REFERER, TRANSFER_ENCODING, WWW_AUTHENTICATE,
 };
 use http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
-use reqwest::{Certificate, Client, ClientBuilder, NoProxy, Proxy, Request, Response, multipart};
-use reqwest_middleware::{ClientWithMiddleware, Middleware, Next};
-use reqwest_retry::Jitter;
-use reqwest_retry::policies::ExponentialBackoff;
 use thiserror::Error;
 use tracing::{debug, warn};
 use url::ParseError;
+use uv_reqwest::{
+    Certificate, Client, ClientBuilder, NoProxy, Proxy, Request, Response, multipart,
+};
+use uv_reqwest_middleware::{ClientWithMiddleware, Middleware, Next};
+use uv_reqwest_retry::Jitter;
+use uv_reqwest_retry::policies::ExponentialBackoff;
 
 use uv_auth::{
     AuthMiddleware, Credentials, CredentialsCache, CredentialsFromUrlError, CredentialsPrompt,
@@ -76,7 +78,7 @@ fn ping_ack_timeout(read_timeout: Duration) -> Duration {
 #[derive(Debug, Error)]
 pub enum ClientBuildError {
     #[error("failed to build HTTP client")]
-    Reqwest(#[source] reqwest::Error),
+    Reqwest(#[source] uv_reqwest::Error),
     #[error("failed to build HTTP client")]
     SystemCertificates(#[source] NoSystemCertificates),
     #[error(transparent)]
@@ -95,8 +97,8 @@ impl ClientBuildError {
     }
 }
 
-impl From<reqwest::Error> for ClientBuildError {
-    fn from(error: reqwest::Error) -> Self {
+impl From<uv_reqwest::Error> for ClientBuildError {
+    fn from(error: uv_reqwest::Error) -> Self {
         // The platform verifier reports an empty system root store as a general rustls error.
         if error.is_builder()
             && Chain::new(&error).any(|cause| {
@@ -117,7 +119,7 @@ impl From<reqwest::Error> for ClientBuildError {
 /// The platform verifier could not load usable system CA roots.
 #[derive(Debug, Error)]
 #[error(transparent)]
-pub struct NoSystemCertificates(reqwest::Error);
+pub struct NoSystemCertificates(uv_reqwest::Error);
 
 impl Hinted for NoSystemCertificates {
     fn hints(&self) -> Hints<'_> {
@@ -255,11 +257,11 @@ pub enum RedirectPolicy {
 }
 
 impl RedirectPolicy {
-    fn reqwest_policy(self) -> reqwest::redirect::Policy {
+    fn reqwest_policy(self) -> uv_reqwest::redirect::Policy {
         match self {
-            Self::BypassMiddleware => reqwest::redirect::Policy::default(),
-            Self::RetriggerMiddleware => reqwest::redirect::Policy::none(),
-            Self::NoRedirect => reqwest::redirect::Policy::none(),
+            Self::BypassMiddleware => uv_reqwest::redirect::Policy::default(),
+            Self::RetriggerMiddleware => uv_reqwest::redirect::Policy::none(),
+            Self::NoRedirect => uv_reqwest::redirect::Policy::none(),
         }
     }
 }
@@ -702,7 +704,12 @@ impl<'a> BaseClientBuilder<'a> {
             Security::Insecure => client_builder.danger_accept_invalid_certs(true),
         };
 
-        let client_builder = client_builder.tls_backend_rustls();
+        // Workspace tests can enable every client feature. Keep uv on the system
+        // resolver with its configured codecs and TLS backend in those builds too.
+        let client_builder = client_builder
+            .no_hickory_dns()
+            .no_brotli()
+            .tls_backend_rustls();
 
         // Configure the certificate source.
         //
@@ -769,7 +776,7 @@ impl<'a> BaseClientBuilder<'a> {
     fn apply_middleware(&self, client: Client) -> ClientWithMiddleware {
         match self.connectivity {
             Connectivity::Online => {
-                let mut client = reqwest_middleware::ClientBuilder::new(client);
+                let mut client = uv_reqwest_middleware::ClientBuilder::new(client);
 
                 // Avoid uncloneable errors with a streaming body during publish.
                 if self.retries > 0 {
@@ -816,7 +823,7 @@ impl<'a> BaseClientBuilder<'a> {
                 // Check responses before the auth middleware caches credentials.
                 client.with(StatusCodeMiddleware).build()
             }
-            Connectivity::Offline => reqwest_middleware::ClientBuilder::new(client)
+            Connectivity::Offline => uv_reqwest_middleware::ClientBuilder::new(client)
                 .with(OfflineMiddleware)
                 .build(),
         }
@@ -914,7 +921,7 @@ impl BaseClient {
         if self.allow_insecure_host.is_empty() {
             return self.client.raw_client().clone();
         }
-        reqwest_middleware::ClientBuilder::new(self.raw_client.clone())
+        uv_reqwest_middleware::ClientBuilder::new(self.raw_client.clone())
             .with(PerHostClient(self.clone()))
             .build()
     }
@@ -929,7 +936,7 @@ impl BaseClient {
     }
 
     /// Executes a request, applying redirect policy.
-    pub(crate) async fn execute(&self, req: Request) -> reqwest_middleware::Result<Response> {
+    pub(crate) async fn execute(&self, req: Request) -> uv_reqwest_middleware::Result<Response> {
         let client = self.for_host(&SafeUrl::from_url(req.url().clone()));
         client.execute(req).await
     }
@@ -990,7 +997,7 @@ impl Middleware for PerHostClient {
         request: Request,
         extensions: &mut Extensions,
         _next: Next<'_>,
-    ) -> reqwest_middleware::Result<Response> {
+    ) -> uv_reqwest_middleware::Result<Response> {
         // TODO(konsti): There's still a gap here: If you use `--allow-insecure-host` with a
         // sigstore domain, and then sigstore redirects you to another domain, we'll also not
         // validate the cert for that domain. That does however require an unlikely event
@@ -1035,7 +1042,7 @@ impl RedirectClientWithMiddleware {
     }
 
     /// Executes a request, applying the redirect policy.
-    async fn execute(&self, req: Request) -> reqwest_middleware::Result<Response> {
+    async fn execute(&self, req: Request) -> uv_reqwest_middleware::Result<Response> {
         match self.redirect_policy {
             RedirectPolicy::BypassMiddleware => self.client.execute(req).await,
             RedirectPolicy::RetriggerMiddleware => self.execute_with_redirect_handling(req).await,
@@ -1055,7 +1062,7 @@ impl RedirectClientWithMiddleware {
     async fn execute_with_redirect_handling(
         &self,
         req: Request,
-    ) -> reqwest_middleware::Result<Response> {
+    ) -> uv_reqwest_middleware::Result<Response> {
         let mut request = req;
         let mut redirects = 0;
         let max_redirects = DEFAULT_MAX_REDIRECTS;
@@ -1104,7 +1111,7 @@ fn request_into_redirect(
     mut req: Request,
     res: &Response,
     cross_origin_credentials_policy: CrossOriginCredentialsPolicy,
-) -> reqwest_middleware::Result<Option<Request>> {
+) -> uv_reqwest_middleware::Result<Option<Request>> {
     let original_req_url = SafeUrl::from_url(req.url().clone());
     let status = res.status();
     let should_redirect = match status {
@@ -1145,12 +1152,12 @@ fn request_into_redirect(
     let location = res
         .headers()
         .get(LOCATION)
-        .ok_or(reqwest_middleware::Error::Middleware(anyhow!(
+        .ok_or(uv_reqwest_middleware::Error::Middleware(anyhow!(
             "Server returned redirect (HTTP {status}) without destination URL. This may indicate a server configuration issue"
         )))?
         .to_str()
         .map_err(|_| {
-            reqwest_middleware::Error::Middleware(anyhow!(
+            uv_reqwest_middleware::Error::Middleware(anyhow!(
                 "Invalid HTTP {status} 'Location' value: must only contain visible ascii characters"
             ))
         })?;
@@ -1159,12 +1166,12 @@ fn request_into_redirect(
         Ok(url) => url,
         // Per RFC 7231, URLs should be resolved against the request URL.
         Err(SafeUrlError::Url(ParseError::RelativeUrlWithoutBase)) => original_req_url.join(location).map_err(|err| {
-            reqwest_middleware::Error::Middleware(anyhow!(
+            uv_reqwest_middleware::Error::Middleware(anyhow!(
                 "Invalid HTTP {status} 'Location' value `{location}` relative to `{original_req_url}`: {err}"
             ))
         })?,
         Err(err) => {
-            return Err(reqwest_middleware::Error::Middleware(anyhow!(
+            return Err(uv_reqwest_middleware::Error::Middleware(anyhow!(
                 "Invalid HTTP {status} 'Location' value `{location}`: {err}"
             )));
         }
@@ -1176,13 +1183,13 @@ fn request_into_redirect(
 
     // Ensure the URL is a valid HTTP URI.
     if let Err(err) = redirect_url.as_str().parse::<http::Uri>() {
-        return Err(reqwest_middleware::Error::Middleware(anyhow!(
+        return Err(uv_reqwest_middleware::Error::Middleware(anyhow!(
             "HTTP {status} 'Location' value `{redirect_url}` is not a valid HTTP URI: {err}"
         )));
     }
 
     if redirect_url.scheme() != "http" && redirect_url.scheme() != "https" {
-        return Err(reqwest_middleware::Error::Middleware(anyhow!(
+        return Err(uv_reqwest_middleware::Error::Middleware(anyhow!(
             "Invalid HTTP {status} 'Location' value `{redirect_url}`: scheme needs to be https or http"
         )));
     }
@@ -1210,8 +1217,8 @@ fn request_into_redirect(
     // Check if there are credentials on the redirect location itself.
     // If so, move them to Authorization header.
     if !redirect_url.username().is_empty() {
-        if let Some(credentials) =
-            Credentials::from_url(&redirect_url).map_err(reqwest_middleware::Error::middleware)?
+        if let Some(credentials) = Credentials::from_url(&redirect_url)
+            .map_err(uv_reqwest_middleware::Error::middleware)?
         {
             let _ = redirect_url.set_username("");
             let _ = redirect_url.set_password(None);
@@ -1219,7 +1226,7 @@ fn request_into_redirect(
                 AUTHORIZATION,
                 credentials
                     .to_header_value()
-                    .map_err(reqwest_middleware::Error::middleware)?,
+                    .map_err(uv_reqwest_middleware::Error::middleware)?,
             );
         }
     }
@@ -1264,18 +1271,18 @@ pub(crate) enum CrossOriginCredentialsPolicy {
 
 /// A builder to construct the properties of a `Request`.
 ///
-/// This wraps [`reqwest_middleware::RequestBuilder`] to ensure that the [`BaseClient`]
+/// This wraps [`uv_reqwest_middleware::RequestBuilder`] to ensure that the [`BaseClient`]
 /// redirect policy is respected if `send()` is called.
 #[derive(Debug)]
 #[must_use]
 pub struct RequestBuilder<'a> {
-    builder: reqwest_middleware::RequestBuilder,
+    builder: uv_reqwest_middleware::RequestBuilder,
     client: &'a RedirectClientWithMiddleware,
 }
 
 impl<'a> RequestBuilder<'a> {
     fn new(
-        builder: reqwest_middleware::RequestBuilder,
+        builder: uv_reqwest_middleware::RequestBuilder,
         client: &'a RedirectClientWithMiddleware,
     ) -> Self {
         Self { builder, client }
@@ -1300,17 +1307,17 @@ impl<'a> RequestBuilder<'a> {
     }
 
     /// Build a `Request`.
-    pub fn build(self) -> reqwest::Result<Request> {
+    pub fn build(self) -> uv_reqwest::Result<Request> {
         self.builder.build()
     }
 
     /// Constructs the Request and sends it to the target URL, returning a
     /// future Response.
-    pub async fn send(self) -> reqwest_middleware::Result<Response> {
+    pub async fn send(self) -> uv_reqwest_middleware::Result<Response> {
         self.client.execute(self.build()?).await
     }
 
-    pub fn raw_builder(&self) -> &reqwest_middleware::RequestBuilder {
+    pub fn raw_builder(&self) -> &uv_reqwest_middleware::RequestBuilder {
         &self.builder
     }
 }
@@ -1393,8 +1400,8 @@ mod tests {
     use super::*;
 
     use anyhow::{Context, Result};
-    use reqwest::{Client, Method};
     use test_case::test_case;
+    use uv_reqwest::{Client, Method};
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1445,7 +1452,7 @@ mod tests {
         assert!(request.headers().contains_key(AUTHORIZATION));
 
         let response = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(uv_reqwest::redirect::Policy::none())
             .build()
             .unwrap()
             .execute(request.try_clone().unwrap())
@@ -1515,7 +1522,7 @@ mod tests {
             .unwrap();
 
         let response = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(uv_reqwest::redirect::Policy::none())
             .build()
             .unwrap()
             .execute(request.try_clone().unwrap())
@@ -1560,7 +1567,7 @@ mod tests {
         assert!(request.headers().contains_key(AUTHORIZATION));
 
         let response = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(uv_reqwest::redirect::Policy::none())
             .build()
             .unwrap()
             .execute(request.try_clone().unwrap())
@@ -1595,7 +1602,7 @@ mod tests {
         assert_eq!(request.method(), Method::POST);
 
         let response = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(uv_reqwest::redirect::Policy::none())
             .build()
             .unwrap()
             .execute(request.try_clone().unwrap())
@@ -1638,7 +1645,7 @@ mod tests {
         assert!(!request.headers().contains_key(REFERER));
 
         let response = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(uv_reqwest::redirect::Policy::none())
             .build()
             .unwrap()
             .execute(request.try_clone().unwrap())
