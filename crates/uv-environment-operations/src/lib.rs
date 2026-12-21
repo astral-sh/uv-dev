@@ -9,7 +9,7 @@ use std::time::Instant;
 use itertools::Itertools;
 use owo_colors::OwoColorize;
 use tracing::{debug, warn};
-use uv_cache::{Cache, CacheBucket};
+use uv_cache::{Cache, CacheBucket, CacheEntry};
 use uv_cache_key::cache_digest;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
@@ -844,8 +844,11 @@ pub async fn lock_project_environment(
     .await
 }
 
-/// Grab a file lock for the script environment to prevent concurrent writes across processes.
-async fn lock_script_environment(script: Pep723ItemRef<'_>) -> Result<LockedFile, LockedFileError> {
+/// Lock the script in the temporary directory for an active environment. It can be shared
+/// across caches, and uv may not have permission to write to its parent directory.
+async fn lock_active_script_environment(
+    script: Pep723ItemRef<'_>,
+) -> Result<LockedFile, LockedFileError> {
     match script {
         Pep723ItemRef::Script(script) => {
             LockedFile::acquire(
@@ -1239,13 +1242,27 @@ impl ScriptEnvironment {
         dry_run: DryRun,
         printer: Printer,
     ) -> Result<Self, EnvironmentError> {
-        // Lock the script environment to avoid synchronization issues.
-        let _lock = lock_script_environment(script)
-            .await
-            .inspect_err(|err| {
-                warn!("Failed to acquire script environment lock: {err}");
-            })
-            .ok();
+        let root = ScriptInterpreter::root(script, active, cache);
+        let is_cache_entry = match active {
+            ActiveEnvironment::Ignore | ActiveEnvironment::Warn => true,
+            ActiveEnvironment::Prefer => {
+                root == ScriptInterpreter::root(script, ActiveEnvironment::Ignore, cache)
+            }
+        };
+
+        // Processes sharing the cache may have different temporary directories. Lock beside
+        // the environment so replacing it cannot remove the lock while another process waits.
+        let _lock = if is_cache_entry {
+            let entry = CacheEntry::from_path(root.with_added_extension("lock"));
+            Some(entry.lock().await?)
+        } else {
+            lock_active_script_environment(script)
+                .await
+                .inspect_err(|err| {
+                    warn!("Failed to acquire script environment lock: {err}");
+                })
+                .ok()
+        };
 
         match ScriptInterpreter::discover(
             script,
@@ -1270,16 +1287,9 @@ impl ScriptEnvironment {
             ScriptInterpreter::Interpreter(requested) => {
                 let upgrade_policy = UpgradePolicy::from_request(requested.request());
                 let interpreter = requested.into_interpreter();
-                let root = ScriptInterpreter::root(script, active, cache);
 
                 // The derived cache entry is owned by uv and can be repaired, but an active
                 // destination may contain user data.
-                let is_cache_entry = match active {
-                    ActiveEnvironment::Ignore | ActiveEnvironment::Warn => true,
-                    ActiveEnvironment::Prefer => {
-                        root == ScriptInterpreter::root(script, ActiveEnvironment::Ignore, cache)
-                    }
-                };
                 let replace_environment = is_cache_entry || uv_fs::is_virtualenv_base(&root);
                 if !replace_environment {
                     match fs_err::read_dir(&root) {
