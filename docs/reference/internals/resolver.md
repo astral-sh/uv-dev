@@ -127,10 +127,15 @@ For a targeted upgrade, preferences from the lock suggest which versions to try.
 workspace member, uv tracks which forks could need each dependency. For each such fork the
 requirements must agree on one release. Its selected files must be usable throughout that fork.
 
-A requirement from the local project can rule out a preferred version if it applies throughout the
-fork. For example, if the project requires a version below 2 on Linux and the fork includes other
-platforms, that requirement alone cannot rule out version 2. The resolver also checks whether the
-new requirements would subdivide the fork, even if all resulting forks could use the same version.
+For a competing locked version to win, some requirement that introduces the package must allow
+that version. Requirements from packages decided earlier can also rule it out. For example, all
+local project sections are processed before uv chooses a package from the registry. An unmarked
+project dependency is discovered before a purely transitive dependency, so its bounds are already
+known when uv chooses the transitive version. This check excludes cases such as exact pins that
+could raise the transitive package’s priority.
+
+uv also checks whether the new requirements would subdivide the fork, even if the same version
+works on both sides of the split.
 
 When the upgrade would add a fork, needs conflict exclusions to expand a recursive project extra,
 or cannot establish a unique choice, uv resolves the fork individually. Each attempt counts the

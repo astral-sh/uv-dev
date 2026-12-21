@@ -3,16 +3,110 @@ use super::{
     Range, Regions, Version,
 };
 
-/// Requirements of the local project that apply throughout a cell.
-/// A dependency of a preferred registry release cannot eliminate a rival.
-#[derive(Default)]
-pub(super) struct RootBounds(FxHashMap<PackageName, Vec<(Range<Version>, CellSet)>>);
+struct Bound {
+    parent: PackageName,
+    range: Range<Version>,
+    required: CellSet,
+    base: bool,
+}
 
-impl RootBounds {
-    pub(super) fn insert(&mut self, name: PackageName, range: Range<Version>, cells: CellSet) {
-        if !cells.empty() {
-            self.0.entry(name).or_default().push((range, cells));
+/// Use only constraints that the ordinary solver would already have seen
+/// when it makes the first decision for this name.
+#[derive(Default)]
+pub(super) struct Bounds {
+    dependencies: FxHashMap<PackageName, Vec<Bound>>,
+    /// Plain dependencies required directly by the local project.
+    direct: FxHashMap<PackageName, CellSet>,
+    /// Names discovered directly or possibly promoted by a singleton.
+    early: FxHashMap<PackageName, CellSet>,
+    /// A separate marker or extra could be decided before the base package.
+    proxies: FxHashMap<PackageName, CellSet>,
+}
+
+fn include(map: &mut FxHashMap<PackageName, CellSet>, name: &PackageName, cells: &CellSet) {
+    map.entry(name.clone())
+        .and_modify(|area| area.unite(cells))
+        .or_insert_with(|| cells.clone());
+}
+
+impl Bounds {
+    pub(super) fn new(preferences: &Preferences) -> Self {
+        let mut dependencies = FxHashMap::default();
+        for (name, entries) in preferences.by_name() {
+            let Some(first) = entries.first() else {
+                continue;
+            };
+            if entries
+                .iter()
+                .any(|e| e.pin().version() != first.pin().version())
+            {
+                dependencies.insert(name.clone(), Vec::new());
+            }
         }
+        Self {
+            dependencies,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn insert(
+        &mut self,
+        project: &PackageName,
+        section: &super::Section,
+        req: &super::Requirement,
+        range: &Range<Version>,
+        scope: &CellSet,
+    ) {
+        let ((parent, _), kind) = section;
+        let name = &req.name;
+        let plain = req.extras.is_empty() && req.marker.is_true();
+        if parent == project && plain {
+            include(&mut self.direct, name, scope);
+        }
+        let Some(deps) = self.dependencies.get_mut(name) else {
+            return;
+        };
+        deps.push(Bound {
+            parent: parent.clone(),
+            range: range.clone(),
+            required: scope.clone(),
+            base: parent == project || kind.is_base(),
+        });
+        if !plain {
+            include(&mut self.proxies, name, scope);
+            return;
+        }
+        if parent == project || range.is_singleton_constraint() {
+            include(&mut self.early, name, scope);
+        }
+    }
+
+    fn preceding(
+        &self,
+        bound: &Bound,
+        name: &PackageName,
+        project: &PackageName,
+    ) -> Option<CellSet> {
+        if !bound.base {
+            return None;
+        }
+        let mut cells = bound.required.clone();
+        if &bound.parent != project {
+            // Before the first possible disagreement, every earlier decision
+            // agrees with the plan and there has been no conflict. All local
+            // project sections have direct-URL priority. Their direct PyPI
+            // requirements are therefore discovered before any transitive
+            // name. A transitive name with no singleton keeps its later
+            // discovery priority (see PubGrubPriorities::insert).
+            cells = cells.intersect(self.direct.get(&bound.parent)?);
+            if let Some(early) = self.early.get(name) {
+                cells = cells.without(early);
+            }
+        }
+        if let Some(proxies) = self.proxies.get(name) {
+            cells = cells.without(proxies);
+        }
+        Some(cells)
     }
 }
 
@@ -31,7 +125,7 @@ pub(super) fn viable_entry<'a>(entries: &'a [Entry], v: &Version) -> Option<&'a 
     best
 }
 
-impl RootBounds {
+impl Bounds {
     pub(super) fn compare<'env, 'id>(
         &self,
         regions: &Regions<'id>,
@@ -116,15 +210,18 @@ impl RootBounds {
                             area.intersect(&unmatched.combine(matching, |a, b| a | b))
                         }
                     };
-                    if let Some(constraints) = self.0.get(name) {
-                        for (range, required) in constraints {
-                            if remaining.empty() {
-                                break;
-                            }
-                            if !range.contains(other) {
-                                remaining = remaining.without(required);
+                    if !remaining.empty() {
+                        let mut via_dependency = empty.clone();
+                        for bound in self.dependencies.get(name)? {
+                            if bound.range.contains(other) {
+                                via_dependency.unite(&bound.required);
+                            } else if let Some(required) = self.preceding(bound, name, root) {
+                                remaining = remaining.without(&required);
                             }
                         }
+                        // The first decision for this name must come from
+                        // at least one dependency of an earlier decision.
+                        remaining = remaining.intersect(&via_dependency);
                     }
                     ambiguous.unite(&remaining);
                 }
@@ -138,7 +235,7 @@ mod tests {
     use super::super::{
         Assignments, CellSet, PackageName, Range, ResolverEnvironment, Version, local,
     };
-    use super::RootBounds;
+    use super::{Bound, Bounds};
     use crate::{Preference, preferences::Preferences};
 
     #[test]
@@ -167,20 +264,46 @@ mod tests {
                 memo: super::FxHashMap::default(),
                 active: super::FxHashMap::default(),
             };
-            let mut bounds = RootBounds::default();
-            let unique = |bounds: &RootBounds| {
+            let mut bounds = Bounds::default();
+            let unique = |bounds: &Bounds| {
                 bounds
                     .compare(&regions, &project, &plan, &prefs, std::iter::once(&env))
                     .unwrap()
                     .empty()
             };
-            assert!(!unique(&bounds));
             let pin = Range::from("==1".parse::<uv_pep440::VersionSpecifiers>().unwrap());
             // A pin outside this environment cannot eliminate version 2.
-            bounds.insert(name.clone(), pin.clone(), CellSet(Box::new([0])));
-            assert!(!unique(&bounds));
-            bounds.insert(name, pin, scope.clone());
+
+            let helper: PackageName = "helper".parse().unwrap();
+            let constraint = |parent| Bound {
+                base: true,
+                parent,
+                range: pin.clone(),
+                required: scope.clone(),
+            };
+            bounds
+                .dependencies
+                .insert(name.clone(), vec![constraint(helper.clone())]);
+            // The only path to the color package excludes version 2.
             assert!(unique(&bounds));
+            // An alternative path leaves version 2 available.
+            let any = Bound {
+                base: false,
+                parent: helper.clone(),
+                range: Range::full(),
+                required: scope.clone(),
+            };
+            bounds.dependencies.get_mut(&name).unwrap().push(any);
+            assert!(!unique(&bounds));
+            bounds.direct.insert(helper, scope.clone());
+            assert!(unique(&bounds));
+
+            bounds.early.insert(name.clone(), scope.clone());
+            assert!(!unique(&bounds));
+            bounds.dependencies.get_mut(&name).unwrap()[0] = constraint(project.clone());
+            assert!(unique(&bounds));
+            bounds.proxies.insert(name, scope.clone());
+            assert!(!unique(&bounds));
         });
     }
     #[test]

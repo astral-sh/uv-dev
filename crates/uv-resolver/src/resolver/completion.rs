@@ -6,7 +6,7 @@
 //! and agreement with all applicable requirements.
 //!
 //! Check that each choice would win in preference order under constraints
-//! from the local project. Uncertain forks stay with the ordinary solver.
+//! applied before its first decision. Uncertain forks stay with the ordinary solver.
 //!
 //! Reachability can include impossible paths. For example, two edges
 //! active on disjoint parts of one initial fork can both carry that fork.
@@ -566,7 +566,7 @@ struct Solution {
 
 struct Layout {
     sections: indexmap::IndexSet<Section>,
-    bounds: rank::RootBounds,
+    bounds: rank::Bounds,
     walk: Worklist<Section>,
     edges: FxHashMap<ResolutionDependencyEdge, CellSet>,
 }
@@ -619,7 +619,7 @@ impl Completion<'_> {
         );
         let mut layout = Layout {
             sections: indexmap::IndexSet::new(),
-            bounds: rank::RootBounds::default(),
+            bounds: rank::Bounds::new(preferences),
             walk: Worklist::new(),
             edges: FxHashMap::default(),
         };
@@ -711,12 +711,9 @@ impl Completion<'_> {
                     }
                     continue;
                 }
-                if name == &root.0 && !specifier.is_empty() {
-                    let required = left.without(regions.touches(marker.negate()));
-                    layout
-                        .bounds
-                        .insert(requirement.name.clone(), range.clone(), required);
-                }
+                layout
+                    .bounds
+                    .insert(&root.0, &section, requirement, &range, &left);
                 let mut choose = |version: &Version, area: &CellSet| {
                     let child = (requirement.name.clone(), version.clone());
                     for kind in features(requirement) {
