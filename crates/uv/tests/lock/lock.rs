@@ -17162,6 +17162,58 @@ fn targeted_upgrade_respects_excluded_recursive_extra() -> Result<()> {
     Ok(())
 }
 
+/// Lowering the h11 cutoff removes the preferred h11 release. The newest
+/// httpcore release is still available, but no remaining h11 satisfies it.
+#[cfg(feature = "test-universal")]
+#[test]
+fn targeted_upgrade_with_a_cutoff_conflict() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2025-01-29T00:00:00Z");
+    let project = THREE_CONFLICT_SETS
+        .replace(r#"["six>=1.16"]"#, r#"["six>=1.16", "httpcore"]"#)
+        .replace(
+            "[tool.uv]",
+            indoc! {r#"
+            [tool.uv]
+            exclude-newer-package.httpcore = "2025-05-01T00:00:00Z"
+            exclude-newer-package.certifi = "2025-05-01T00:00:00Z"
+        "#},
+        );
+    let seed = project.replace("six>=", "six==").replace(
+        "[tool.uv]",
+        "[tool.uv]\nexclude-newer-package.h11 = \"2025-05-01T00:00:00Z\"",
+    );
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&seed)?;
+    context.lock().assert().success();
+
+    pyproject.write_str(&project)?;
+    context
+        .lock()
+        .args(["--upgrade-package", "six"])
+        .env("RUST_LOG", "uv_resolver::resolver::completion=debug")
+        .assert()
+        .success()
+        .stderr(predicates::str::contains(
+            "Verified version ceiling name=h11 version=0.14.0 prior=0.16.0",
+        ))
+        .stderr(predicates::str::contains(
+            "Verified version ceiling name=httpcore version=1.0.8 prior=1.0.9",
+        ))
+        .stderr(predicates::str::contains("accepted=true"));
+    context.lock().args(["--check"]).assert().success();
+    uv_snapshot!(context.filters(), context.export().args([
+        "--frozen", "--no-header", "--no-annotate", "--no-hashes"
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    certifi==2025.4.26
+    h11==0.14.0
+    httpcore==1.0.8
+    six==1.17.0
+    ");
+    Ok(())
+}
+
 /// A targeted upgrade can resolve many environments in one traversal. Check
 /// installation markers within each side of a conflict and ensure that new
 /// incompatibilities across independent conflict sets are still reported.

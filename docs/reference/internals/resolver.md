@@ -129,7 +129,19 @@ requirements must agree on one release. Its selected files must be usable throug
 
 When recording resolution inputs, uv resolves each fork individually so it can record exactly
 which declarations contributed to the lock. It also uses individual solves when storing the
-masks for one package’s marked releases would cost more than one word per fork.
+masks for one package’s marked releases or for comparing preferences would cost more than one word
+per fork.
+
+A cutoff can make a locked release unavailable. When a completed fork had to lower a package’s
+only lock preference, uv checks whether any newer release could still work in another fork. For
+example, every newer release might be past the cutoff or unconditionally require a child version
+that no longer exists on PyPI within the cutoff. With those alternatives ruled out, uv can propose
+the older version for the remaining forks.
+
+For that dependency check, each newer release must have a single universal wheel. Its metadata
+must match the chosen release apart from the range on that child. uv consults only data already
+requested in ordinary resolution and charges the version checks against the same budget as fork
+checks.
 
 For a competing locked version to win, some requirement that introduces the package must allow
 that version. Requirements from packages decided earlier can also rule it out. For example, all

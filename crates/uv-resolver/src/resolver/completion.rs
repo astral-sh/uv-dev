@@ -14,6 +14,7 @@
 
 mod boundaries;
 mod hints;
+mod maxima;
 use uv_distribution_types::RequiresPython;
 mod rank;
 use boundaries::Boundaries;
@@ -276,6 +277,7 @@ pub(super) struct Completion<'index> {
     selected: FxHashMap<Release, Selected>,
     tiers: Vec<Window>,
     hints: Hints,
+    maxima: maxima::Maxima,
     checks: ConflictChecks,
     boundaries: Boundaries<'index>,
     failures: u8,
@@ -363,6 +365,7 @@ impl<'index> Completion<'index> {
             root: (root.clone(), source.to_verbatim_parsed_url()?),
             tiers,
             hints,
+            maxima: maxima::Maxima::default(),
             checks,
             boundaries,
             failures: 0,
@@ -380,6 +383,7 @@ impl<'index> Completion<'index> {
     /// Remember relevant metadata only after ordinary search has consumed it.
     pub(super) fn observe(
         &mut self,
+        state: &ResolverState<impl InstalledPackagesProvider>,
         resolution: &Resolution,
         pins: &FilePins<'index>,
     ) -> Option<()> {
@@ -409,6 +413,16 @@ impl<'index> Completion<'index> {
             let metadata = selected.metadata()?;
             if metadata.name != key.0 || metadata.version != key.1 {
                 return None;
+            }
+            if let Some(hint) = self.hints.only_version_mut(&metadata.name)
+                && metadata.version < *hint
+                && self
+                    .maxima
+                    .prove(state, pins, metadata, &mut self.remaining)
+                    .is_some()
+            {
+                debug!(name = %metadata.name, version = %metadata.version, prior = %hint, "Verified version ceiling");
+                hint.clone_from(&metadata.version);
             }
             self.pins.copy_from(pins, key.clone())?;
 
@@ -807,6 +821,7 @@ impl Completion<'_> {
             regions,
             &root.0,
             &assignments,
+            &self.maxima,
             preferences,
             self.cells[window].iter().map(|(env, _)| env),
         )?;

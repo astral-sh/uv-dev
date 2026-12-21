@@ -11,6 +11,13 @@ use super::{
 pub(super) struct Hints(FxHashMap<PackageName, Vec<(Version, CellSet)>>);
 
 impl Hints {
+    pub(super) fn only_version_mut(&mut self, name: &PackageName) -> Option<&mut Version> {
+        let [(version, _)] = self.0.get_mut(name)?.as_mut_slice() else {
+            return None;
+        };
+        Some(version)
+    }
+
     pub(super) fn new<I: InstalledPackagesProvider>(
         cells: &[Cell],
         state: &ResolverState<I>,

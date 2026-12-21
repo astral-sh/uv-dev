@@ -131,6 +131,7 @@ impl Bounds {
         regions: &Regions<'id>,
         root: &super::PackageName,
         assignments: &Assignments,
+        maxima: &super::maxima::Maxima,
         prefs: &Preferences,
         cells: impl Iterator<Item = &'env super::ResolverEnvironment>,
     ) -> Option<CellSet> {
@@ -219,6 +220,9 @@ impl Bounds {
                     }
                 }
                 for (&other, matching) in &possible {
+                    if maxima.excludes(name, other) {
+                        continue;
+                    }
                     let mut remaining = match other.cmp(chosen) {
                         std::cmp::Ordering::Equal => continue,
                         std::cmp::Ordering::Less => unmatched.intersect(matching),
@@ -286,7 +290,14 @@ mod tests {
             let mut bounds = Bounds::new(&prefs);
             let unique = |bounds: &Bounds| {
                 bounds
-                    .compare(&regions, &project, &plan, &prefs, std::iter::once(&env))
+                    .compare(
+                        &regions,
+                        &project,
+                        &plan,
+                        &super::super::maxima::Maxima::default(),
+                        &prefs,
+                        std::iter::once(&env),
+                    )
                     .unwrap()
                     .empty()
             };
