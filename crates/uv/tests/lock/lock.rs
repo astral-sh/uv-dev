@@ -52621,3 +52621,79 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
 
     Ok(())
 }
+
+/// Forking on divider makes the same book wheel appear in three solutions.
+/// Its text extra requires paper everywhere. Its cover extra chooses a
+/// different ink on Windows, including when we already read the wheel in another fork.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_extra_dependencies_in_sibling_platform_forks() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    for (name, versions) in [("divider", 1..=3), ("paper", 1..=1), ("ink", 1..=2)] {
+        for version in versions {
+            let (filename, wheel) =
+                WheelBuilder::new(&name.parse()?, &version.to_string().parse()?).build();
+            wheels.child(filename).write_binary(&wheel)?;
+        }
+    }
+    let extras = std::collections::BTreeMap::from([
+        ("text".parse()?, vec!["paper".parse()?]),
+        (
+            "cover".parse()?,
+            vec![
+                "ink==1; sys_platform == 'win32'".parse()?,
+                "ink==2; sys_platform != 'win32'".parse()?,
+            ],
+        ),
+    ]);
+    let (filename, wheel) = WheelBuilder::new(&"book".parse()?, &"1".parse()?)
+        .extras(&extras)
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "shelf"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "book[text,cover]",
+            "divider==1; sys_platform == 'win32'",
+            "divider==2; sys_platform == 'linux'",
+            "divider==3; sys_platform != 'linux' and sys_platform != 'win32'",
+        ]
+
+        [tool.uv]
+        no-index = true
+        find-links = ["wheels"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    ");
+
+    uv_snapshot!(
+        context.filters(),
+        context.export().args([
+            "--frozen", "--no-header", "--no-annotate", "--no-hashes",
+        ]),
+        @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    book==1
+    divider==1 ; sys_platform == 'win32'
+    divider==2 ; sys_platform == 'linux'
+    divider==3 ; sys_platform != 'linux' and sys_platform != 'win32'
+    ink==1 ; sys_platform == 'win32'
+    ink==2 ; sys_platform != 'win32'
+    paper==1
+    "
+    );
+    Ok(())
+}

@@ -108,6 +108,7 @@ mod fork_map;
 mod index;
 mod indexes;
 mod package_source;
+mod plans;
 mod provider;
 mod reporter;
 mod requests;
@@ -442,7 +443,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        let mut plans = plans::Plans::default();
         'FORK: while let Some(fork) = forked_states.pop() {
+            if !forked_states.is_empty() {
+                plans.enable();
+            }
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
                 let requires_python = state.python_requirement.target();
@@ -740,6 +745,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                 // Retrieve that package dependencies.
                 let forked_deps = self.get_dependencies_forking(
+                    &mut plans,
                     next_id,
                     next_package,
                     &version,
@@ -1996,6 +2002,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     /// Given a candidate package and version, return its dependencies.
     fn get_dependencies_forking(
         &self,
+        plans: &mut plans::Plans,
         id: Id<PubGrubPackage>,
         package: &PubGrubPackage,
         version: &Version,
@@ -2004,8 +2011,16 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         python_requirement: &PythonRequirement,
         pubgrub: &State<UvDependencyProvider>,
     ) -> Result<ForkedDependencies, ResolveError> {
-        let dependencies =
-            self.get_dependencies(id, package, version, pins, env, python_requirement, pubgrub)?;
+        let dependencies = self.get_dependencies(
+            plans,
+            id,
+            package,
+            version,
+            pins,
+            env,
+            python_requirement,
+            pubgrub,
+        )?;
         if env.marker_environment().is_some() {
             Ok(ForkedDependencies::from_dependencies_platform_specific(
                 dependencies,
@@ -2024,6 +2039,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     #[instrument(skip_all, fields(%package, %version))]
     fn get_dependencies(
         &self,
+        plans: &mut plans::Plans,
         id: Id<PubGrubPackage>,
         package: &PubGrubPackage,
         version: &Version,
@@ -2037,8 +2053,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 let expander = RequirementExpander::new(
                     &self.constraints,
                     &self.modifiers,
-                    env,
-                    python_requirement,
+                    plans::Applicability::new(env, python_requirement),
                 );
                 let requirements = expander.expand(&self.requirements, RequirementContext::Root);
 
@@ -2110,6 +2125,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 };
 
                 return Ok(self.dependencies_from_metadata(
+                    plans,
+                    &response,
                     package,
                     name,
                     version,
@@ -2204,6 +2221,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     /// Expand the selected distribution's metadata for the requested package, extra, or group.
     fn dependencies_from_metadata(
         &self,
+        plans: &mut plans::Plans,
+        response: &Arc<MetadataResponse>,
         package: &PubGrubPackage,
         name: &PackageName,
         version: &Version,
@@ -2222,7 +2241,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         }
 
         // Identify any system dependencies based on the index URL.
-        let system_dependencies = self
+        let system = self
             .options
             .torch_backend
             .as_ref()
@@ -2230,52 +2249,62 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             .filter(|torch_backend| torch_backend.has_system_dependency(name))
             .and(index)
             .map(IndexUrl::url)
-            .and_then(SystemDependency::from_index)
-            .into_iter()
-            .inspect(|system_dependency| {
-                debug!(
-                    "Adding system dependency `{}` for `{package}@{version}`",
-                    system_dependency
-                );
-            })
-            .map(PubGrubDependency::from);
+            .and_then(SystemDependency::from_index);
+        let cacheable = system.is_none();
+        let build = |applicability: plans::Applicability<'_>| {
+            let system_dependencies = system
+                .into_iter()
+                .inspect(|system_dependency| {
+                    debug!(
+                        "Adding system dependency `{}` for `{package}@{version}`",
+                        system_dependency
+                    );
+                })
+                .map(PubGrubDependency::from);
 
-        let (requirements, context) = match kind {
-            PackageNodeKind::Group(group) => (
-                metadata
-                    .dependency_groups
-                    .get(group)
-                    .map_or(&[][..], AsRef::as_ref),
-                RequirementContext::Group { name, version },
-            ),
-            PackageNodeKind::Extra(extra) => (
-                metadata.requires_dist.as_ref(),
-                RequirementContext::Extra {
-                    name,
-                    version,
-                    extra,
-                },
-            ),
-            PackageNodeKind::Base => (
-                metadata.requires_dist.as_ref(),
-                RequirementContext::Package { name, version },
-            ),
+            let (requirements, context) = match kind {
+                PackageNodeKind::Group(group) => (
+                    metadata
+                        .dependency_groups
+                        .get(group)
+                        .map_or(&[][..], AsRef::as_ref),
+                    RequirementContext::Group { name, version },
+                ),
+                PackageNodeKind::Extra(extra) => (
+                    metadata.requires_dist.as_ref(),
+                    RequirementContext::Extra {
+                        name,
+                        version,
+                        extra,
+                    },
+                ),
+                PackageNodeKind::Base => (
+                    metadata.requires_dist.as_ref(),
+                    RequirementContext::Package { name, version },
+                ),
+            };
+            let expander =
+                RequirementExpander::new(&self.constraints, &self.modifiers, applicability);
+            let requirements = expander.expand(requirements, context);
+
+            let dependencies = PubGrubDependency::from_requirements(
+                &self.conflicts,
+                requirements,
+                kind.group(),
+                Some(package),
+            )
+            .map(|mut dependencies| {
+                dependencies.extend(system_dependencies);
+                dependencies
+            });
+            Dependencies::from_requirements(dependencies)
         };
-        let expander =
-            RequirementExpander::new(&self.constraints, &self.modifiers, env, python_requirement);
-        let requirements = expander.expand(requirements, context);
-
-        let dependencies = PubGrubDependency::from_requirements(
-            &self.conflicts,
-            requirements,
-            kind.group(),
-            Some(package),
-        )
-        .map(|mut dependencies| {
-            dependencies.extend(system_dependencies);
-            dependencies
-        });
-        Dependencies::from_requirements(dependencies)
+        let applicability = plans::Applicability::new(env, python_requirement);
+        if cacheable {
+            plans.expand(applicability, response, package, version, build)
+        } else {
+            build(applicability)
+        }
     }
 
     fn record_unavailable_metadata(
