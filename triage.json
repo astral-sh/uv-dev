@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 21327,
+        "title": "Deduplicate all files in the wheel cache",
+        "url": "https://github.com/astral-sh/uv/pull/21327",
+        "state": "merged",
+        "reason": "Introduced the shared `files-v0` store, archive hardlinks, and the prune sweep that deletes file objects only when their link count drops to one."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23819,
+        "title": "Stabilize the content-addressed cache",
+        "url": "https://github.com/astral-sh/uv/pull/23819",
+        "state": "merged",
+        "reason": "Made content-addressed caching the default in 0.14.0, exposing the existing file-store cleanup rule to default hardlink installs on Windows."
+      },
+      {
+        "kind": "pull_request",
+        "number": 5391,
+        "title": "Add `--ci` mode to `uv cache prune`",
+        "url": "https://github.com/astral-sh/uv/pull/5391",
+        "state": "merged",
+        "reason": "Established that CI pruning removes pre-built wheels and retains locally built wheels to keep persisted caches small."
+      },
+      {
+        "kind": "issue",
+        "number": 5282,
+        "title": "Add `--extracted` flag to `uv cache prune` to remove unzipped wheels",
+        "url": "https://github.com/astral-sh/uv/issues/5282",
+        "state": "closed",
+        "reason": "The original request to strip extracted wheel files before uploading a CI cache led to astral-sh/uv#5391. It predates `files-v0` and the hardlink retention regression."
+      }
+    ],
+    "search_scope": "Searched open and closed uv issues and open, closed, and merged PRs for `uv cache prune --ci`, pre-built wheels, `setup-uv`, the reported removal output, `files-v0`, and `prune_archive_files`. Broader searches covered unpacked wheel retention, CI cache size, link counts, and content-addressed caching without NumPy or Windows qualifiers. PR keyword searches returned no matches, so I checked recent PR listings, release notes, cache commit history, and references in maintainer comments. No existing tracker or fix for this regression surfaced. astral-sh/uv#16008 requests link-based eviction for plain prune after environments are deleted. astral-sh/uv#18779 and astral-sh/uv#20925 concern reclaimed-space reporting. astral-sh/uv#24191 concerns installation failure at the NTFS hardlink limit."
+  },
+  "type": "bug",
+  "type_reason": "This is a 0.14.0 regression in documented CI pruning. Content-addressed caching became the default in that release, and the release source shows that surviving environment hardlinks prevent downloaded wheel files from being removed from `files-v0`. The reported Windows measurements were not independently reproduced.",
+  "summary": "astral-sh/uv#21327 introduced the file-store cleanup rule, astral-sh/uv#23819 made the cache layout the default in 0.14.0, and astral-sh/uv#5391 implemented the CI pruning behavior requested in astral-sh/uv#5282.",
+  "draft_response": "You’ve hit a regression in uv 0.14.0. `uv cache prune --ci` removes the downloaded wheel’s archive, then keeps its shared files in `files-v0` when your `.venv` still hardlinks them. Windows uses hardlink installs by default. For now, set `UV_LINK_MODE=copy` before installing into a fresh environment in the Windows job. Your PowerShell example gives us a regression test that can check both that the cached files are removed and that NumPy still imports from the existing environment."
+}
