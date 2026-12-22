@@ -44,11 +44,22 @@ With uv 0.14.0 in hardlink mode, the prune removed the wheel entry and its unpac
 
 The Windows default is hardlink. The Linux default requests clone, but the default-mode run on ext4 produced hardlinks, as confirmed by shared inodes. The reporter's small cache on GitHub's Ubuntu runners remains unverified. [Default link modes](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-fs/src/link.rs#L39-L50)
 
-`crates/uv/tests/build/cache_prune.rs::prune_unzipped` checks that a source-built wheel can be reinstalled offline after CI prune and a pre-built wheel requires another download. It clears the environment after pruning and does not assert that `files-v0` is empty. `crates/uv/tests/build/cache.rs::binary_payloads_use_archive_file_store` checks that a manually created external hardlink survives package-specific cache clean and that plain prune removes the object after that link is removed. Neither test checks the remaining `files-v0` entries after `--ci` with a hardlinked install still in place. [CI prune test](https://github.com/astral-sh/uv/blob/43f00e4/crates/uv/tests/build/cache_prune.rs#L345) · [External hardlink test](https://github.com/astral-sh/uv/blob/43f00e4/crates/uv/tests/build/cache.rs#L1059)
+The original `crates/uv/tests/build/cache_prune.rs::prune_unzipped` covered offline reinstall after CI pruning. It checked whether the wheel was still available for install, so hardlinked payloads could remain in `files-v0` undetected. The neighboring `crates/uv/tests/build/cache.rs::binary_payloads_use_archive_file_store` covers external hardlinks during package-specific cache clean and plain prune. [CI prune test](https://github.com/astral-sh/uv/blob/43f00e4/crates/uv/tests/build/cache_prune.rs#L345) · [External hardlink test](https://github.com/astral-sh/uv/blob/43f00e4/crates/uv/tests/build/cache.rs#L1059)
+
+## Fix
+
+`CacheCleanup::prune` now removes the `files-v0` bucket during CI pruning. That bucket deduplicates files in unpacked wheels. Removing its paths leaves the environment's hardlinks intact. The compressed `.whl` files built from source remain in the source-distribution bucket.
+
+The parent `prune_ci_hardlinked_wheel` test passed with its original assertion that a pre-built wheel payload remained in the file store. It now verifies that the file is hardlinked before pruning, is absent from the cache afterward, and is still readable in the installed environment. The existing `prune_unzipped` test now also checks an unpacked payload from an `idna` wheel built from source. The file-store entry shared with the environment must disappear, the built wheel must reinstall offline, and the pre-built `iniconfig` wheel still requires a download. Both updated tests failed at the retained file-store entry before the production change and passed afterward.
+
+Six focused Linux debug-profile integration tests passed, including the two updated regressions, the empty CI cache check, plain prune's hardlink accounting, package-specific clean, and archive reuse. The existing `uv-cache` test for CI pruning with wheel symlinks also passed. A separate run of the patched debug binary with CPython 3.13.15 and the pre-built NumPy 2.5.5 wheel reduced the file store from 585 objects to zero. NumPy still imported and calculated an array sum in the original environment. Windows x86-64 cross-target Clippy passed for `uv-cache` with the Clang backend using Clang’s intrinsic headers. `cargo fmt --all --check` and `git diff --check` passed.
 
 ## Related
 
+- astral-sh/uv-dev#3803 added the parent regression test for the retained pre-built payload.
 - astral-sh/uv#21327 introduced `files-v0`, archive hardlinks, and the file-store sweep based on link count.
 - astral-sh/uv#23819 made content-addressed caching the default in uv 0.14.0.
 - astral-sh/uv#5391 implemented CI pruning after the request in astral-sh/uv#5282 to remove unpacked wheel files before uploading a CI cache.
 - astral-sh/uv#16008 requests link-based eviction for plain prune after environments are deleted. astral-sh/uv#18779 and astral-sh/uv#20925 concern reclaimed-space reporting. astral-sh/uv#24191 concerns an installation failure at the NTFS hardlink limit.
+
+Pull request: https://github.com/astral-sh/uv-dev/pull/3804

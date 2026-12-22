@@ -1,0 +1,12 @@
+{
+  "outcome": "fixed",
+  "summary": "`uv cache prune --ci` retained unpacked wheel files when an installed environment still hardlinked them. CI pruning now removes the `files-v0` entries while preserving the installed files. The updated regression tests verify that installed payloads remain readable and that wheels built from source still reinstall offline.",
+  "validation": [
+    "Six focused Linux debug integration tests passed, including both updated regressions.",
+    "The Linux NumPy reproduction removed all 585 cached payload files, and NumPy still imported and ran.",
+    "The CI prune symlink safety test passed.",
+    "Windows x86-64 cross-target Clippy passed for `uv-cache` using Clang's intrinsic headers.",
+    "`cargo fmt --all --check` and `git diff --check` passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3804"
+}
