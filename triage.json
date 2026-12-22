@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 8253,
+        "title": "Explicit index not respected for transitive dependency",
+        "url": "https://github.com/astral-sh/uv/issues/8253",
+        "state": "open",
+        "reason": "Canonical tracker for applying explicit index pins to transitive dependencies. A maintainer confirmed that declaring the package as a direct dependency activates its source pin."
+      },
+      {
+        "kind": "issue",
+        "number": 17022,
+        "title": "ERROR: pytorch-triton-xpu was not found in the package registry",
+        "url": "https://github.com/astral-sh/uv/issues/17022",
+        "state": "closed",
+        "reason": "The same PyTorch XPU index setup required the same direct-dependency workaround under the older `pytorch-triton-xpu` name. Torch 2.9.1 reported the package missing, while Torch 2.16 reports that the available versions fall outside its required range."
+      },
+      {
+        "kind": "pull_request",
+        "number": 19095,
+        "title": "Update PyTorch documentation for PyTorch 2.11",
+        "url": "https://github.com/astral-sh/uv/pull/19095",
+        "state": "merged",
+        "reason": "Updated the Intel GPU example to use `triton-xpu` in both `project.dependencies` and `tool.uv.sources`. That documented setup shipped before uv 0.14.0."
+      },
+      {
+        "kind": "issue",
+        "number": 9409,
+        "title": "Installing torch+xpu on Windows",
+        "url": "https://github.com/astral-sh/uv/issues/9409",
+        "state": "closed",
+        "reason": "A maintainer confirmed the same explicit-index limitation and direct-dependency workaround. The older Torch build required Triton only for Linux, so a Windows-only lock also worked in that case."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs for `triton-xpu`, `pytorch-triton-xpu`, the reported Torch and Triton versions, and the no-solution diagnostic. Searched separately for older-version selection, explicit index pins, indirect dependencies, and `tool.uv.sources`. Followed maintainer comments and duplicate links to astral-sh/uv#8253 and checked merged index and PyTorch changes against the uv 0.14.0 guide. Ruled out astral-sh/uv#10046, which handles missing platform wheels, and astral-sh/uv#10693, which concerns inconsistent CUDA wheel metadata."
+  },
+  "type": "duplicate",
+  "type_reason": "The failed resolution and successful direct add match the explicit-index behavior tracked in astral-sh/uv#8253. The uv 0.14.0 guide already documents declaring `triton-xpu` directly for this setup, and maintainer comments confirm the behavior predates this release.",
+  "summary": "astral-sh/uv#8253 tracks explicit index pins for transitive dependencies. Earlier XPU reports confirm the direct-dependency workaround, and the PyTorch guide documents it under the current `triton-xpu` name.",
+  "draft_response": "With `explicit = true`, uv uses the PyTorch XPU index for packages pinned to it. A `[tool.uv.sources]` entry takes effect when the project declares the package as a dependency. In your example, `triton-xpu` is only a dependency of `torch`, so uv skips that index for it.\n\nKeep the existing source entry and run `uv add \"torch>=2.16\" triton-xpu` to declare Triton directly and keep your Torch version requirement. The PyTorch guide’s Intel GPU example uses this setup. Support for applying source pins to transitive dependencies is tracked in astral-sh/uv#8253."
+}
