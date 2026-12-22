@@ -93,21 +93,6 @@ impl Libc {
         }
     }
 
-    /// Detect the native Linux platform for interpreters that omit the libc version.
-    pub fn linux_os() -> Result<uv_platform_tags::Os, LibcDetectionError> {
-        let component = |value| u16::try_from(value).map_err(|_| LibcDetectionError::NoLibcFound);
-        Ok(match detect_linux_libc()? {
-            LibcVersion::Manylinux { major, minor } => uv_platform_tags::Os::Manylinux {
-                major: component(major)?,
-                minor: component(minor)?,
-            },
-            LibcVersion::Musllinux { major, minor } => uv_platform_tags::Os::Musllinux {
-                major: component(major)?,
-                minor: component(minor)?,
-            },
-        })
-    }
-
     pub fn is_musl(&self) -> bool {
         matches!(
             self,

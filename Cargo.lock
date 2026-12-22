@@ -7529,7 +7529,6 @@ dependencies = [
  "indoc",
  "owo-colors",
  "rmp-serde",
- "rustix",
  "same-file",
  "serde",
  "serde_json",

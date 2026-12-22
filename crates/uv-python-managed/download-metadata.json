@@ -119950,56 +119950,5 @@
     "sha256": "9ef3885c8a498a70de53bc71409f3e60f36e9ce5d3d745b173fedcca1f4abd12",
     "variant": null,
     "build": "22.3.1"
-  },
-  "imre-3.14.0-darwin-aarch64-none": {
-    "name": "imre",
-    "arch": {
-      "family": "aarch64",
-      "variant": null
-    },
-    "os": "darwin",
-    "libc": "none",
-    "major": 3,
-    "minor": 14,
-    "patch": 0,
-    "prerelease": "",
-    "url": "https://github.com/astral-experiments/imre/releases/download/0.2.1/imre-aarch64-apple-darwin.tar.gz",
-    "sha256": "798aec1bbe2bb9fe15adc511c77b2e9e4b993b9c8aef9da4ace31a6dd3b784b6",
-    "variant": null,
-    "build": "0.2.1"
-  },
-  "imre-3.14.0-linux-aarch64-gnu": {
-    "name": "imre",
-    "arch": {
-      "family": "aarch64",
-      "variant": null
-    },
-    "os": "linux",
-    "libc": "gnu",
-    "major": 3,
-    "minor": 14,
-    "patch": 0,
-    "prerelease": "",
-    "url": "https://github.com/astral-experiments/imre/releases/download/0.2.1/imre-aarch64-unknown-linux-gnu.tar.gz",
-    "sha256": "aeca45cef70d71b4390a4999a084bf21a6d6461810403387d80bc9b8a0286a13",
-    "variant": null,
-    "build": "0.2.1"
-  },
-  "imre-3.14.0-linux-x86_64-gnu": {
-    "name": "imre",
-    "arch": {
-      "family": "x86_64",
-      "variant": null
-    },
-    "os": "linux",
-    "libc": "gnu",
-    "major": 3,
-    "minor": 14,
-    "patch": 0,
-    "prerelease": "",
-    "url": "https://github.com/astral-experiments/imre/releases/download/0.2.1/imre-x86_64-unknown-linux-gnu.tar.gz",
-    "sha256": "bde565dacec5e25876dbbeb3a0c6fb957e2f471082a72b4a961d121423916d2b",
-    "variant": null,
-    "build": "0.2.1"
   }
 }

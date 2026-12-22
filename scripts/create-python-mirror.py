@@ -38,7 +38,6 @@ PREFIXES = [
     "https://github.com/astral-sh/python-build-standalone/releases/download/",
     "https://downloads.python.org/pypy/",
     "https://github.com/oracle/graalpython/releases/download/",
-    "https://github.com/astral-experiments/imre/releases/download/",
     "https://github.com/pyodide/pyodide/releases/download/",
 ]
 

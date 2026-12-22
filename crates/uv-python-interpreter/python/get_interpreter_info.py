@@ -35,33 +35,34 @@ if sys.version_info[0] < 3:
     )
     sys.exit(0)
 
-if hasattr(sys, "implementation"):
+
+def get_implementation():
+    if not hasattr(sys, "implementation"):
+        return "", "0"
+
     implementation_name = sys.implementation.name
-    if implementation_name == "graalpy":
+    if sys.implementation.name == "graalpy":
         # GraalPy reports the CPython version as sys.implementation.version,
         # so we need to discover the GraalPy version from the cache_tag
         import re
 
-        implementation_version = re.sub(
+        return implementation_name, re.sub(
             r"graalpy(\d)(\d+)(?:dev[\da-f]+)?-\d+",
             r"\1.\2",
             sys.implementation.cache_tag,
         )
-    elif implementation_name == "pyston":
+    if sys.implementation.name == "pyston":
         # Pyston reports the CPython version as sys.implementation.version,
         # so we need to discover the Pyston version from the cache_tag
         import re
 
-        implementation_version = re.sub(
+        return implementation_name, re.sub(
             r"pyston-(\d)(\d+)",
             r"\1.\2",
             sys.implementation.cache_tag,
         )
-    else:
-        implementation_version = format_full_version(sys.implementation.version)
-else:
-    implementation_version = "0"
-    implementation_name = ""
+    return implementation_name, format_full_version(sys.implementation.version)
+
 
 python_full_version = platform.python_version()
 # For local builds of Python, at time of writing, the version numbers end with
@@ -904,21 +905,7 @@ def _query_cpuid_leaf(probe, leaf, subleaf):
     return {"leaf": leaf, "subleaf": subleaf, "registers": list(registers)}
 
 
-def main() -> None:
-    markers = {
-        "implementation_name": implementation_name,
-        "implementation_version": implementation_version,
-        "os_name": os_name,
-        "platform_machine": platform.machine(),
-        "platform_python_implementation": platform.python_implementation(),
-        "platform_release": platform.release(),
-        "platform_system": platform.system(),
-        "platform_version": platform.version(),
-        "python_full_version": python_full_version,
-        "python_version": ".".join(platform.python_version_tuple()[:2]),
-        "sys_platform": sys.platform,
-    }
-
+def _get_platform_info():
     os, architecture, file_inputs = get_operating_system_and_architecture()
 
     manylinux_compatible = False
@@ -943,6 +930,10 @@ def main() -> None:
         # Rust applies the preview policy to unexpected failures.
         cpu_info = {"error": f"{type(error).__name__}: {error}"}
 
+    return os, architecture, file_inputs, manylinux_compatible, cpu_info
+
+
+def _get_schemes():
     # By default, pip uses sysconfig on Python 3.10+.
     # But Python distributors can override this decision by setting:
     #     sysconfig._PIP_USE_SYSCONFIG = True / False
@@ -984,6 +975,56 @@ def main() -> None:
             )
             sys.exit(0)
 
+    return get_scheme(use_sysconfig_scheme), get_virtualenv()
+
+
+def main() -> None:
+    implementation_name, implementation_version = get_implementation()
+    markers = {
+        "implementation_name": implementation_name,
+        "implementation_version": implementation_version,
+        "os_name": os_name,
+        "platform_machine": platform.machine(),
+        "platform_python_implementation": platform.python_implementation(),
+        "platform_release": platform.release(),
+        "platform_system": platform.system(),
+        "platform_version": platform.version(),
+        "python_full_version": python_full_version,
+        "python_version": ".".join(platform.python_version_tuple()[:2]),
+        "sys_platform": sys.platform,
+    }
+
+    if hasattr(sys, "implementation") and sys.implementation.name == "imre":
+        # Imre exposes the host ABI directly and has no ctypes or distutils.
+        architecture = platform.machine()
+        if sys.platform == "darwin":
+            name = "macos"
+            version = platform.mac_ver()[0]
+            error = "broken_mac_ver"
+        else:
+            name = "manylinux"
+            version = platform.libc_ver()[1]
+            error = "libc_not_found"
+        if not version:
+            print(json.dumps({"result": "error", "kind": error}))
+            sys.exit(0)
+        parts = version.split(".")
+        operating_system = {
+            "name": name,
+            "major": int(parts[0]),
+            "minor": int(parts[1]),
+        }
+        file_inputs = []
+        manylinux_compatible = False
+        cpu_info = {"unavailable": "Imre does not support ctypes"}
+        scheme = sysconfig.get_paths()
+        virtualenv = sysconfig.get_paths("venv", vars={"base": "", "platbase": ""})
+    else:
+        operating_system, architecture, file_inputs, manylinux_compatible, cpu_info = (
+            _get_platform_info()
+        )
+        scheme, virtualenv = _get_schemes()
+
     interpreter_info = {
         "result": "success",
         "markers": markers,
@@ -1006,9 +1047,9 @@ def main() -> None:
             sysconfig.get_config_var("prefix") == "/install"
             or bool(sysconfig.get_config_var("PYTHON_BUILD_STANDALONE"))
         ),
-        "scheme": get_scheme(use_sysconfig_scheme),
-        "virtualenv": get_virtualenv(),
-        "os": os,
+        "scheme": scheme,
+        "virtualenv": virtualenv,
+        "os": operating_system,
         "file_inputs": file_inputs,
         "arch": architecture,
         "cpu_info": cpu_info,

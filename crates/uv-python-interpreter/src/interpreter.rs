@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::env::consts::ARCH;
 use std::fmt::{Display, Formatter};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Output};
+use std::process::{Command, ExitStatus};
 use std::sync::OnceLock;
 use std::{env, io};
 
@@ -44,9 +44,6 @@ use which::which;
 
 #[cfg(windows)]
 use windows::Win32::Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_CANT_ACCESS_FILE, WIN32_ERROR};
-
-#[cfg(unix)]
-mod imre;
 
 /// A Python executable and its associated platform markers.
 #[cfg_attr(unix, expect(clippy::struct_excessive_bools))]
@@ -1146,8 +1143,6 @@ pub struct CpuDetectionError(Box<str>);
 #[derive(Debug, Error, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InterpreterInfoError {
-    #[error("Invalid or unsupported Imre build target: {reason}")]
-    InvalidImreTarget { reason: String },
     #[error("Could not detect a glibc or a musl libc (while running on Linux)")]
     LibcNotFound,
     #[error(
@@ -1206,38 +1201,6 @@ struct InterpreterMetadata {
 }
 
 impl InterpreterInfo {
-    fn run_probe(interpreter: &Path, command: &mut Command) -> Result<Output, Error> {
-        command.output().map_err(|err| {
-            match err.kind() {
-                io::ErrorKind::NotFound => return Error::NotFound(interpreter.to_path_buf()),
-                io::ErrorKind::PermissionDenied => {
-                    return Error::PermissionDenied {
-                        path: interpreter.to_path_buf(),
-                        err,
-                    };
-                }
-                _ => {}
-            }
-            #[cfg(windows)]
-            if let Some(APPMODEL_ERROR_NO_PACKAGE | ERROR_CANT_ACCESS_FILE) = err
-                .raw_os_error()
-                .and_then(|code| u32::try_from(code).ok())
-                .map(WIN32_ERROR)
-            {
-                // These error codes are returned if the Python interpreter is a corrupt MSIX
-                // package, which we want to differentiate from a typical spawn failure.
-                return Error::CorruptWindowsPackage {
-                    path: interpreter.to_path_buf(),
-                    err,
-                };
-            }
-            Error::SpawnFailed {
-                path: interpreter.to_path_buf(),
-                err,
-            }
-        })
-    }
-
     /// Query the given Python executable for its interpreter information.
     fn query(
         interpreter: &Path,
@@ -1282,7 +1245,35 @@ impl InterpreterInfo {
         } else {
             None
         };
-        let output = Self::run_probe(interpreter, &mut command)?;
+        let output = command.output().map_err(|err| {
+            match err.kind() {
+                io::ErrorKind::NotFound => return Error::NotFound(interpreter.to_path_buf()),
+                io::ErrorKind::PermissionDenied => {
+                    return Error::PermissionDenied {
+                        path: interpreter.to_path_buf(),
+                        err,
+                    };
+                }
+                _ => {}
+            }
+            #[cfg(windows)]
+            if let Some(APPMODEL_ERROR_NO_PACKAGE | ERROR_CANT_ACCESS_FILE) = err
+                .raw_os_error()
+                .and_then(|code| u32::try_from(code).ok())
+                .map(WIN32_ERROR)
+            {
+                // These error codes are returned if the Python interpreter is a corrupt MSIX
+                // package, which we want to differentiate from a typical spawn failure.
+                return Error::CorruptWindowsPackage {
+                    path: interpreter.to_path_buf(),
+                    err,
+                };
+            }
+            Error::SpawnFailed {
+                path: interpreter.to_path_buf(),
+                err,
+            }
+        })?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -1509,11 +1500,6 @@ impl InterpreterInfo {
             "Querying interpreter executable at `{}`",
             executable.display()
         );
-        #[cfg(unix)]
-        let probe = || match imre::query(&absolute, &canonical, cache)? {
-            Some(wire) => Ok((wire, None)),
-            None => probe(),
-        };
         let (wire, probe_start) = probe()?;
 
         let cacheable = Self::determine_cacheability(

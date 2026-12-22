@@ -8,6 +8,8 @@ use assert_fs::{fixture::FileWriteStr, prelude::PathCreateDir};
 use indoc::indoc;
 
 use uv_platform::{Arch, Os};
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+use uv_python_managed::platform_key_from_env;
 use uv_static::EnvVars;
 
 use uv_test::{uv_snapshot, venv_bin_path};
@@ -1301,6 +1303,37 @@ fn python_find_script_python_not_found() {
 
     hint: A managed Python download is available, but Python downloads are set to 'never'
     ");
+}
+
+/// Run the embedded query against an interpreter that reports the Imre implementation.
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+#[test]
+fn python_find_imre() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.14"])
+        .with_filtered_python_keys()
+        .with_managed_python_dirs();
+    let installation = context
+        .temp_dir
+        .child("managed")
+        .child(format!("imre-3.14.0-{}", platform_key_from_env()?));
+    installation.create_dir_all()?;
+    let imre = installation.child("imre");
+    imre.write_str(indoc! {r#"
+        #!/bin/sh
+        [ "$1 $2 $3" = "-I -B -c" ] || exit 1
+        exec "$TEST_PYTHON" -I -B -c "import sys; sys.implementation.name = 'imre'; sys.executable = sys.argv[1]; $4" "$0"
+    "#})?;
+    fs_err::set_permissions(&imre, std::fs::Permissions::from_mode(0o755))?;
+
+    uv_snapshot!(context.filters(), context.python_find()
+        .env("TEST_PYTHON", context.python_command().get_program())
+        .arg("--managed-python")
+        .arg("imre@3.14"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [TEMP_DIR]/managed/imre-3.14.[X]-[PLATFORM]/imre
+    ");
+    Ok(())
 }
 
 #[cfg(unix)]

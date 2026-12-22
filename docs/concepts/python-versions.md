@@ -441,9 +441,13 @@ Implementation name requests are not case-sensitive.
 See the [Python version request](#requesting-a-version) documentation for more details on the
 supported formats.
 
+[Imre](https://github.com/astral-experiments/imre) compiles a subset of Python ahead of time.
+With a compatible `imre` on your `PATH`, run a script with `uv run --python imre hello.py`.
+Native extensions require wheels built for Imre.
+
 ## Managed Python distributions
 
-uv supports downloading and installing CPython, PyPy, GraalPy, Pyodide, and Imre distributions.
+uv supports downloading and installing CPython, PyPy, GraalPy, and Pyodide distributions.
 
 ### CPython distributions
 
@@ -475,22 +479,6 @@ PyPy distributions are provided by the [PyPy project](https://pypy.org).
 Pyodide distributions are provided by the [Pyodide project](https://github.com/pyodide/pyodide).
 
 Pyodide is a port of CPython for the WebAssembly / Emscripten platform.
-
-### Imre distributions
-
-[Imre](https://github.com/astral-experiments/imre) compiles a subset of Python ahead of time.
-Request it with `imre` or specify the Python language version with `imre@3.14`.
-
-```console
-$ uv python install imre
-$ uv run --python imre hello.py
-```
-
-Imre supports scripts and `-c`. It rejects unsupported Python at compile time. Native extensions
-require wheels built for Imre.
-
-Managed builds are available for Linux on x86-64 and ARM64 with glibc 2.39 or newer, and for
-Apple Silicon macOS with the Xcode Command Line Tools.
 
 ## Transparent x86_64 emulation on aarch64
 

@@ -4,14 +4,14 @@ use serde::{Deserialize, Serialize};
 pub enum PointerSize {
     /// 32-bit architecture.
     #[serde(rename = "32")]
-    Bits32,
+    _32,
     /// 64-bit architecture.
     #[serde(rename = "64")]
-    Bits64,
+    _64,
 }
 
 impl PointerSize {
     pub const fn is_64(self) -> bool {
-        matches!(self, Self::Bits64)
+        matches!(self, Self::_64)
     }
 }
