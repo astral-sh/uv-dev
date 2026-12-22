@@ -444,7 +444,35 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             &self.git,
         );
 
+        // With `lowest-direct`, a transitive dependency in this fork could be a direct
+        // dependency in the next, where we'd prefer the lowest version.
+        let share_preferences = matches!(
+            self.options.resolution_mode,
+            ResolutionMode::Lowest | ResolutionMode::Highest
+        );
+
+        // At most one solution is retained, for the very next fork.
+        let adjacent = |a: &PendingFork<'_>, b: &PendingFork<'_>| {
+            matches!(a.action, ForkAction::Initial)
+                && matches!(b.action, ForkAction::Initial)
+                && a.state.env == b.state.env
+                && a.state.python_requirement == b.state.python_requirement
+        };
+        let allow_reuse = share_preferences
+            && self.tags.is_none()
+            && forked_states
+                .windows(2)
+                .any(|pair| adjacent(&pair[0], &pair[1]))
+            && self.urls.has_unique_directories();
+        let mut reuse_next = None;
+        let mut reused = 0usize;
         'FORK: while let Some(fork) = forked_states.pop() {
+            let repeat = allow_reuse
+                && forked_states
+                    .last()
+                    .is_some_and(|next| adjacent(&fork, next));
+            let reuse_after = reuse_next.take();
+            let mut source_visits = 0usize;
             let mut directories = SelectedDirectories::default();
             let mut state = self.materialize_fork(fork, incompatibility_arena, requests)?;
             if let Some(split) = state.env.end_user_fork_display() {
@@ -453,6 +481,23 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             }
             let start = Instant::now();
             loop {
+                // Registry metadata for this solution is already in memory.
+                // Directory sources can change between visits. Run the solver in
+                // its original order through the last such visit, including any
+                // sources of abandoned candidates, before skipping the suffix.
+                if reuse_after == Some(source_visits) && self.unavailable_packages.pin().is_empty()
+                {
+                    if repeat {
+                        reuse_next = reuse_after;
+                    }
+                    resolutions.repeat_last_fork();
+                    reused += 1;
+                    incompatibility_arena = state.pubgrub.take_incompatibility_arena();
+                    if let Some(next) = forked_states.last() {
+                        incompatibility_arena.rewind_to(&next.state.pubgrub);
+                    }
+                    continue 'FORK;
+                }
                 let continuation = mem::take(&mut state.continuation);
                 let (highest_priority_pkg, initial_version) = match continuation {
                     ForkContinuation::SelectVersion { package } => (package, None),
@@ -537,19 +582,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                             // Let later forks reuse these versions, giving pins from the lockfile
                             // precedence when the preferences would otherwise tie.
-                            //
-                            // With `lowest-direct`, a transitive dependency in this fork could be a
-                            // direct dependency in the next, where we'd prefer the lowest version.
-                            if matches!(
-                                self.options.resolution_mode,
-                                ResolutionMode::Lowest | ResolutionMode::Highest
-                            ) {
+                            let mut preferences_changed = false;
+                            if share_preferences {
                                 let marker = resolution
                                     .env
                                     .try_universal_markers()
                                     .unwrap_or(UniversalMarker::TRUE);
                                 for (package, version) in &resolution.nodes {
-                                    preferences.insert_fork(
+                                    preferences_changed |= preferences.insert_fork(
                                         package.name.clone(),
                                         package.index.clone(),
                                         marker,
@@ -572,7 +612,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 );
                             }
                             resolution.trace_resolution();
+
                             resolutions.push(resolution)?;
+                            if repeat && !preferences_changed {
+                                reuse_next = Some(source_visits);
+                            }
                             continue 'FORK;
                         };
                         trace!(
@@ -612,6 +656,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 // transforming the requirements. For that case, we do another request here
                 // (idempotent due to caching).
                 self.request_package(next_package, source, Some(&directories), requests)?;
+                source_visits += usize::from(matches!(source, PackageSource::Url(_)));
 
                 let version = if let Some(version) = initial_version {
                     version
@@ -792,15 +837,16 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             })?;
 
                         // Emit a request to fetch the metadata for each registry package.
-                        self.visit_dependencies(
-                            &dependencies,
-                            &state.fork_urls,
-                            &state.fork_indexes,
-                            requests,
-                        )
-                        .map_err(|err| {
-                            enrich_dependency_error(err, next_id, &version, &state.pubgrub)
-                        })?;
+                        source_visits += self
+                            .visit_dependencies(
+                                &dependencies,
+                                &state.fork_urls,
+                                &state.fork_indexes,
+                                requests,
+                            )
+                            .map_err(|err| {
+                                enrich_dependency_error(err, next_id, &version, &state.pubgrub)
+                            })?;
 
                         // Add the dependencies to the state.
                         state.add_package_version_dependencies(
@@ -920,6 +966,12 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         }
         drop(incompatibility_arena);
 
+        if reused > 0 {
+            info!(
+                "Reused {reused} solved environment{}",
+                if reused == 1 { "" } else { "s" }
+            );
+        }
         if resolutions.num_forks() > 1 {
             info!(
                 "Solved your requirements for {} environments",
@@ -1072,13 +1124,17 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     }
 
     /// Visit a set of [`PubGrubDependency`] entities prior to selection.
+    /// Return the number with URL sources. A successful URL policy check
+    /// inserts the URL in the fork before this call, so this count covers both
+    /// policy checks and distribution lookups.
     fn visit_dependencies(
         &self,
         dependencies: &[PubGrubDependency],
         fork_urls: &ForkUrls,
         fork_indexes: &ForkIndexes,
         requests: &MetadataRequests,
-    ) -> Result<(), ResolveError> {
+    ) -> Result<usize, ResolveError> {
+        let mut visited = 0;
         for dependency in dependencies {
             let PubGrubDependency {
                 package,
@@ -1091,9 +1147,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             else {
                 continue;
             };
+            visited += usize::from(matches!(source, PackageSource::Url(_)));
             self.request_package(package, source, None, requests)?;
         }
-        Ok(())
+        Ok(visited)
     }
 
     fn request_package(

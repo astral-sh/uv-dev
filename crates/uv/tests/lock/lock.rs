@@ -1,4 +1,6 @@
 #[cfg(feature = "test-universal")]
+use std::collections::BTreeMap;
+#[cfg(feature = "test-universal")]
 use std::fmt::Write;
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
 use std::process::Command;
@@ -42,6 +44,118 @@ use uv_test::{READ_ONLY_GITHUB_TOKEN, decode_token};
 use uv_test::{diff_snapshot, uv_snapshot};
 #[cfg(feature = "test-universal")]
 use uv_test::{download_to_disk, venv_bin_path};
+
+/// Repeated Linux solves must keep the preference established by Windows.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_repeat_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
+    wheels.create_dir_all()?;
+    let parent = "parent".parse()?;
+    let child = "child".parse()?;
+    for version in ["1", "2"] {
+        let extras = BTreeMap::from([(
+            "feature".parse()?,
+            vec![format!("child=={version}").parse()?],
+        )]);
+        let version = version.parse()?;
+        for builder in [
+            WheelBuilder::new(&parent, &version).extras(&extras),
+            WheelBuilder::new(&child, &version),
+        ] {
+            let (filename, wheel) = builder.build();
+            wheels.child(filename).write_binary(&wheel)?;
+        }
+    }
+    let (filename, wheel) = WheelBuilder::new(&child, &"3".parse()?).build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["child; sys_platform == 'linux'"]
+
+        [project.optional-dependencies]
+        a = ["parent[feature]==2; sys_platform == 'win32'"]
+        b = ["parent[feature]==1; sys_platform == 'win32'"]
+
+        [tool.uv]
+        conflicts = [[{ extra = "a" }, { extra = "b" }]]
+        environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+        no-index = true
+        find-links = ["wheels"]
+    "#})?;
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+        resolution-markers = [
+            "sys_platform == 'win32'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'linux'",
+            "sys_platform == 'linux' and extra == 'extra-7-project-a' and extra != 'extra-7-project-b'",
+            "sys_platform == 'linux' and extra == 'extra-7-project-a' and extra != 'extra-7-project-b'",
+            "sys_platform == 'linux' and extra == 'extra-7-project-a' and extra != 'extra-7-project-b'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'linux'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'linux'",
+        ]
+        supported-markers = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+        conflicts = [[{ package = "project", extra = "a" }, { package = "project", extra = "b" }]]
+
+        [[package]]
+        name = "parent"
+        version = "1"
+        source = { registry = "wheels" }
+        wheels = [{ path = "parent-1-py3-none-any.whl" }]
+
+        [[package]]
+        name = "project"
+        version = "1"
+        source = { virtual = "." }
+    "#})?;
+
+    context
+        .lock()
+        .args(["--offline", "--upgrade-package", "child"])
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env("RUST_LOG", "uv_resolver::resolver=info")
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("Reused "));
+    uv_snapshot!(context.filters(), context.tree()
+        .args(["--offline", "--frozen", "--python-platform", "linux"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    project v1
+    └── child v2
+    ");
+    uv_snapshot!(context.filters(), context.export().args([
+        "--offline", "--frozen", "--no-header", "--no-hashes", "--no-annotate", "--extra", "a",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    child==2 ; sys_platform == 'linux' or sys_platform == 'win32'
+    parent==2 ; sys_platform == 'win32'
+    ");
+    uv_snapshot!(context.filters(), context.export().args([
+        "--offline", "--frozen", "--no-header", "--no-hashes", "--no-annotate", "--extra", "b",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    child==1 ; sys_platform == 'win32'
+    child==2 ; sys_platform == 'linux'
+    parent==1 ; sys_platform == 'win32'
+    ");
+    Ok(())
+}
 
 /// Lock validation warnings should explain why a local dependency's metadata could not be read.
 #[cfg(feature = "test-universal")]

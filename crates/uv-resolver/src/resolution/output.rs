@@ -76,6 +76,12 @@ impl<'a> ResolutionGraphBuilder<'a> {
         self.fork_markers.len()
     }
 
+    /// Extending the same edges again would leave their marker unions unchanged.
+    /// The lock preserves one entry per fork in the original order.
+    pub(crate) fn repeat_last_fork(&mut self) {
+        let marker = *self.fork_markers.last().expect("at least one solved fork");
+        self.fork_markers.push(marker);
+    }
     /// Consume a completed fork, retaining artifacts and metadata only for new nodes.
     pub(crate) fn push(&mut self, resolution: Resolution<'_>) -> Result<(), ResolveError> {
         if self.fork_markers.is_empty() {
