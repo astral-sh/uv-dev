@@ -1,46 +1,67 @@
-# Hardlink limit recovery fails on Windows/NTFS: "failed to rename file … (os error 5)" since content-addressed cache (0.14.0)
+# Hardlink-limit recovery on Windows/NTFS after uv 0.14.0
 
 **Issue** astral-sh/uv#24191
 
-**Classification** `bug`
-
 ## Summary
 
-On Windows Server 2019 with NTFS, `uv pip install` reports `failed to rename file … (os error 5)` while replacing a cached wheel’s `.data` payload. The reporter starts with an empty cache and installs 1,100 distinct wheels, each containing the same 64 KiB data file, in batches of 100. Each batch uses a fresh virtual environment that is deleted after a successful install. The CI cache is used by one job at a time.
+On Windows Server 2019 Standard (10.0.17763, x86_64, NTFS), the reporter starts with an empty cache and installs 1,100 distinct local wheels in batches of 100. Each wheel contains the same 64 KiB file under its `.data/data/share` directory. Each batch uses a fresh virtual environment that is removed after a successful install. The reporter's CI cache is used by one job at a time.
 
-| uv version and link mode | Reported outcome |
+| uv and link mode | Reported result |
 | --- | --- |
-| 0.13.17, default hardlink | All 1,100 wheels install. Each cached wheel has a separate copy of the payload. |
-| 0.14.0, default hardlink | The tenth batch fails. The reporter observes about 1,021 links on the shared file around the failure. |
-| 0.14.0, `UV_LINK_MODE=copy` | All 1,100 wheels install. Cache entries begin using separate copies once the shared object reaches the NTFS link limit. |
+| 0.13.17, Windows default hardlink | All 1,100 wheels install. Each cached wheel has a separate payload. |
+| 0.14.0, Windows default hardlink | Batch 10 fails with `failed to rename file … (os error 5)` while replacing an `archive-v0` payload. The shared file has about 1,021 links around the failure. |
+| 0.14.0, `UV_LINK_MODE=copy` | All 1,100 wheels install. The reporter counts 78 distinct cached payloads after the shared file hits NTFS's hardlink limit. |
 
-The closest PRs cover the original link-limit recovery, the 0.14.0 cache rollout, the existing recovery test, and the small-file sharing cutoff. No existing issue or PR was found that tracks the NTFS recovery rename failure.
-
-## Draft response
-
-The rename in your log matches the installer’s recovery path when a cached file hits its hardlink limit. In 0.14.0, different wheels can share the same cached file, and hardlink installs use more links on that file. The existing Windows CI test saturates one cached file before reinstalling a single wheel. The next step is to run your batch of wheels on Windows Server 2019 and determine why NTFS denies the replacement. `UV_LINK_MODE=copy` is the workaround you verified for the affected runners.
+The affected build is uv 0.14.0 (`5fa93ac02`, `x86_64-pc-windows-msvc`). The report omits the Python version.
 
 ## Classification
 
-The reported workload succeeds with the default link mode in 0.13.17 and aborts in 0.14.0 when a shared file approaches the NTFS link limit. Copy mode succeeds in 0.14.0. The tagged source confirms that the installer is intended to recover from link exhaustion and that its recovery performs the reported kind of rename. This is a regression in the default install path after cross-wheel sharing became the default. The Windows reproduction and the proposed open-handle race remain unverified.
+Bug report for a Windows installer regression after the content-addressed cache became the default. The Linux runs confirm the change in cache sharing and exercise successful recovery at link exhaustion. The cause of the denied rename on Windows remains open.
+
+## Reproduction
+
+**Outcome** `not_reproducible` on the available Linux runner. Native Windows Server 2019 and NTFS were unavailable.
+
+### Setup and commands
+
+The independent fixture creates 1,100 dependency-free wheels with unique names and the same deterministic 64 KiB `blob.bin` under each wheel's `.data/data/share/<package>/` directory. Each case starts with an empty cache. Commands run offline with configuration discovery disabled. The cache and virtual environments share one ext4 filesystem on Linux x86_64, kernel 7.0.0-1020-azure, with CPython 3.12.3. The comparison uses the official Linux binaries for 0.13.17 and 0.14.0. The installed uv 0.13.12 on PATH also ran the baseline.
+
+Each batch used these commands, with `packages` holding 100 consecutive names such as `exp0000` through `exp0099`. The fixture checked every installed payload and deleted the fresh environment before the next batch. Hardlink mode was explicit because 0.14.0 defaults to clone on Linux and hardlink on Windows.
+
+```bash
+uv --no-config --offline --cache-dir "$cache" venv -q --python /usr/bin/python3.12 "$venv"
+uv --no-config --offline --cache-dir "$cache" pip install -v \
+  --python "$venv/bin/python" --no-index --find-links "$wheels" \
+  --link-mode hardlink "${packages[@]}"
+```
+
+### Observed results
+
+| Case | Result on ext4 |
+| --- | --- |
+| 0.13.12 and 0.13.17, hardlink | All 11 batches installed. Each version had 1,100 distinct cached payload inodes. |
+| 0.13.17, hardlink with `--preview-features content-addressed-cache` | All 11 batches installed. The 1,100 cached payload paths shared one inode. |
+| 0.14.0, hardlink | All 11 batches installed. The 1,100 cached payload paths shared one inode, with 1,201 links while the last environment existed. |
+| 0.14.0, copy | All 11 batches installed. The 1,100 cached payload paths shared one inode, with 1,101 links including the shared cache object. |
+| 0.14.0, hardlink near the ext4 limit | All 11 batches installed. Batches 10 and 11 logged `Hit link limit` for shared `archive-v0` payloads and completed without rename errors. |
+| 0.14.0, copy near the ext4 limit | All 11 batches installed. The shared object reached 65,000 links in batch 11 and the 1,100 cached payloads ended up on 78 distinct inodes. |
+
+For the two limit cases, the fixture added temporary hardlinks outside the cache after batch 9 until ext4 returned `EMLINK` at 65,000 links. It then removed 123 temporary links, the same headroom that 901 links leave under NTFS's 1,024-link limit at that point in the reported workload.
+
+Fixture and logs are in the temporary directory `uv-24191.EaocWW`. See `repro.py`, `capped-hardlink/batch10.log` and `capped-copy/batch11.log`.
+
+### Existing coverage and implementation
+
+- `crates/uv/tests/pip/pip_sync.rs`, `install_hardlink_after_emlink`, primes the cache with `iniconfig==2.0.0`, adds external links to one cached `.py` file until it gets `TooManyLinks`, and runs `uv pip sync --link-mode hardlink` in a second environment on the same filesystem. It asserts that the install succeeds and that another hardlink can be created from the cached path afterward. The 0.14.0 workflow sets `UV_INTERNAL__TEST_LOWLINKS_FS` to an NTFS directory on Windows Server 2022 and also runs the test on ext4 on Linux. The test covers recovery for one saturated cached file during a reinstall. The issue uses shared data from hundreds of distinct wheels on Windows Server 2019.
+- In 0.14.0, `try_hardlink_file` in `crates/uv-fs/src/link.rs` handles `TooManyLinks` by copying the cached source to a temporary file, linking the copy into the environment, and renaming it over the cached source. That sequence is consistent with the paths in the Windows error. The open-handle race proposed in the report remains a hypothesis.
+- Copy mode skips environment hardlinks. Cache publication still tries to share identical files. `persist_archive_file` in `crates/uv-distribution/src/distribution_database.rs` copies the payload if the link into an unpublished archive fails. The 64 KiB fixture payload exceeds the 1 KiB threshold for file-level sharing.
+
+A native rerun needs Windows Server 2019 build 17763 with the cache and environments on the same NTFS volume. Capture the Python version, any concurrency settings, and verbose output from the first failed batch. The `Hit link limit` diagnostic immediately before a rename failure would identify the installer recovery path.
 
 ## Related
 
-- astral-sh/uv#17699 — Handle the hard link limit gracefully instead of failing (merged). Shipped in uv 0.10.9 after installs hit the link limit on AWS EFS. It added the TooManyLinks recovery that copies the cached source, hardlinks the copy into the environment, and renames the copy over the cached path. That last operation matches the rename reported on NTFS.
-- astral-sh/uv#23819 — Stabilize the content-addressed cache (merged). Enabled content-addressed caching by default in 0.14.0. The file-level sharing introduced in astral-sh/uv#21327 lets different wheel archives hardlink the same payload, so those archives and their hardlink installs consume the same file’s link budget.
-- astral-sh/uv#23852 — Use ext4 for the hardlink limit test on Linux (merged). Moved the Linux test from Minix to ext4 because Minix could not store the cache’s digest filenames. The 0.14.0 Windows workflow also configures NTFS for this test, which fills one cached file’s link count before reinstalling a single wheel. The reported workload builds up links across hundreds of distinct cached wheels.
-- astral-sh/uv#24029 — Skip file-level deduplication for wheel files smaller than 1 KiB (merged). Reduced pressure on the filesystem link limit by excluding files smaller than 1 KiB from file-level sharing. The 0.14.0 source includes that guard, and the reproduction’s 64 KiB payload is still eligible for sharing.
-
-## Supporting evidence
-
-- In 0.14.0, `persist_archive_file` tries to link the shared object into the unpublished wheel archive and copies the object if the link fails. `UV_LINK_MODE=copy` bypasses environment hardlinking while archive publication can still share files. This explains why copy mode can retain cache deduplication until the shared object fills up. [Cache publication](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-distribution/src/distribution_database.rs#L1784-L1802)
-- `try_hardlink_file` handles `TooManyLinks` by making a temporary copy beside the cached source, linking the copy into the environment, and calling `fs_err::rename` over the source. In a wheel that has already successfully hardlinked a file, the 0.14.0 linker propagates a permission error from this path. The report’s source and target are both inside the cached wheel, which is consistent with this recovery branch. The concurrency discussion in astral-sh/uv#17699 concerned multiple processes replacing a cached file. The reason for the denied rename on Windows Server 2019 is still open. [Hardlink recovery](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-fs/src/link.rs#L775-L799) and [installer error handling](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-fs/src/link.rs#L638-L698)
-- `install_hardlink_after_emlink` explicitly passes `--link-mode hardlink`, saturates one cached `.py` file with external links and then installs into a fresh environment. The release workflow points this test at `C:\uv` on Windows Server 2022 and at ext4 on Linux. The new report exercises batches of different wheels sharing a data payload on Windows Server 2019. [Integration test](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv/tests/pip/pip_sync.rs#L291-L375) and [Windows CI](https://github.com/astral-sh/uv/blob/0.14.0/.github/workflows/test.yml#L242-L305)
-
-## Search scope
-
-Searched open and closed uv issues and open, closed, and merged PRs for the literal rename error, os error 5, ERROR_ACCESS_DENIED, archive-v0, NTFS, the 1,024-link threshold, and UV_LINK_MODE=copy. Searched separately for Windows cache permission failures, file sharing across wheels, hardlink exhaustion, TooManyLinks, EMLINK, and prior recovery changes. PR keyword results omitted known PRs, so I also checked open PRs, release-window PR listings, merged commit history, and linked discussions. The rename in astral-sh/uv#17679 publishes an entire wheel archive, and its retry proposals in astral-sh/uv#21489 and astral-sh/uv#21522 target that failure. In astral-sh/uv#2810, simultaneous uv processes share one cache. The fix in astral-sh/uv#24127 handles a cold-cache directory rename on WSL1. Here, the failure occurs during replacement of a cached file at link exhaustion.
-
-## Follow-up
-
-Run the supplied batches on Windows Server 2019 with debug logging around the first failed install. The `Hit link limit` message and the following rename error can confirm the failing branch. A single-wheel install against a pre-saturated shared payload would show whether the failure also occurs outside the batch. Continue using `UV_LINK_MODE=copy` on affected runners while investigating.
+- astral-sh/uv#17699 added installer hardlink-limit recovery in uv 0.10.9 after AWS EFS installs hit the link limit.
+- astral-sh/uv#21327 introduced cross-wheel file sharing. astral-sh/uv#23819 made the content-addressed cache the default in 0.14.0.
+- astral-sh/uv#23852 moved the Linux recovery test from Minix to ext4 because Minix cannot store the digest filenames.
+- astral-sh/uv#24029 excluded files smaller than 1 KiB from file-level sharing.
+- astral-sh/uv#17679 and its retry proposals astral-sh/uv#21489 and astral-sh/uv#21522 concern renaming an entire wheel archive during cache publication. astral-sh/uv#2810 concerns simultaneous uv processes sharing one cache. astral-sh/uv#24127 handles a cold-cache directory rename on WSL1.

@@ -1,0 +1,4 @@
+{
+  "reproduction": "not_reproducible",
+  "reason": "The rename failure did not occur on the available Linux x86_64 runner with ext4 and Python 3.12.3. Using fresh environments, uv pip install --no-index --find-links with explicit hardlink mode installed all 1,100 wheels on uv 0.13.17 and 0.14.0. Only 0.14.0 shared the payload by default. After pre-filling the shared file to near ext4’s 65,000-link limit, uv 0.14.0 logged `Hit link limit` and completed all batches. Copy mode also completed. The existing install_hardlink_after_emlink test in crates/uv/tests/pip/pip_sync.rs verifies that a single-wheel reinstall succeeds after one cached file is saturated and that the cached path accepts another link afterward. The reported failure still needs a native Windows Server 2019 build 17763 run on NTFS, with the Python version and verbose output from the first failing batch recorded. Updated $TMPDIR/README.md."
+}
