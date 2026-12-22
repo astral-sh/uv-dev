@@ -1260,6 +1260,9 @@ fn implied_python_markers(filename: &WheelFilename) -> MarkerTree {
             }
             | LanguageTag::Pyston {
                 python_version: (major, minor),
+            }
+            | LanguageTag::Imre {
+                python_version: (major, minor),
             } => {
                 if is_abi3 {
                     MarkerTree::expression(MarkerExpression::Version {
@@ -1312,6 +1315,13 @@ fn implied_python_markers(filename: &WheelFilename) -> MarkerTree {
                     key: MarkerValueString::PlatformPythonImplementation,
                     operator: MarkerOperator::Equal,
                     value: arcstr::literal!("Pyston"),
+                }));
+            }
+            LanguageTag::Imre { .. } => {
+                tree = tree.and(MarkerTree::expression(MarkerExpression::String {
+                    key: MarkerValueString::PlatformPythonImplementation,
+                    operator: MarkerOperator::Equal,
+                    value: arcstr::literal!("Imre"),
                 }));
             }
         }
@@ -1447,6 +1457,10 @@ mod tests {
         assert_python_markers(
             "example-1.0-pp310-pypy310_pp73-any.whl",
             "python_full_version == '3.10.*' and platform_python_implementation == 'PyPy'",
+        );
+        assert_python_markers(
+            "example-1.0-imre314-imre1-linux_x86_64.whl",
+            "python_full_version == '3.14.*' and platform_python_implementation == 'Imre'",
         );
         assert_python_markers(
             "example-1.0-py310-none-any.whl",

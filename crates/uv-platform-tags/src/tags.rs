@@ -520,6 +520,7 @@ enum Implementation {
     PyPy,
     GraalPy,
     Pyston,
+    Imre,
 }
 
 impl Implementation {
@@ -535,6 +536,7 @@ impl Implementation {
             Self::GraalPy => LanguageTag::GraalPy { python_version },
             // Ex) `pyston38`
             Self::Pyston => LanguageTag::Pyston { python_version },
+            Self::Imre => LanguageTag::Imre { python_version },
         }
     }
 
@@ -559,6 +561,7 @@ impl Implementation {
             Self::Pyston => AbiTag::Pyston {
                 implementation_version,
             },
+            Self::Imre => AbiTag::Imre1,
         }
     }
 
@@ -569,6 +572,7 @@ impl Implementation {
             "pypy" => Ok(Self::PyPy),
             "graalpy" => Ok(Self::GraalPy),
             "pyston" => Ok(Self::Pyston),
+            "imre" => Ok(Self::Imre),
             // Known but unsupported implementations.
             "python" => Err(TagsError::UnsupportedImplementation(name.to_string())),
             "ironpython" => Err(TagsError::UnsupportedImplementation(name.to_string())),
@@ -3028,6 +3032,32 @@ mod tests {
         py30-none-any
         "
         );
+    }
+
+    #[test]
+    fn test_system_tags_imre() -> Result<(), Box<dyn std::error::Error>> {
+        let tags = Tags::from_env(
+            Platform::new(
+                Os::Manylinux {
+                    major: 2,
+                    minor: 39,
+                },
+                Arch::X86_64,
+            ),
+            (3, 14),
+            "imre",
+            (0, 2),
+            TagsOptions::default(),
+        )?;
+
+        let linux = PlatformTag::from_str("linux_x86_64")?;
+        let native = tags.compatibility_tag(&"imre314".parse()?, &"imre1".parse()?, &linux);
+        let pure = tags.compatibility_tag(&"py3".parse()?, &AbiTag::None, &PlatformTag::Any);
+        let cpython = tags.compatibility_tag(&"cp314".parse()?, &"cp314".parse()?, &linux);
+        assert!(pure.is_compatible());
+        assert!(native > pure);
+        assert!(!cpython.is_compatible());
+        Ok(())
     }
 
     #[test]

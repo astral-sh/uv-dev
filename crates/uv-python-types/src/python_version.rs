@@ -232,6 +232,7 @@ fn python_build_version_variable(implementation: ImplementationName) -> &'static
         ImplementationName::CPython => EnvVars::UV_PYTHON_CPYTHON_BUILD,
         ImplementationName::PyPy => EnvVars::UV_PYTHON_PYPY_BUILD,
         ImplementationName::GraalPy => EnvVars::UV_PYTHON_GRAALPY_BUILD,
+        ImplementationName::Imre => EnvVars::UV_PYTHON_IMRE_BUILD,
         ImplementationName::Pyodide => EnvVars::UV_PYTHON_PYODIDE_BUILD,
     }
 }

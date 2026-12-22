@@ -381,7 +381,7 @@ impl RequiresPython {
             if abi_tag.is_stable_abi() {
                 // Universal tags are allowed.
                 true
-            } else if *abi_tag == AbiTag::None {
+            } else if matches!(abi_tag, AbiTag::None | AbiTag::Imre1) {
                 wheel.python_tags().iter().any(|python_tag| {
                     // Remove `py2-none-any` and `py27-none-any` and analogous `cp` and `pp` tags.
                     if matches!(
@@ -397,6 +397,9 @@ impl RequiresPython {
                                 python_version: (2, ..)
                             }
                             | LanguageTag::Pyston {
+                                python_version: (2, ..)
+                            }
+                            | LanguageTag::Imre {
                                 python_version: (2, ..)
                             }
                     ) {
@@ -432,6 +435,9 @@ impl RequiresPython {
                         python_version: (3, minor),
                     }
                     | LanguageTag::Pyston {
+                        python_version: (3, minor),
+                    }
+                    | LanguageTag::Imre {
                         python_version: (3, minor),
                     } = python_tag
                     {
@@ -639,6 +645,7 @@ mod tests {
     #[test_case("==3.10.*", "torch-1.10.0-py310-none-macosx_10_9_x86_64.whl"; "python310")]
     #[test_case("==3.10.*", "torch-1.10.0-py37-none-macosx_10_9_x86_64.whl"; "python37")]
     #[test_case("==3.10.*", "watchfiles-0.22.0-pp310-pypy310_pp73-macosx_11_0_arm64.whl"; "pypy310")]
+    #[test_case("==3.14.*", "retainer-1.0-imre314-imre1-linux_x86_64.whl"; "imre314")]
     #[test_case(">=3.12.3", "dearpygui-1.11.1-cp312-cp312-win_amd64.whl"; "patch_lower_bound")]
     #[test_case("==3.12.6", "lxml-5.3.0-cp312-cp312-musllinux_1_2_aarch64.whl"; "exact_patch")]
     #[test_case("==3.12", "lxml-5.3.0-cp312-cp312-musllinux_1_2_x86_64.whl"; "exact_minor")]
@@ -657,6 +664,7 @@ mod tests {
     #[test_case("==3.10.*", "psutil-6.0.0-cp27-none-win32.whl"; "cpython27")]
     #[test_case("==3.10.*", "psutil-6.0.0-cp36-cp36m-win32.whl"; "cpython36m")]
     #[test_case("==3.10.*", "pydantic_core-2.20.1-pp39-pypy39_pp73-win_amd64.whl"; "pypy39")]
+    #[test_case(">=3.15", "retainer-1.0-imre314-imre1-linux_x86_64.whl"; "imre314")]
     #[test_case("==3.10.*", "torch-1.10.0-cp311-none-macosx_10_9_x86_64.whl"; "cpython311")]
     #[test_case("==3.10.*", "torch-1.10.0-cp36-none-macosx_10_9_x86_64.whl"; "cpython36")]
     #[test_case("==3.10.*", "torch-1.10.0-py311-none-macosx_10_9_x86_64.whl"; "python311")]

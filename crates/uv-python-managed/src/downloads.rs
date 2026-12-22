@@ -638,13 +638,17 @@ impl ManagedPythonDownload {
 
             // If the distribution is missing a `python` -> `pythonX.Y` symlink, add it.
             //
-            // We skip for Windows distributions, allowing cross-installs from Unix.
+            // Skip Windows distributions for cross-installs from Unix. Imre archives have
+            // neither a `bin` directory nor a versioned `python` executable to link to.
             //
             // Pyodide releases never contain this link by default.
             //
             // PEP 394 permits it, and python-build-standalone releases after `20240726` include it,
             // but releases prior to that date do not.
-            if !self.os().is_windows() {
+            if !self.os().is_windows()
+                && self.key.implementation
+                    != LenientImplementationName::Known(ImplementationName::Imre)
+            {
                 match fs_err::os::unix::fs::symlink(
                     format!("python{}.{}", self.key.major, self.key.minor),
                     extracted.join("bin").join("python"),
@@ -922,6 +926,7 @@ fn parse_json_downloads(
                 "cpython" => LenientImplementationName::Known(ImplementationName::CPython),
                 "pypy" => LenientImplementationName::Known(ImplementationName::PyPy),
                 "graalpy" => LenientImplementationName::Known(ImplementationName::GraalPy),
+                "imre" => LenientImplementationName::Known(ImplementationName::Imre),
                 _ => LenientImplementationName::Unknown(entry.name.clone()),
             };
 

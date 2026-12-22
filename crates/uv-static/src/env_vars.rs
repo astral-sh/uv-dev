@@ -650,6 +650,10 @@ impl EnvVars {
     #[attr_added_in("0.8.14")]
     pub const UV_PYTHON_GRAALPY_BUILD: &'static str = "UV_PYTHON_GRAALPY_BUILD";
 
+    /// Pin managed Imre installations to a compiler version (e.g., "0.2.1").
+    #[attr_added_in("next release")]
+    pub const UV_PYTHON_IMRE_BUILD: &'static str = "UV_PYTHON_IMRE_BUILD";
+
     /// Pin managed Pyodide versions to a specific build version.
     ///
     /// For Pyodide, this should be the Pyodide version (e.g., "0.28.1").

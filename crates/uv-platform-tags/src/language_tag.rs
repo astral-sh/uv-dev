@@ -34,6 +34,8 @@ pub enum LanguageTag {
     Pyston { python_version: (u8, u8) },
     /// Ex) `cp3`, specifically in `cp3-none-any`
     CPythonMajor { major: u8 },
+    /// Ex) `imre314`
+    Imre { python_version: (u8, u8) },
 }
 
 impl LanguageTag {
@@ -61,6 +63,9 @@ impl LanguageTag {
                 python_version: (major, minor),
             } => Some(format!("Pyston {major}.{minor}")),
             Self::CPythonMajor { major } => Some(format!("CPython {major}")),
+            Self::Imre {
+                python_version: (major, minor),
+            } => Some(format!("Imre {major}.{minor}")),
         }
     }
 }
@@ -100,6 +105,9 @@ impl std::fmt::Display for LanguageTag {
             Self::CPythonMajor { major } => {
                 write!(f, "cp{major}")
             }
+            Self::Imre {
+                python_version: (major, minor),
+            } => write!(f, "imre{major}{minor}"),
         }
     }
 }
@@ -228,6 +236,10 @@ impl FromStr for LanguageTag {
             let (major, minor) = parse_python_version(graalpy, "GraalPy", s)?;
             Ok(Self::GraalPy {
                 python_version: (major, minor),
+            })
+        } else if let Some(imre) = s.strip_prefix("imre") {
+            Ok(Self::Imre {
+                python_version: parse_python_version(imre, "Imre", s)?,
             })
         } else {
             Err(ParseLanguageTagError::UnknownFormat(s.to_string()))

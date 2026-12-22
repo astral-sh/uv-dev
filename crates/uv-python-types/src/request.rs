@@ -2525,7 +2525,7 @@ mod tests {
             "any",
             &[
                 "python", "python3", "cpython", "cpython3", "pypy", "pypy3", "graalpy", "graalpy3",
-                "pyodide", "pyodide3",
+                "pyodide", "pyodide3", "imre", "imre3",
             ],
         );
 
@@ -2536,6 +2536,8 @@ mod tests {
         case("4", &["python4", "python"]);
 
         case("3.13", &["python3.13", "python3", "python"]);
+
+        case("imre", &["imre", "imre3", "python", "python3"]);
 
         case("pypy", &["pypy", "pypy3", "python", "python3"]);
 

@@ -165,7 +165,7 @@ $ uv python install 3.12.8  # Updates `python3.12` to point to 3.12.8
 
     Upgrades are only supported for uv-managed Python versions.
 
-    Upgrades are not currently supported for PyPy, GraalPy, and Pyodide.
+    Upgrades are not currently supported for PyPy, GraalPy, Imre, or Pyodide.
 
 uv allows transparently upgrading Python versions to the latest patch release, e.g., 3.13.4 to
 3.13.5. uv does not allow transparently upgrading across minor Python versions, e.g., 3.12 to 3.13,
@@ -428,15 +428,13 @@ The following alternative options are available:
 
 ## Python implementation support
 
-uv supports the CPython, PyPy, Pyodide, and GraalPy Python implementations. If a Python
-implementation is not supported, uv will fail to discover its interpreter.
-
-The implementations may be requested with either the long or short name:
+Request a Python implementation by name or, where available, by its abbreviation:
 
 - CPython: `cpython`, `cp`
 - PyPy: `pypy`, `pp`
 - GraalPy: `graalpy`, `gp`
 - Pyodide: `pyodide`
+- Imre: `imre`
 
 Implementation name requests are not case-sensitive.
 
@@ -445,7 +443,7 @@ supported formats.
 
 ## Managed Python distributions
 
-uv supports downloading and installing CPython, PyPy, GraalPy, and Pyodide distributions.
+uv supports downloading and installing CPython, PyPy, GraalPy, Pyodide, and Imre distributions.
 
 ### CPython distributions
 
@@ -477,6 +475,22 @@ PyPy distributions are provided by the [PyPy project](https://pypy.org).
 Pyodide distributions are provided by the [Pyodide project](https://github.com/pyodide/pyodide).
 
 Pyodide is a port of CPython for the WebAssembly / Emscripten platform.
+
+### Imre distributions
+
+[Imre](https://github.com/astral-experiments/imre) compiles a subset of Python ahead of time.
+Request it with `imre` or specify the Python language version with `imre@3.14`.
+
+```console
+$ uv python install imre
+$ uv run --python imre hello.py
+```
+
+Imre supports scripts and `-c`. It rejects unsupported Python at compile time. Native extensions
+require wheels built for Imre.
+
+Managed builds are available for Linux on x86-64 and ARM64 with glibc 2.39 or newer, and for
+Apple Silicon macOS with the Xcode Command Line Tools.
 
 ## Transparent x86_64 emulation on aarch64
 

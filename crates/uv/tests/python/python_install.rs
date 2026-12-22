@@ -130,6 +130,90 @@ fn python_install() {
     bin_python.assert(predicate::path::missing());
 }
 
+/// Imre keeps its executable at the archive root and cannot run the Python discovery script.
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(
+        target_os = "linux",
+        target_env = "gnu",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
+#[test]
+fn python_install_imre() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_python_keys()
+        .with_managed_python_dirs();
+    let installation = context
+        .temp_dir
+        .child("managed")
+        .child(format!("imre-3.14.0-{}", platform_key_from_env()?));
+    installation.create_dir_all()?;
+    let imre = installation.child("imre");
+    let platform = if cfg!(target_os = "macos") {
+        "macosx_14_0_arm64".to_string()
+    } else {
+        format!("linux_{}", env::consts::ARCH)
+    };
+    let script = indoc! {r#"
+        #!/bin/sh
+        case "$1" in
+            --version) echo 'imre 0.2.1' ;;
+            build-target) echo '{
+                "implementation": "imre",
+                "python_version": "3.14",
+                "python_tag": "imre314",
+                "abi_tag": "imre1",
+                "platform_tag": "PLATFORM",
+                "wheel_tag": "imre314-imre1-PLATFORM",
+                "archive_suffixes": [".imre1.a", ".imre.a"],
+                "archive_suffix": ".imre.a",
+                "link_mode": "static"
+            }' ;;
+            *) exit 1 ;;
+        esac
+    "#};
+    imre.write_str(&script.replace("PLATFORM", &platform))?;
+    fs_err::set_permissions(imre.path(), std::fs::Permissions::from_mode(0o755))?;
+
+    uv_snapshot!(context.filters(), context.python_install().arg("imre").arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Installed Python 3.14.0 in [TIME]
+     + imre-3.14.0-[PLATFORM] (imre3.14)
+    ");
+    assert_link_target(context.bin_dir.child("imre3.14"), &imre);
+
+    uv_snapshot!(context.filters(), context.python_find().arg("--managed-python").arg("imre@3.14"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [TEMP_DIR]/managed/imre-3.14.0-[PLATFORM]/imre
+    ");
+
+    uv_snapshot!(context.filters(), context.venv().arg("--python").arg("imre").arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using Imre 3.14.0
+    Creating virtual environment at: .venv
+    Activate with: source .venv/[BIN]/activate
+    ");
+    context
+        .venv
+        .child("bin/imre")
+        .assert(predicate::path::exists());
+    context
+        .venv
+        .child("lib/imre3.14/site-packages")
+        .assert(predicate::path::is_dir());
+
+    uv_snapshot!(context.filters(), context.python_find().arg("imre"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [TEMP_DIR]/.venv/[BIN]/python
+    ");
+    Ok(())
+}
+
 /// A PowerShell escape inside a quoted path must not let the hint wrap inside the command.
 #[cfg(unix)]
 #[test]
