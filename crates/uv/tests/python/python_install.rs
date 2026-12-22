@@ -209,7 +209,7 @@ fn python_install_imre() -> anyhow::Result<()> {
     uv_snapshot!(context.filters(), context.python_find().arg("imre"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [TEMP_DIR]/.venv/[BIN]/python
+    [VENV]/bin/python
     ");
     Ok(())
 }

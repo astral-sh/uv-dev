@@ -1,6 +1,7 @@
 //! Imre compiles a subset of Python that excludes the standard interpreter probe.
 //! Its build target describes the language version and native extension format.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
@@ -147,32 +148,32 @@ pub(super) fn query(
         None => (base_prefix, canonical, base),
     };
     let library = format!("imre{}.{}", python.major(), python.minor());
-    let scheme = |root: &Path| {
-        let packages = root.join("lib").join(&library).join("site-packages");
+    let packages = |root: &Path| root.join("lib").join(&library).join("site-packages");
+    let scheme = |root: &Path, scripts: &Path| {
+        let packages = packages(root);
         Scheme {
             purelib: packages.clone(),
             platlib: packages,
-            scripts: root.join("bin"),
+            scripts: scripts.to_owned(),
             data: root.to_owned(),
             include: root.join("include").join(&library),
         }
     };
-    let mut installation = scheme(prefix);
-    installation.scripts = scripts.to_owned();
+    let installation = scheme(prefix, scripts);
     let mut site_packages = vec![installation.purelib.clone()];
     if venv.is_some_and(|(_, cfg)| cfg.include_system_site_packages) {
-        site_packages.push(scheme(base_prefix).purelib);
+        site_packages.push(packages(base_prefix));
     }
 
     Ok(Some(InterpreterInfoWire {
         os,
         arch,
         cpu_info: CpuProbe::Unavailable("Imre does not report CPU features".into()),
-        file_inputs: Default::default(),
+        file_inputs: BTreeSet::new(),
         metadata: InterpreterMetadata {
             markers,
             scheme: installation,
-            virtualenv: scheme(Path::new("")),
+            virtualenv: scheme(Path::new(""), Path::new("bin")),
             manylinux_compatible: false,
             sys_prefix: prefix.to_owned(),
             sys_base_prefix: base_prefix.to_owned(),
@@ -184,7 +185,7 @@ pub(super) fn query(
             stdlib: base_prefix.join("lib").join(library),
             extension_suffixes: target.archive_suffixes,
             standalone: false,
-            pointer_size: PointerSize::_64,
+            pointer_size: PointerSize::Bits64,
             gil_disabled: false,
             debug_enabled: false,
         },
