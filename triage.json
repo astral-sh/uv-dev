@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 17699,
+        "title": "Handle the hard link limit gracefully instead of failing",
+        "url": "https://github.com/astral-sh/uv/pull/17699",
+        "state": "merged",
+        "reason": "Shipped in uv 0.10.9 after installs hit the link limit on AWS EFS. It added the TooManyLinks recovery that copies the cached source, hardlinks the copy into the environment, and renames the copy over the cached path. That last operation matches the rename reported on NTFS."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23819,
+        "title": "Stabilize the content-addressed cache",
+        "url": "https://github.com/astral-sh/uv/pull/23819",
+        "state": "merged",
+        "reason": "Enabled content-addressed caching by default in 0.14.0. The file-level sharing introduced in astral-sh/uv#21327 lets different wheel archives hardlink the same payload, so those archives and their hardlink installs consume the same file’s link budget."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23852,
+        "title": "Use ext4 for the hardlink limit test on Linux",
+        "url": "https://github.com/astral-sh/uv/pull/23852",
+        "state": "merged",
+        "reason": "Moved the Linux test from Minix to ext4 because Minix could not store the cache’s digest filenames. The 0.14.0 Windows workflow also configures NTFS for this test, which fills one cached file’s link count before reinstalling a single wheel. The reported workload builds up links across hundreds of distinct cached wheels."
+      },
+      {
+        "kind": "pull_request",
+        "number": 24029,
+        "title": "Skip file-level deduplication for wheel files smaller than 1 KiB",
+        "url": "https://github.com/astral-sh/uv/pull/24029",
+        "state": "merged",
+        "reason": "Reduced pressure on the filesystem link limit by excluding files smaller than 1 KiB from file-level sharing. The 0.14.0 source includes that guard, and the reproduction’s 64 KiB payload is still eligible for sharing."
+      }
+    ],
+    "search_scope": "Searched open and closed uv issues and open, closed, and merged PRs for the literal rename error, os error 5, ERROR_ACCESS_DENIED, archive-v0, NTFS, the 1,024-link threshold, and UV_LINK_MODE=copy. Searched separately for Windows cache permission failures, file sharing across wheels, hardlink exhaustion, TooManyLinks, EMLINK, and prior recovery changes. PR keyword results omitted known PRs, so I also checked open PRs, release-window PR listings, merged commit history, and linked discussions. The rename in astral-sh/uv#17679 publishes an entire wheel archive, and its retry proposals in astral-sh/uv#21489 and astral-sh/uv#21522 target that failure. In astral-sh/uv#2810, simultaneous uv processes share one cache. The fix in astral-sh/uv#24127 handles a cold-cache directory rename on WSL1. Here, the failure occurs during replacement of a cached file at link exhaustion."
+  },
+  "type": "bug",
+  "type_reason": "The reported workload succeeds with the default link mode in 0.13.17 and aborts in 0.14.0 when a shared file approaches the NTFS link limit. Copy mode succeeds in 0.14.0. The tagged source confirms that the installer is intended to recover from link exhaustion and that its recovery performs the reported kind of rename. This is a regression in the default install path after cross-wheel sharing became the default. The Windows reproduction and the proposed open-handle race remain unverified.",
+  "summary": "The closest PRs cover the original link-limit recovery, the 0.14.0 cache rollout, the existing recovery test, and the small-file sharing cutoff. No existing issue or PR was found that tracks the NTFS recovery rename failure.",
+  "draft_response": "The rename in your log matches the installer’s recovery path when a cached file hits its hardlink limit. In 0.14.0, different wheels can share the same cached file, and hardlink installs use more links on that file. The existing Windows CI test saturates one cached file before reinstalling a single wheel. The next step is to run your batch of wheels on Windows Server 2019 and determine why NTFS denies the replacement. `UV_LINK_MODE=copy` is the workaround you verified for the affected runners."
+}
