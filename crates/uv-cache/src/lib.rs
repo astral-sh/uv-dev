@@ -914,7 +914,13 @@ impl CacheCleanup {
         }
 
         summary += self.prune_archive_metadata()?;
-        summary += self.prune_archive_files()?;
+        if ci {
+            // The file store is only used to deduplicate unpacked wheels. Remove its entries
+            // from the CI cache even when an installed environment still hardlinks them.
+            summary += self.remove_path(self.bucket(CacheBucket::Files))?;
+        } else {
+            summary += self.prune_archive_files()?;
+        }
 
         Ok(summary)
     }

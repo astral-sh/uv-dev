@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use assert_cmd::prelude::*;
 use assert_fs::prelude::*;
 use indoc::indoc;
@@ -343,7 +343,8 @@ fn prune_ci_empty_cache() -> Result<()> {
     Ok(())
 }
 
-/// `cache prune --ci` should remove all unzipped archives.
+/// `cache prune --ci` should remove unpacked wheel payloads even when an installed
+/// copy is hardlinked, while preserving wheels built from source for offline reuse.
 #[test]
 fn prune_unzipped() -> Result<()> {
     let context = uv_test::test_context!("3.12")
@@ -351,22 +352,26 @@ fn prune_unzipped() -> Result<()> {
         .with_filtered_file_counts()
         .with_filtered_sizes_and_units();
 
+    let source = "idna @ https://files.pythonhosted.org/packages/source/i/idna/idna-3.10.tar.gz";
     let requirements_txt = context.temp_dir.child("requirements.txt");
-    requirements_txt.write_str(indoc! { r"
-        source-distribution==0.0.1
-        iniconfig
-    " })?;
+    requirements_txt.write_str(&format!("{source}\niniconfig\n"))?;
 
-    // Install a requirement, to populate the cache.
-    uv_snapshot!(context.filters(), context.pip_install().arg("-r").arg("requirements.txt").arg("--reinstall"), @"
+    uv_snapshot!(context.filters(), context.pip_install().args(["-r", "requirements.txt", "--reinstall", "--link-mode", "hardlink"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
     Prepared 2 packages in [TIME]
     Installed 2 packages in [TIME]
+     + idna==3.10 (from https://files.pythonhosted.org/packages/source/i/idna/idna-3.10.tar.gz)
      + iniconfig==2.0.0
-     + source-distribution==0.0.1
     ");
+
+    let installed = context.site_packages().join("idna/core.py");
+    let object = context
+        .cache_files(CacheBucket::Files)?
+        .into_iter()
+        .find(|object| uv_fs::is_same_file_allow_missing(&installed, object) == Some(true))
+        .context("missing shared payload from the wheel built from source")?;
 
     uv_snapshot!(context.filters(), context.prune().arg("--ci"), @"
     exit_code: 0 (success)
@@ -375,20 +380,19 @@ fn prune_unzipped() -> Result<()> {
     Removed [N] files ([SIZE])
     ");
 
+    assert_path_missing(object);
+
     context.venv().arg("--clear").assert().success();
 
-    // Reinstalling the source distribution should not require re-downloading the source
-    // distribution.
-    requirements_txt.write_str(indoc! { r"
-        source-distribution==0.0.1
-    " })?;
+    // The compressed wheel can be unpacked again without fetching or rebuilding the source.
+    requirements_txt.write_str(source)?;
     uv_snapshot!(context.filters(), context.pip_install().arg("-r").arg("requirements.txt").arg("--offline"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + source-distribution==0.0.1
+     + idna==3.10 (from https://files.pythonhosted.org/packages/source/i/idna/idna-3.10.tar.gz)
     ");
 
     // But reinstalling the other package should require a download, since we pruned the wheel.
@@ -407,9 +411,8 @@ fn prune_unzipped() -> Result<()> {
     Ok(())
 }
 
-/// `cache prune --ci` leaves hardlinked files from pre-built wheels in the cache
-/// (astral-sh/uv#24194). Removing the cache link would keep the payload out of the
-/// saved CI cache while leaving the installed file intact.
+/// CI pruning must unlink pre-built wheel payloads from the file store while the
+/// environment still uses its hardlink to the payload.
 #[test]
 fn prune_ci_hardlinked_wheel() -> Result<()> {
     let context = uv_test::test_context!("3.13")
@@ -435,6 +438,14 @@ fn prune_ci_hardlinked_wheel() -> Result<()> {
      + example==1.0 (from file://[TEMP_DIR]/example-1.0-py3-none-any.whl)
     ");
 
+    let objects = context.cache_files(CacheBucket::Files)?;
+    assert_eq!(objects.len(), 1);
+    let installed = context.site_packages().join("example/payload.dat");
+    assert_eq!(
+        uv_fs::is_same_file_allow_missing(&installed, &objects[0]),
+        Some(true)
+    );
+
     uv_snapshot!(context.filters(), context.prune().arg("--ci"), @"
     exit_code: 0 (success)
     ----- stderr -----
@@ -448,13 +459,8 @@ fn prune_ci_hardlinked_wheel() -> Result<()> {
             .is_none()
     );
 
-    let objects = context.cache_files(CacheBucket::Files)?;
-    assert_eq!(objects.len(), 1);
-    let installed = context.site_packages().join("example/payload.dat");
-    assert_eq!(
-        uv_fs::is_same_file_allow_missing(&installed, &objects[0]),
-        Some(true)
-    );
+    assert_path_missing(&objects[0]);
+    assert_eq!(context.read(installed), payload);
 
     Ok(())
 }
