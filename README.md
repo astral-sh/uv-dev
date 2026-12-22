@@ -6,7 +6,7 @@ Classification `bug`
 
 ## Summary
 
-The reporter used uv 0.14.0 (5fa93ac02) on Windows 11 x86-64 and supplied no installed Python version. When `python-install-mirror` follows a `[[index]]` header in `uv.toml`, `uv python install 3.11 --show-settings` reports `python_install_mirror: None`. The reporter saw the built-in Astral download origin and expected the mirror setting to take effect in either position. Moving the mirror key above the first table header enables it. The report separately describes an npmmirror CDN redirect and apparent fallback to the Astral download origin.
+The reporter used uv 0.14.0 (5fa93ac02) on Windows 11 x86-64 and supplied no installed Python version. When `python-install-mirror` follows a `[[index]]` header in `uv.toml`, `uv python install 3.11 --show-settings` reports `python_install_mirror: None`. The reporter saw the built-in Astral download origin and initially expected the mirror setting to take effect in either position. Moving the mirror key above the first table header enables it. The reporter now asks for a warning about the misplaced key, since the silent fallback made the mirror look broken. The report separately describes an npmmirror CDN redirect and apparent fallback to the Astral download origin.
 
 ## Classification
 
