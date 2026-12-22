@@ -56,6 +56,31 @@ fn python_list_default_arch() {
 }
 
 #[test]
+fn python_list_imre_downloads() {
+    let context = uv_test::test_context_with_versions!(&[]).with_collapsed_whitespace();
+
+    // Query each architecture separately because uv lists the host architecture first.
+    uv_snapshot!(context.filters(), context.python_list()
+        .arg("imre-3.14-any-aarch64-any")
+        .arg("--all-platforms")
+        .arg("--only-downloads"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    imre-3.14.0-linux-aarch64-gnu <download available>
+    imre-3.14.0-macos-aarch64-none <download available>
+    ");
+
+    uv_snapshot!(context.filters(), context.python_list()
+        .arg("imre-3.14-any-x86_64-any")
+        .arg("--all-platforms")
+        .arg("--only-downloads"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    imre-3.14.0-linux-x86_64-gnu <download available>
+    ");
+}
+
+#[test]
 fn python_list_json_quiet() {
     let context = uv_test::test_context_with_versions!(&[]);
 

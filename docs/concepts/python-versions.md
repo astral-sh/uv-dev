@@ -441,13 +441,9 @@ Implementation name requests are not case-sensitive.
 See the [Python version request](#requesting-a-version) documentation for more details on the
 supported formats.
 
-[Imre](https://github.com/astral-experiments/imre) compiles a subset of Python ahead of time.
-With a compatible `imre` on your `PATH`, run a script with `uv run --python imre hello.py`.
-Native extensions require wheels built for Imre.
-
 ## Managed Python distributions
 
-uv supports downloading and installing CPython, PyPy, GraalPy, and Pyodide distributions.
+uv supports downloading and installing CPython, PyPy, GraalPy, Imre, and Pyodide distributions.
 
 ### CPython distributions
 
@@ -473,6 +469,19 @@ documentation for details.
     PyPy versions lag behind CPython and currently only support Python versions up to 3.11.
 
 PyPy distributions are provided by the [PyPy project](https://pypy.org).
+
+### Imre distributions
+
+[Imre](https://github.com/astral-experiments/imre) compiles a subset of Python ahead of time.
+Native extensions require wheels built for Imre.
+
+Install Imre on Linux (x86-64 or ARM64 with glibc 2.39 or newer) or Apple Silicon macOS
+(with the Xcode Command Line Tools).
+
+```console
+$ uv python install imre
+$ uv run --python imre hello.py
+```
 
 ### Pyodide distributions
 
