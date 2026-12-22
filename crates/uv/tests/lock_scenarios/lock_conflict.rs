@@ -12145,3 +12145,81 @@ fn conflicting_extras_reuse_pin_from_same_index() -> Result<()> {
 
     Ok(())
 }
+
+/// The dev group always requires both packages. Version 2 of either is
+/// compatible only with version 1 of the other. Each "insist" fork contributes
+/// a different pair of pins. Both pairs are valid in the unconstrained "ask"
+/// forks, where the resolver should upgrade the requested package first.
+#[test]
+fn first_choice_after_combining_extras() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.a.versions."1"]
+        sdist = false
+        [packages.a.versions."2"]
+        requires = ["b<2"]
+        sdist = false
+        [packages.b.versions."1"]
+        sdist = false
+        [packages.b.versions."2"]
+        requires = ["a<2"]
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        [project.optional-dependencies]
+        ask-a = ["a"]
+        ask-b = ["b"]
+        insist-a = ["a==2"]
+        insist-b = ["b==2"]
+        x = []
+        y = []
+        [dependency-groups]
+        dev = ["a", "b"]
+        [tool.uv]
+        conflicts = [
+            [{extra="ask-a"}, {extra="ask-b"}, {extra="insist-a"}, {extra="insist-b"}],
+            [{extra="x"}, {extra="y"}],
+        ]
+        "#,
+    )?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    let export = |extra: &str| {
+        let mut command = context.export();
+        command.args([
+            "--frozen",
+            "--no-emit-project",
+            "--no-hashes",
+            "--no-header",
+            "--no-annotate",
+            "--extra",
+            extra,
+        ]);
+        command
+    };
+    uv_snapshot!(context.filters(), export("ask-a"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    a==2
+    b==1
+    ");
+    uv_snapshot!(context.filters(), export("ask-b"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    a==1
+    b==2
+    ");
+    Ok(())
+}

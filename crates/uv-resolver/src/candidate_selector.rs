@@ -239,24 +239,9 @@ impl CandidateSelector {
             }
 
             // Respect the pre-release strategy for this fork.
-            if version.any_prerelease() {
-                let allow = match prerelease_selection {
-                    PrereleaseSelection::Allow => true,
-                    PrereleaseSelection::Disallow => false,
-                    // If the pre-release was provided via an existing file, rather than from the
-                    // current solve, accept it unless pre-releases are completely banned.
-                    PrereleaseSelection::PreferStable => match source {
-                        PreferenceSource::Resolver => false,
-                        PreferenceSource::Lock
-                        | PreferenceSource::Environment
-                        | PreferenceSource::RequirementsTxt => true,
-                    },
-                };
-                if !allow {
-                    continue;
-                }
+            if version.any_prerelease() && !prerelease_selection.allows_preference(source) {
+                continue;
             }
-
             // Check for a remote distribution that matches the preferred version
             if let Some((version_map, file)) = version_maps
                 .iter()
@@ -608,17 +593,7 @@ impl CandidateSelector {
             // TODO(zanieb): Now that `--exclude-newer` is user facing we may want to consider
             // flagging this behavior such that we _will_ report filtered distributions due to
             // exclude-newer in our error messages.
-            if matches!(
-                candidate.dist(),
-                CandidateDist::Incompatible {
-                    incompatible_dist: IncompatibleDist::Source(IncompatibleSource::ExcludeNewer(
-                        _
-                    )) | IncompatibleDist::Wheel(
-                        IncompatibleWheel::ExcludeNewer(_)
-                    ),
-                    ..
-                }
-            ) {
+            if candidate.dist().excluded_by_timestamp() {
                 continue;
             }
 
@@ -807,6 +782,17 @@ pub(crate) enum CandidateDist<'a> {
 }
 
 impl<'a> CandidateDist<'a> {
+    pub(crate) fn excluded_by_timestamp(&self) -> bool {
+        matches!(
+            self,
+            CandidateDist::Incompatible {
+                incompatible_dist: IncompatibleDist::Source(IncompatibleSource::ExcludeNewer(_))
+                    | IncompatibleDist::Wheel(IncompatibleWheel::ExcludeNewer(_)),
+                ..
+            }
+        )
+    }
+
     /// For an installable dist, return the prioritized distribution.
     fn prioritized(&self) -> Option<&'a PrioritizedDist> {
         match self {
@@ -944,5 +930,22 @@ impl Name for Candidate<'_> {
 impl DistributionMetadata for Candidate<'_> {
     fn version_or_url(&self) -> uv_distribution_types::VersionOrUrlRef<'_> {
         uv_distribution_types::VersionOrUrlRef::Version(self.version)
+    }
+}
+
+impl PrereleaseSelection {
+    pub(crate) fn allows_preference(self, source: PreferenceSource) -> bool {
+        match self {
+            Self::Allow => true,
+            Self::Disallow => false,
+            // If the pre-release was provided via an existing file, rather than from the
+            // current solve, accept it unless pre-releases are completely banned.
+            Self::PreferStable => match source {
+                PreferenceSource::Resolver => false,
+                PreferenceSource::Lock
+                | PreferenceSource::Environment
+                | PreferenceSource::RequirementsTxt => true,
+            },
+        }
     }
 }

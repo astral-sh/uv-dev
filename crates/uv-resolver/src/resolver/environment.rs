@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use uv_normalize::PackageName;
 
 use itertools::Itertools;
 use tracing::trace;
@@ -123,6 +124,26 @@ enum Kind {
 }
 
 impl ResolverEnvironment {
+    pub(super) fn registry_domain(
+        &self,
+        workspace: &BTreeSet<PackageName>,
+    ) -> Option<(MarkerTree, &Arc<[MarkerTree]>)> {
+        let Kind::Universal {
+            markers,
+            initial_forks,
+            include,
+            exclude,
+        } = &self.kind
+        else {
+            return None;
+        };
+        include
+            .iter()
+            .chain(exclude.iter())
+            .all(|item| workspace.contains(item.package()))
+            .then_some((*markers, initial_forks))
+    }
+
     /// Create a resolver environment that is fixed to one and only one marker
     /// environment.
     ///
