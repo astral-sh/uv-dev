@@ -6,6 +6,7 @@ use indoc::indoc;
 use uv_cache::CacheBucket;
 use uv_static::EnvVars;
 
+use uv_test::packse::WheelBuilder;
 use uv_test::{assert_path_missing, uv_snapshot};
 
 /// An invalid tag must not authorize pruning an unrelated directory.
@@ -402,6 +403,58 @@ fn prune_unzipped() -> Result<()> {
 
     hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     ");
+
+    Ok(())
+}
+
+/// `cache prune --ci` leaves hardlinked files from pre-built wheels in the cache
+/// (astral-sh/uv#24194). Removing the cache link would keep the payload out of the
+/// saved CI cache while leaving the installed file intact.
+#[test]
+fn prune_ci_hardlinked_wheel() -> Result<()> {
+    let context = uv_test::test_context!("3.13")
+        .with_filtered_file_counts()
+        .with_filtered_sizes_and_units();
+
+    // The shared file store only holds payloads of at least 1 KiB.
+    let payload = "x".repeat(1024);
+    let (filename, wheel) = WheelBuilder::new(&"example".parse()?, &"1.0".parse()?)
+        .files(&[("example/payload.dat", &payload)])
+        .build();
+    let wheel_path = context.temp_dir.child(filename);
+    wheel_path.write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--link-mode", "hardlink"])
+        .arg(wheel_path.path()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + example==1.0 (from file://[TEMP_DIR]/example-1.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(context.filters(), context.prune().arg("--ci"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Pruning cache at: [CACHE_DIR]/
+    Removed [N] files ([SIZE])
+    ");
+
+    assert!(
+        uv_fs::directories(context.cache_bucket(CacheBucket::Archive))?
+            .next()
+            .is_none()
+    );
+
+    let objects = context.cache_files(CacheBucket::Files)?;
+    assert_eq!(objects.len(), 1);
+    let installed = context.site_packages().join("example/payload.dat");
+    assert_eq!(
+        uv_fs::is_same_file_allow_missing(&installed, &objects[0]),
+        Some(true)
+    );
 
     Ok(())
 }
