@@ -951,30 +951,40 @@ impl ToolRunSettings {
             generate_shell_completion: _,
         } = args;
 
-        // If `--upgrade` was passed explicitly, warn.
+        let tool_hints = |reinstall: bool| {
+            let mut hints = if reinstall {
+                uv_warnings::Hints::from(
+                    "Use `uv tool upgrade --all --reinstall` to reinstall all installed tools",
+                )
+            } else {
+                uv_warnings::Hints::from(
+                    "Use `uv tool upgrade --all` to upgrade all installed tools",
+                )
+            };
+            hints.push(format!(
+                "Use `{invocation_source} package@latest` to run the latest version of a tool"
+            ));
+            if !with.is_empty() || !with_requirements.is_empty() {
+                hints.push(format!(
+                    "Use `{invocation_source} --refresh package` to refresh additional dependencies"
+                ));
+            }
+            if reinstall {
+                hints.push("Use `uv cache prune` to clear cached tool environments");
+            }
+            hints
+        };
         if installer.upgrade || !installer.upgrade_package.is_empty() {
-            if with.is_empty() && with_requirements.is_empty() {
-                warn_user_once!(
-                    "Tools cannot be upgraded via `{invocation_source}`; use `uv tool upgrade --all` to upgrade all installed tools, or `{invocation_source} package@latest` to run the latest version of a tool."
-                );
-            } else {
-                warn_user_once!(
-                    "Tools cannot be upgraded via `{invocation_source}`; use `uv tool upgrade --all` to upgrade all installed tools, `{invocation_source} package@latest` to run the latest version of a tool, or `{invocation_source} --refresh package` to upgrade any `--with` dependencies."
-                );
-            }
+            warn_user_once!(
+                "Tools cannot be upgraded via `{invocation_source}`";
+                hint: tool_hints(false)
+            );
         }
-
-        // If `--reinstall` was passed explicitly, warn.
         if installer.reinstall.reinstall || !installer.reinstall.reinstall_package.is_empty() {
-            if with.is_empty() && with_requirements.is_empty() {
-                warn_user_once!(
-                    "Tools cannot be reinstalled via `{invocation_source}`; use `uv tool upgrade --all --reinstall` to reinstall all installed tools, `{invocation_source} package@latest` to run the latest version of a tool, or `uv cache prune` to clear any cached tool environments."
-                );
-            } else {
-                warn_user_once!(
-                    "Tools cannot be reinstalled via `{invocation_source}`; use `uv tool upgrade --all --reinstall` to reinstall all installed tools, `{invocation_source} package@latest` to run the latest version of a tool, `{invocation_source} --refresh package` to reinstall any `--with` dependencies, or `uv cache prune` to clear any cached tool environments."
-                );
-            }
+            warn_user_once!(
+                "Tools cannot be reinstalled via `{invocation_source}`";
+                hint: tool_hints(true)
+            );
         }
 
         let filesystem_install_mirrors = filesystem
