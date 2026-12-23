@@ -22,6 +22,10 @@ If you’d like to pursue explicit creation syntax, a focused proposal for how i
 
 The main request is for consistent object-first syntax or explicit verbs for operations that make changes. The source and documentation agree that `uv venv` accepts a destination path and that `--help` displays creation help. astral-sh/uv#9805 covers the concrete listing example. The broader command-design proposal extends beyond that feature. Requiring an explicit verb would affect callers that use the existing positional path syntax.
 
+## Maintainer assessment
+
+A maintainer asked whether the reporter was proposing a full conversion to object-first commands and considered that scope unrealistic. They cited the breaking change for existing users and the friction for users coming from other packaging tools with familiar verb-first commands. The maintainer suggested a personal wrapper that translates the preferred syntax into existing commands as a workaround. The assessment concerns a wholesale redesign. Virtual environment listing remains tracked in astral-sh/uv#9805.
+
 ## Related
 
 - astral-sh/uv#9805 (issue, open) — Add uv venv list. Tracks the exact read-only command the reporter expected, with a proposal to enumerate and switch between virtual environments. It addresses environment listing within the broader command-design feedback.
