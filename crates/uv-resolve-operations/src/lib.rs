@@ -1,11 +1,9 @@
 //! Dependency resolution workflows used by uv commands.
 
 use std::collections::BTreeMap;
-use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use owo_colors::OwoColorize;
 use uv_client::{BaseClientBuilder, RegistryClient};
 use uv_command_support::Printer;
 use uv_configuration::{
@@ -19,6 +17,7 @@ use uv_distribution_types::{
     ResolutionDiagnostic, ResolutionRecorder, UnresolvedRequirement,
     UnresolvedRequirementSpecification,
 };
+use uv_errors::Hinted;
 use uv_installer::SitePackages;
 use uv_normalize::PackageName;
 use uv_pep508::{MarkerEnvironment, MarkerTree, RequirementOrigin};
@@ -34,6 +33,7 @@ use uv_resolver::{
     Preferences, PythonRequirement, Resolver, ResolverEnvironment, ResolverOutput, UpgradePackages,
 };
 use uv_types::{BuildContext, HashStrategy};
+use uv_warnings::warn_user;
 
 use crate::loggers::ResolveLogger;
 use crate::reporters::ResolverReporter;
@@ -385,18 +385,8 @@ pub async fn resolve(
 }
 
 /// Report any diagnostics on resolved distributions.
-pub fn diagnose_resolution(
-    diagnostics: &[ResolutionDiagnostic],
-    printer: Printer,
-) -> Result<(), Error> {
+pub fn diagnose_resolution(diagnostics: &[ResolutionDiagnostic]) {
     for diagnostic in diagnostics {
-        writeln!(
-            printer.stderr(),
-            "{}{} {}",
-            "warning".yellow().bold(),
-            ":".bold(),
-            diagnostic.message().bold()
-        )?;
+        warn_user!("{}", diagnostic.message().bold(); hint: diagnostic.hints());
     }
-    Ok(())
 }

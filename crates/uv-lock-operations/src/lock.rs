@@ -1100,7 +1100,7 @@ async fn do_lock(
             logger.on_complete(resolution.len(), start, printer)?;
 
             // Notify the user of any resolution diagnostics.
-            uv_resolve_operations::diagnose_resolution(resolution.diagnostics(), printer)?;
+            uv_resolve_operations::diagnose_resolution(resolution.diagnostics());
 
             let manifest = ResolverManifest::new(
                 members,

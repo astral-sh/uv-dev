@@ -550,7 +550,7 @@ pub async fn pip_sync(
     };
 
     // Notify the user of any resolution diagnostics.
-    uv_resolve_operations::diagnose_resolution(resolution.diagnostics(), printer)?;
+    uv_resolve_operations::diagnose_resolution(resolution.diagnostics());
 
     // Notify the user of any environment diagnostics.
     if strict && !dry_run.enabled() {
