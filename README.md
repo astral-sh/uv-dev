@@ -14,7 +14,7 @@ The uv 0.14.0 parser reads the file as bytes. Its opening-tag check accepts a ma
 
 ## Reproduction
 
-Reproducible on Linux x86_64 with uv 0.14.0 and CPython 3.13.5, and with the installed uv 0.13.12 and CPython 3.12.3. The uv 0.14.0 Linux wheel and CPython 3.13.5 were installed in temporary directories. Each run used a temporary directory outside the repository, a clean environment with user configuration disabled, and a base interpreter verified to lack `intelhex`. Windows 10 was the reported platform. The reproduction was run on Linux.
+Before the fix, the bug reproduced on Linux x86_64 with uv 0.14.0 and CPython 3.13.5, and with the installed uv 0.13.12 and CPython 3.12.3. The uv 0.14.0 Linux wheel and CPython 3.13.5 were installed in temporary directories. Each run used a temporary directory outside the repository, a clean environment with user configuration disabled, and a base interpreter verified to lack `intelhex`. Windows 10 was the reported platform. The reproduction was run on Linux.
 
 With the desired uv and Python on `PATH`, create the byte variants and run them from a fresh directory.
 
@@ -62,10 +62,21 @@ SH
 
 The existing integration test `run_pep723_script` in `crates/uv/tests/project/run.rs` checks that a first-line metadata block without a BOM installs the script dependency and takes precedence over workspace dependencies. The parser test `simple` in `crates/uv-scripts/src/lib.rs` checks first-line parsing without a BOM. Neither fixture covers the BOM case.
 
+## Fix
+
+The parser now accepts a PEP 723 opening marker immediately after a leading UTF-8 BOM and keeps the BOM in the script prelude when updating metadata. The two metadata insertion paths, used by `uv init --script` and `uv add --script`, separate the BOM from the body so it stays at byte zero when they write the script.
+
+Before the fix, both parent regression tests passed with snapshots of the failure. With the corrected expectations, the run test failed with the missing import and the init test failed because initialization succeeded for an already annotated script. The init and add writer fixtures also failed because both placed the BOM after the metadata. A separate add reproduction on an already annotated script wrote a second metadata block above the unrecognized one.
+
+Eight focused debug-profile integration tests passed on Linux after the fix. They covered dependency installation for the parent run regression, refusal to reinitialize the annotated script, init-to-run and add-to-update-to-run round trips that preserve the BOM, and existing PEP 723 and shebang behavior. The debug binary also installed `intelhex==2.3.0` and ran the original fixture with CRLF line endings on CPython 3.13.18. Rust formatting and `git diff --check` passed.
+
 ## Related
 
+- astral-sh/uv-dev#3806 supplied the parent run and init regression tests.
 - astral-sh/uv#22624 (open) skips invalid `# /// script` matches so they do not hide a later valid block. Its patch keeps the line-start requirement that rejects the opener directly after a BOM.
 - astral-sh/uv#6700 (closed) reports silently skipped dependencies when bare blank lines interrupt the metadata block after a recognized opener.
 - astral-sh/uv#6704 (merged) adds a diagnostic for interrupted blocks once uv recognizes the opener.
 - astral-sh/uv-dev#99, reviewed through astral-sh/uv#18617, also skips misleading earlier matches and retains the line-start requirement.
 - Other related reports concern invocation (astral-sh/uv#8317 and astral-sh/uv#9483), closing-tag whitespace (astral-sh/uv#10918 and astral-sh/uv#20944), and BOM handling for `.python-version` (astral-sh/uv#23568).
+
+Pull request: https://github.com/astral-sh/uv-dev/pull/3807

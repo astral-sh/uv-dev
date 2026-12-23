@@ -1,0 +1,11 @@
+{
+  "outcome": "fixed",
+  "summary": "uv now recognizes PEP 723 metadata immediately after a UTF-8 byte-order mark and keeps the mark at the start of the file when writing metadata. The updated parent regressions verify that `uv run` installs inline dependencies and `uv init` rejects reinitializing an annotated script. The init and add round trips verify that rewritten scripts still run.",
+  "validation": [
+    "Eight focused debug-profile integration tests passed on Linux, including both parent regressions and the init and add round trips.",
+    "The debug CLI installed intelhex and ran the UTF-8 BOM fixture with CRLF line endings on CPython 3.13.18.",
+    "cargo +stable fmt --all -- --check",
+    "git diff --check"
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3807"
+}
