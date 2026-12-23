@@ -73,6 +73,13 @@ When using the system store, uv relies on
 Windows, it delegates certificate verification to the operating system. On Linux, it loads the
 system roots and verifies certificates with `webpki`.
 
+On macOS, uv's HTTP client uses [Apple's Trust Store](https://support.apple.com/en-us/103272)
+via `SecTrust` by default. macOS also ships a separate CA bundle at `/etc/ssl/cert.pem`. Setting
+`SSL_CERT_FILE=/etc/ssl/cert.pem` tells uv to use that bundle instead, bypassing the operating
+system's certificate revocation checks.
+
+To fetch Git dependencies over HTTPS, uv runs `git fetch`, which uses Git's own TLS settings.
+
 ## Custom certificates
 
 To use custom CA certificates, set the
