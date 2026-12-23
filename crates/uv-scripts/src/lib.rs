@@ -27,6 +27,7 @@ pub use uv_configuration::ExcludeDependency;
 pub use uv_workspace::pyproject::OverrideDependency;
 
 static FINDER: LazyLock<Finder> = LazyLock::new(|| Finder::new(b"# /// script"));
+const UTF8_BOM: &str = "\u{feff}";
 
 /// A PEP 723 item, either read from a script on disk or provided via `stdin`.
 #[derive(Debug)]
@@ -238,8 +239,12 @@ impl Pep723Script {
         };
         let metadata = Pep723Metadata::from_str(&default_metadata)?;
 
-        // Extract the shebang and script content.
-        let (shebang, postlude) = extract_shebang(contents)?;
+        let (bom, shebang, postlude) = split_script_prelude(contents)?;
+        let prelude = if shebang.is_empty() {
+            bom.to_string()
+        } else {
+            format!("{bom}{shebang}\n")
+        };
 
         // Add a newline to the beginning if it starts with a valid metadata comment line.
         let postlude = if postlude.strip_prefix('#').is_some_and(|postlude| {
@@ -250,18 +255,10 @@ impl Pep723Script {
         }) {
             format!("\n{postlude}")
         } else {
-            postlude
+            postlude.to_string()
         };
 
-        Ok((
-            if shebang.is_empty() {
-                String::new()
-            } else {
-                format!("{shebang}\n")
-            },
-            metadata,
-            postlude,
-        ))
+        Ok((prelude, metadata, postlude))
     }
 
     /// Create a PEP 723 script at the given path.
@@ -286,15 +283,16 @@ impl Pep723Script {
         let metadata = serialize_metadata(&default_metadata);
 
         let script = if let Some(existing_contents) = existing_contents {
-            let (mut shebang, contents) = extract_shebang(&existing_contents)?;
-            if !shebang.is_empty() {
-                shebang.push_str("\n#\n");
+            let (bom, shebang, contents) = split_script_prelude(&existing_contents)?;
+            let shebang = if shebang.is_empty() {
+                String::new()
+            } else {
                 // If the shebang doesn't contain `uv`, it's probably something like
                 // `#! /usr/bin/env python`, which isn't going to respect the inline metadata.
                 // Issue a warning for users who might not know that.
                 // TODO: There are a lot of mistakes we could consider detecting here, like
                 // `uv run` without `--script` when the file doesn't end in `.py`.
-                if !regex::regex!(r"\buv\b").is_match(&shebang) {
+                if !regex::regex!(r"\buv\b").is_match(shebang) {
                     warn_user!(
                         "If you execute `{}` directly, it might ignore its inline metadata",
                         file.to_string_lossy().cyan();
@@ -304,9 +302,10 @@ impl Pep723Script {
                         ),
                     );
                 }
-            }
+                format!("{shebang}\n#\n")
+            };
             indoc::formatdoc! {r"
-            {shebang}{metadata}
+            {bom}{shebang}{metadata}
             {contents}" }
         } else if bare {
             metadata
@@ -509,8 +508,11 @@ impl ScriptTag {
             return Ok(None);
         };
 
-        // The opening pragma must be the first line, or immediately preceded by a newline.
-        if !(index == 0 || matches!(contents[index - 1], b'\r' | b'\n')) {
+        // The opening pragma must start a line. A UTF-8 BOM may precede it on the first line.
+        if !(index == 0
+            || matches!(contents[index - 1], b'\r' | b'\n')
+            || &contents[..index] == UTF8_BOM.as_bytes())
+        {
             return Ok(None);
         }
 
@@ -673,10 +675,12 @@ impl ScriptTag {
     }
 }
 
-/// Extracts the shebang line from the given file contents and returns it along with the remaining
-/// content.
-fn extract_shebang(contents: &[u8]) -> Result<(String, String), Pep723Error> {
+/// Split a Python script into its UTF-8 BOM, shebang line, and remaining content.
+fn split_script_prelude(contents: &[u8]) -> Result<(&str, &str, &str), Pep723Error> {
     let contents = std::str::from_utf8(contents)?;
+    let (bom, contents) = contents
+        .strip_prefix(UTF8_BOM)
+        .map_or(("", contents), |contents| (UTF8_BOM, contents));
 
     if contents.starts_with("#!") {
         // Find the first newline.
@@ -700,12 +704,12 @@ fn extract_shebang(contents: &[u8]) -> Result<(String, String), Pep723Error> {
         };
 
         // Extract the shebang line.
-        let shebang = contents[..index].to_string();
-        let script = contents[index + width..].to_string();
+        let shebang = &contents[..index];
+        let script = &contents[index + width..];
 
-        Ok((shebang, script))
+        Ok((bom, shebang, script))
     } else {
-        Ok((String::new(), contents.to_string()))
+        Ok((bom, "", contents))
     }
 }
 

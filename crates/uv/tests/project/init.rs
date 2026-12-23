@@ -1085,7 +1085,7 @@ fn init_script_create_directory() -> Result<()> {
 // Init script should fail if file is already a PEP 723 script
 #[test]
 fn init_script_file_conflicts() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context!("3.12").with_filter(("\u{feff}", "[BOM]"));
 
     let child = context.temp_dir.child("foo");
     child.create_dir_all()?;
@@ -1102,7 +1102,7 @@ fn init_script_file_conflicts() -> Result<()> {
     error: `name_conflict.py` is already a PEP 723 script; use `uv run` to execute it
     ");
 
-    let contents = "print(\"Hello, world!\")";
+    let contents = "\u{feff}print(\"Hello, world!\")";
     fs_err::write(child.join("existing_script.py"), contents)?;
 
     uv_snapshot!(context.filters(), context.init().current_dir(&child).arg("--script").arg("existing_script.py"), @"
@@ -1113,25 +1113,29 @@ fn init_script_file_conflicts() -> Result<()> {
 
     let existing_script = context.read("foo/existing_script.py");
 
-    assert_snapshot!(
-        existing_script, @r#"
-    # /// script
-    # requires-python = ">=3.12"
-    # dependencies = []
-    # ///
+    insta::with_settings!({ filters => context.filters() }, {
+        assert_snapshot!(existing_script, @r#"
+        [BOM]# /// script
+        # requires-python = ">=3.12"
+        # dependencies = []
+        # ///
 
-    print("Hello, world!")
-    "#
-    );
+        print("Hello, world!")
+        "#);
+    });
+
+    uv_snapshot!(context.filters(), context.run().current_dir(&child).arg("existing_script.py"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello, world!
+    ");
 
     Ok(())
 }
 
-/// `uv init --script` misses the metadata after the BOM and prepends a new block. This moves the
-/// BOM into the script body, where Python rejects it. See astral-sh/uv#24213.
 #[test]
 fn init_pep723_script_with_utf8_bom() -> Result<()> {
-    let context = uv_test::test_context!("3.13").with_filter(("\u{feff}", "[BOM]"));
+    let context = uv_test::test_context!("3.13");
 
     let contents = indoc! {r#"
         # /// script
@@ -1140,25 +1144,21 @@ fn init_pep723_script_with_utf8_bom() -> Result<()> {
 
         print("Hello, world!")
     "#};
-    context
-        .temp_dir
-        .child("script.py")
-        .write_str(&format!("\u{feff}{contents}"))?;
+    let contents = format!("\u{feff}{contents}");
+    context.temp_dir.child("script.py").write_str(&contents)?;
 
     uv_snapshot!(context.filters(), context.init().arg("--script").arg("script.py"), @"
-    exit_code: 0 (success)
+    exit_code: 2 (failure)
     ----- stderr -----
-    Initialized script at `script.py`
+    error: `script.py` is already a PEP 723 script; use `uv run` to execute it
     ");
+    assert_eq!(context.read("script.py"), contents);
 
-    uv_snapshot!(context.filters(), context.run().arg("script.py").env(EnvVars::PYTHONIOENCODING, "utf-8"), @r#"
-    exit_code: 1 (failure)
-    ----- stderr -----
-      File "[TEMP_DIR]/script.py", line 6
-        [BOM]# /// script
-        ^
-    SyntaxError: invalid non-printable character U+FEFF
-    "#);
+    uv_snapshot!(context.filters(), context.run().arg("script.py"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello, world!
+    ");
 
     Ok(())
 }
