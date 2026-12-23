@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 18570,
+        "title": "docs: Add migration guides from pip, poetry, and pipenv",
+        "url": "https://github.com/astral-sh/uv/pull/18570",
+        "state": "closed",
+        "reason": "Proposed a command table for pip install, pip list, and pip freeze, mapping them to uv pip commands. It closed without merging and targeted the pip-compatible workflow. The new issue asks how to choose between that workflow and uv projects, and also requests changes to top-level help."
+      },
+      {
+        "kind": "pull_request",
+        "number": 12382,
+        "title": "Add a migration guide from pip to uv projects",
+        "url": "https://github.com/astral-sh/uv/pull/12382",
+        "state": "merged",
+        "reason": "Added the existing pip-to-project guide, including requirements-file import with uv add -r and how project environments are synced. The guide sits under Guides → Migration. The new issue asks for a short comparison in Getting Started and similar guidance in CLI help."
+      },
+      {
+        "kind": "issue",
+        "number": 6926,
+        "title": "Guidance on project management",
+        "url": "https://github.com/astral-sh/uv/issues/6926",
+        "state": "open",
+        "reason": "Reports similar confusion about when to use requirements files, virtual environments, and pyproject.toml. The reporter clarified that they want broader guidance on project-management practices and why to choose them. A maintainer pointed to astral-sh/uv#5200 and the pip interface docs."
+      },
+      {
+        "kind": "issue",
+        "number": 5200,
+        "title": "Write migration guides",
+        "url": "https://github.com/astral-sh/uv/issues/5200",
+        "state": "open",
+        "reason": "Tracks migration guides across tools and links to the merged pip-to-project guide in astral-sh/uv#12382. Its scope is writing migration guides. The new proposal concerns a shorter command comparison and the organization of top-level help."
+      },
+      {
+        "kind": "issue",
+        "number": 9219,
+        "title": "What's the difference between `uv pip install` and `uv add`",
+        "url": "https://github.com/astral-sh/uv/issues/9219",
+        "state": "closed",
+        "reason": "A maintainer answered the same command-choice question by distinguishing direct environment operations from managing declared project dependencies. The discussion resolved a support question. The new report proposes making that answer easier to find in the docs and CLI."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and queried open, closed, and merged PRs using authenticated gh. Literal queries covered “coming from pip,” “cheat sheet,” project commands, uv --help, uv pip list and freeze, uv tree and export, uv add -r requirements.txt, and the folder-renaming title. Conceptual and fix searches covered migration guides, onboarding, command grouping, installed-package inventories, and requirements import. The CLI PR search omitted a known merged guide, so I supplemented it with GitHub PR search, commit history, and authenticated PR detail reads. Reviewed maintainer comments and followed migration and help references. Ruled out astral-sh/uv#18963, which requests a new top-level list command, astral-sh/uv#16382, which requests removing or hiding uv pip, and astral-sh/uv#5693, which groups options within subcommand help."
+  },
+  "type": "enhancement",
+  "type_reason": "The title mentions folder renaming, and the body describes pip onboarding. The body requests a prominent command table and clearer top-level help. The reported command behavior matches the docs and help definitions. Existing migration work covers parts of the explanation, with no matching request for the combined onboarding changes.",
+  "summary": "The closest precedents are the merged pip-to-project guide in astral-sh/uv#12382 and the closed pip-compatible command-table proposal in astral-sh/uv#18570. The new issue asks for a Getting Started reference that connects both workflows and clearer grouping in uv --help.",
+  "draft_response": "If you’re starting with a requirements file, use `uv init` if you don’t already have a project, then `uv add -r requirements.txt` to record the dependencies in `pyproject.toml` and sync the project environment. Use `uv sync` for dependencies the project already declares. `uv pip list` and `uv pip freeze` show what’s installed in the selected environment. `uv tree` shows the project dependency tree, and `uv export` exports the project lockfile.\n\nA short table in Getting Started could make those choices easier to find, with matching project and pip-compatible labels in `uv --help`. The existing guide walks through the requirements import. [Migrating from pip to a uv project](https://docs.astral.sh/uv/guides/migration/pip-to-project/#importing-requirements-files)"
+}
