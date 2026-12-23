@@ -12,6 +12,7 @@ use uv_normalize::{ExtraName, PackageName};
 use uv_pep440::Version;
 use uv_pep508::{MarkerTree, Scheme, VerbatimUrl, expand_env_vars, split_scheme};
 use uv_pypi_types::{HashDigest, ParsedUrl};
+use uv_redacted::SafeUrl;
 
 use crate::resolution::AnnotatedDist;
 
@@ -98,10 +99,10 @@ fn rebase_requirement_path(url: &VerbatimUrl, path: &Path, editable: bool) -> Op
     )
 }
 
-/// A pinned Git source cannot be written as a requirement using its variable references.
+/// A requirements file cannot represent the selected Git source.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "Cannot pin the repository for `{0}` in `requirements.txt` with the supplied environment variables. Use an explicit Git URL and percent-encode delimiters in the repository path."
+    "Cannot pin the repository for `{0}` in `requirements.txt`. Use an explicit Git URL with a percent-encoded repository path and a separate revision."
 )]
 pub struct UnpinnableGitRequirement(PackageName);
 
@@ -116,22 +117,25 @@ pub(crate) struct RequirementsTxtDist<'dist> {
 }
 
 impl<'dist> RequirementsTxtDist<'dist> {
-    /// A variable can supply a URL delimiter that moves the commit into a
-    /// query or fragment. Check the expanded template against the source being pinned.
-    pub(super) fn validate_git_template(&self) -> Result<(), UnpinnableGitRequirement> {
+    /// Check the URL that an installer will read. A variable can move the commit
+    /// into a different component, and a canonical URL can mask a password.
+    pub(super) fn validate_git_requirement(&self) -> Result<(), UnpinnableGitRequirement> {
         let VersionOrUrlRef::Url(url) = self.dist.version_or_url() else {
             return Ok(());
         };
         if !url.scheme().starts_with("git+") {
             return Ok(());
         }
-        let Some(given) = url.given().filter(|given| given.contains("${")) else {
+        let given = url.verbatim();
+        let expanded = expand_env_vars(&given);
+        if expanded == url.as_str() {
             return Ok(());
-        };
-        let actual = VerbatimUrl::parse_url(expand_env_vars(given))
+        }
+        let actual = SafeUrl::parse(&expanded)
             .ok()
-            .and_then(|url| ParsedUrl::try_from(url.into_url()).ok());
-        if !ParsedUrl::try_from(url.to_url()).is_ok_and(|expected| actual == Some(expected)) {
+            .and_then(|url| ParsedUrl::try_from(url).ok())
+            .map(SafeUrl::from);
+        if actual.as_ref() != Some(url.raw()) {
             return Err(UnpinnableGitRequirement(self.name().clone()));
         }
         Ok(())
