@@ -2,36 +2,70 @@
 
 **Issue** astral-sh/uv#24213
 
-**Classification** bug
-
 ## Summary
 
-The reporter ran `uv run test.py` with uv 0.14.0 and Python 3.13.5 on Windows 10. The file starts with a UTF-8 byte-order mark (BOM) immediately followed by a PEP 723 block that declares `requires-python = ">=3.10"` and `intelhex==2.3.0`. In an environment without that package, uv runs the script without a metadata warning and Python reports `ModuleNotFoundError: No module named 'intelhex'`. The reporter confirmed that adding a blank line before the block works while keeping the BOM.
-
-An open parser PR addresses a similar silent metadata skip when an invalid marker hides a later block. A historical issue and merged fix cover diagnostics for a block interrupted after its opener. No existing item covered a first-line opener after a UTF-8 BOM.
-
-## Draft response
-
-In uv 0.14.0, a UTF-8 BOM immediately before `# /// script` causes uv to treat the script as having no inline metadata. `uv run` then skips the script’s dependency setup, which explains the import error you reported. As a workaround, you can keep the BOM and add a blank line before `# /// script`.
+The reporter used `uv run test.py` with uv 0.14.0 and Python 3.13.5 on Windows 10. The script starts with a UTF-8 byte-order mark (BOM) immediately followed by a PEP 723 block declaring `requires-python = ">=3.10"` and `intelhex==2.3.0`. The reporter expected uv to install the declared dependency before running the script. Python instead reported `ModuleNotFoundError: No module named 'intelhex'`, and uv emitted no metadata warning. Adding a blank line before the block while retaining the BOM let the script run successfully.
 
 ## Classification
 
-The uv 0.14.0 source and the checkout both reject the first-line `# /// script` marker after a UTF-8 BOM and return the same result as a script with no metadata. That skips the documented inline dependency setup. Earlier parser history contains the same check, and the related work covers different triggers.
+Bug. The scripts guide describes automatic environment setup for declared inline dependencies. Python 3.13.5 compiled both BOM fixtures successfully, and the placement of the opening marker determined whether uv installed the dependency. The behavior also occurred on uv 0.13.12. [Declaring script dependencies](https://docs.astral.sh/uv/guides/scripts/#declaring-script-dependencies)
+
+The uv 0.14.0 parser reads the file as bytes. Its opening-tag check accepts a marker at byte offset zero or immediately after CR or LF. With a BOM directly before the marker, the marker starts at offset three and the preceding byte is `BF`. This check returns absent metadata before TOML parsing. [Released parser](https://github.com/astral-sh/uv/blob/5fa93ac02c84eea0a6dd6eb672562b94d79a75a6/crates/uv-scripts/src/lib.rs#L506-L522)
+
+## Reproduction
+
+Reproducible on Linux x86_64 with uv 0.14.0 and CPython 3.13.5, and with the installed uv 0.13.12 and CPython 3.12.3. The uv 0.14.0 Linux wheel and CPython 3.13.5 were installed in temporary directories. Each run used a temporary directory outside the repository, a clean environment with user configuration disabled, and a base interpreter verified to lack `intelhex`. Windows 10 was the reported platform. The reproduction was run on Linux.
+
+With the desired uv and Python on `PATH`, create the byte variants and run them from a fresh directory.
+
+```sh
+python_executable=$(command -v python3)
+uv_directory=$(dirname "$(command -v uv)")
+cd "$(mktemp -d "${TMPDIR:-/tmp}/uv-24213.XXXXXX")" || exit 1
+mkdir home tmp
+
+"$python_executable" -I - <<'PY'
+from codecs import BOM_UTF8
+from importlib.util import find_spec
+from pathlib import Path
+
+assert find_spec("intelhex") is None
+script = b'''# /// script
+# requires-python = ">=3.10"
+# dependencies = ["intelhex==2.3.0"]
+# ///
+
+import intelhex
+'''
+Path("test.py").write_bytes(BOM_UTF8 + script)
+Path("no-bom.py").write_bytes(script)
+Path("blank-line.py").write_bytes(BOM_UTF8 + b"\n" + script)
+Path("test-crlf.py").write_bytes(BOM_UTF8 + script.replace(b"\n", b"\r\n"))
+PY
+
+env -i PATH="$uv_directory:/usr/bin:/bin" HOME="$PWD/home" TMPDIR="$PWD/tmp" \
+    UV_CACHE_DIR="$PWD/cache" UV_PYTHON="$python_executable" UV_NO_CONFIG=1 \
+    UV_NO_PYTHON_DOWNLOADS=1 UV_NO_BUILD=1 bash --noprofile --norc <<'SH'
+uv run test.py
+uv run no-bom.py
+uv run blank-line.py
+uv run test-crlf.py
+SH
+```
+
+| Command | Observed result |
+| --- | --- |
+| `uv run test.py` | Exit 1 with `ModuleNotFoundError: No module named 'intelhex'`. No dependency installation or metadata warning appeared. |
+| `uv run no-bom.py` | Installed one package and exited 0. |
+| `uv run blank-line.py` | Installed one package and exited 0 with the BOM retained, confirming the reported workaround. |
+| `uv run test-crlf.py` | Exit 1 with the same import error and no metadata warning on uv 0.14.0 with CPython 3.13.5. |
+
+The existing integration test `run_pep723_script` in `crates/uv/tests/project/run.rs` checks that a first-line metadata block without a BOM installs the script dependency and takes precedence over workspace dependencies. The parser test `simple` in `crates/uv-scripts/src/lib.rs` checks first-line parsing without a BOM. Neither fixture covers the BOM case.
 
 ## Related
 
-- astral-sh/uv#22624 (open) — Skip invalid `# /// script` occurrences when locating PEP 723 metadata. This changes the same opening-tag search and reproduces the same silent dependency skip and import error when an earlier invalid marker hides a later valid block. Its patch keeps the line-start check that rejects a marker immediately after a UTF-8 BOM.
-- astral-sh/uv#6700 (closed) — uv does not recognize dependencies declared in script. This also reported silently skipped script dependencies. Maintainers traced it to bare blank lines inside the comment block. uv had already recognized the opener in that case.
-- astral-sh/uv#6704 (merged) — Error on unclosed script tags. This added a user-facing error for the interrupted block in astral-sh/uv#6700. It runs after uv recognizes the opening tag, so a BOM-rejected opener never reaches that diagnostic.
-
-## Supporting evidence
-
-- The release commit for uv 0.14.0 is `5fa93ac02c84eea0a6dd6eb672562b94d79a75a6`. `Pep723Script::read` passes the raw file bytes to `ScriptTag::parse`. The opening-tag check accepts byte offset 0 or a tag immediately preceded by CR or LF. The BOM bytes `EF BB BF` put the tag at offset 3, with `BF` immediately before it, so the function returns `Ok(None)` before TOML parsing. The checkout has the same check. [Released parser](https://github.com/astral-sh/uv/blob/5fa93ac02c84eea0a6dd6eb672562b94d79a75a6/crates/uv-scripts/src/lib.rs#L506-L522)
-- For a local Python script, `uv run` passes that result through as absent metadata. The scripts guide describes automatic environment creation for dependencies declared in a recognized block. [Command dispatch](https://github.com/astral-sh/uv/blob/088beee13e32d7c6c15ec163c8df6bda1a120311/crates/uv-project-commands/src/run.rs#L1589-L1600) · [Scripts guide](https://docs.astral.sh/uv/guides/scripts/#declaring-script-dependencies)
-- A byte-level check found that the opener passes the predicate at offset 0 without a BOM and after a newline with the BOM. Python's tokenizer detected both BOM inputs as `utf-8-sig`. The Windows command and package installation were not rerun. [Python tokenizer](https://github.com/python/cpython/blob/3.13/Lib/tokenize.py#L426-L430)
-
-## Search scope
-
-Searched open and closed issues for the exact import error, `# /// script`, and reports of skipped inline dependencies across packages and platforms. Separately searched for UTF-8 BOM, byte-order mark, `utf-8-sig`, and first-line parsing. GitHub’s PR search was rate-limited, so I used PR listings across open, closed, and merged states, parser history, and linked discussions. I ruled out astral-sh/uv#8317 and astral-sh/uv#9483 as invocation cases, astral-sh/uv#10918 and astral-sh/uv#20944 as closing-tag whitespace cases, and astral-sh/uv#23568 as BOM handling for `.python-version`.
-
-The review also checked astral-sh/uv-dev#99 through the history of astral-sh/uv#18617. Like astral-sh/uv#22624, it skips misleading earlier matches and retains the same line-start requirement.
+- astral-sh/uv#22624 (open) skips invalid `# /// script` matches so they do not hide a later valid block. Its patch keeps the line-start requirement that rejects the opener directly after a BOM.
+- astral-sh/uv#6700 (closed) reports silently skipped dependencies when bare blank lines interrupt the metadata block after a recognized opener.
+- astral-sh/uv#6704 (merged) adds a diagnostic for interrupted blocks once uv recognizes the opener.
+- astral-sh/uv-dev#99, reviewed through astral-sh/uv#18617, also skips misleading earlier matches and retains the line-start requirement.
+- Other related reports concern invocation (astral-sh/uv#8317 and astral-sh/uv#9483), closing-tag whitespace (astral-sh/uv#10918 and astral-sh/uv#20944), and BOM handling for `.python-version` (astral-sh/uv#23568).

@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Reproduced on Linux x86_64 with uv 0.14.0 and CPython 3.13.5, and with uv 0.13.12 and CPython 3.12.3. In a temporary directory with intelhex absent, create test.py with UTF-8 BOM bytes EF BB BF immediately before `# /// script`, declare `requires-python = \">=3.10\"` and `dependencies = [\"intelhex==2.3.0\"]`, close the block with `# ///`, and add `import intelhex`. `uv run test.py` exited 1 with `ModuleNotFoundError: No module named 'intelhex'` and no metadata warning. Removing the BOM or inserting a blank line after it let uv install the dependency and exit 0. The report used Windows 10. Updated $TMPDIR/README.md with the commands and results."
+}
