@@ -1549,15 +1549,19 @@ async fn audit_ignore_config() {
         .await;
 
     // The vulnerability is suppressed by the config.
+    // The warning confirms that the CLI ignore also took effect.
     uv_snapshot!(context.filters(), context
         .audit()
         .arg("--preview-features")
         .arg("audit")
+        .arg("--ignore")
+        .arg("CVE-UNMATCHED-CLI")
         .arg("--service-url")
         .arg(server.uri()), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
+    warning: Ignored vulnerability `CVE-UNMATCHED-CLI` does not match any vulnerability in the project
     Found no known vulnerabilities and no adverse project statuses in 1 package
     ");
 }
@@ -1604,15 +1608,19 @@ async fn audit_ignore_until_fixed_config() {
         .await;
 
     // The vulnerability is suppressed because no fix is available.
+    // The warning confirms that the CLI ignore also took effect.
     uv_snapshot!(context.filters(), context
         .audit()
         .arg("--preview-features")
         .arg("audit")
+        .arg("--ignore-until-fixed")
+        .arg("CVE-UNMATCHED-CLI")
         .arg("--service-url")
         .arg(server.uri()), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
+    warning: Ignored vulnerability `CVE-UNMATCHED-CLI` does not match any vulnerability in the project
     Found no known vulnerabilities and no adverse project statuses in 1 package
     ");
 }

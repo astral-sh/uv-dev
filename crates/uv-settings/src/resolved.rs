@@ -1,7 +1,7 @@
 use uv_configuration::{
     BuildIsolation, BuildOptions, CompileBytecodeRequest, ExcludeNewer, ForkStrategy,
-    HashCheckingMode, IndexStrategy, KeyringProviderType, NoBinary, NoBuild, NoSources, Prerelease,
-    PrereleaseMode, PrereleasePackage, Reinstall, ResolutionMode, Upgrade,
+    HashCheckingMode, IndexStrategy, KeyringProviderType, NoSources, PackageSelector, Prerelease,
+    PrereleaseMode, PrereleasePackage, Reinstall, ResolutionMode, TrustedHost, Upgrade,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExtraBuildVariables, IndexLocations, PackageConfigSettings,
@@ -14,7 +14,7 @@ use uv_torch::{AmdGpuArchitecture, TorchMode};
 use uv_warnings::warn_user_once;
 use uv_workspace::pyproject::ExtraBuildDependencies;
 
-use crate::{IndexSettingsError, ResolverInstallerOptions};
+use crate::{GlobalOptions, IndexSettingsError, ResolverInstallerOptions};
 
 /// The CLI flag that requested a lock check.
 #[derive(Debug, Clone, Copy)]
@@ -184,7 +184,10 @@ fn warn_if_deprecated_prerelease_mode(prerelease: PrereleaseMode) -> PrereleaseM
 }
 
 /// Normalize the global and per-package prerelease modes, warning about deprecated values.
-pub fn resolve_prerelease(global: PrereleaseMode, mut package: PrereleasePackage) -> Prerelease {
+pub(crate) fn resolve_prerelease(
+    global: PrereleaseMode,
+    mut package: PrereleasePackage,
+) -> Prerelease {
     for mode in package.values_mut() {
         *mode = warn_if_deprecated_prerelease_mode(*mode);
     }
@@ -214,16 +217,16 @@ impl TryFrom<ResolverInstallerOptions> for ResolverInstallerSettings {
         let index_locations = value.indexes.try_into()?;
         Ok(Self {
             resolver: ResolverSettings {
-                build_options: BuildOptions::new(
-                    NoBinary::from_args(
+                build_options: BuildOptions {
+                    no_binary: PackageSelector::from_args(
                         value.no_binary,
                         value.no_binary_package.map_or_default(|list| list.packages),
                     ),
-                    NoBuild::from_args(
+                    no_build: PackageSelector::from_args(
                         value.no_build,
                         value.no_build_package.map_or_default(|list| list.packages),
                     ),
-                ),
+                },
                 config_setting: value.config_settings.unwrap_or_default(),
                 config_settings_package: value.config_settings_package.unwrap_or_default(),
                 variants_target: value.variants_target,
@@ -293,7 +296,7 @@ impl<'a> From<&'a ResolverInstallerSettings> for InstallerSettingsRef<'a> {
 }
 
 /// Resolve whether hashes are required for build dependencies, warning if the feature is experimental.
-pub fn resolve_build_hash_checking(require_build_hashes: Option<bool>) -> HashCheckingMode {
+pub(crate) fn resolve_build_hash_checking(require_build_hashes: Option<bool>) -> HashCheckingMode {
     if !require_build_hashes.unwrap_or_default() {
         return HashCheckingMode::Verify;
     }
@@ -304,4 +307,13 @@ pub fn resolve_build_hash_checking(require_build_hashes: Option<bool>) -> HashCh
         );
     }
     HashCheckingMode::Require
+}
+
+/// An explicit CLI host list replaces `UV_INSECURE_HOST`. Both extend the
+/// configured list of hosts for which certificate verification is disabled.
+pub fn resolve_insecure_hosts(
+    invocation: Option<Vec<TrustedHost>>,
+    configured: Option<Vec<TrustedHost>>,
+) -> Vec<TrustedHost> {
+    GlobalOptions::merge_allow_insecure_host(invocation, configured).unwrap_or_default()
 }

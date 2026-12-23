@@ -12,9 +12,7 @@ use uv_configuration::{
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
 use uv_normalize::PackageName;
 use uv_python_types::SystemPythonRequest;
-use uv_settings::{
-    BuildPackageList, Combine, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions,
-};
+use uv_settings::{BuildPackageList, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions};
 use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_warnings::owo_colors::OwoColorize;
 use uv_warnings::warn_user_once;
@@ -22,8 +20,8 @@ use uv_warnings::warn_user_once;
 use crate::{
     BuildIsolationArgs, BuildOptionsArgs, CompileBytecodeArgs, ExcludeNewerArgs, FetchArgs,
     IndexArgs, InstallerArgs, Maybe, PackageBuildIsolationArgs, PackageExcludeNewerArgs,
-    PipBuildOptionsArgs, RefreshArgs, RegistryClientArgs, ReinstallArgs, ResolverArgs,
-    ResolverInstallerArgs, SourcesArgs, UpgradeArgs, VersionSelectionArgs,
+    RefreshArgs, RegistryClientArgs, ReinstallArgs, ResolverArgs, ResolverInstallerArgs,
+    SourcesArgs, UpgradeArgs, VersionSelectionArgs,
 };
 
 /// An error caused by an invalid combination of command-line arguments.
@@ -269,29 +267,6 @@ impl TryFrom<RefreshArgs> for Refresh {
     }
 }
 
-impl TryFrom<PipBuildOptionsArgs> for PipOptions {
-    type Error = anyhow::Error;
-
-    fn try_from(args: PipBuildOptionsArgs) -> anyhow::Result<Self> {
-        let PipBuildOptionsArgs {
-            no_build,
-            build,
-            no_binary,
-            only_binary,
-        } = args;
-
-        Ok(Self {
-            no_build: flag(no_build, build, "build")?,
-            // An empty list lets the environment supply defaults when the user omits the flags.
-            // Commands without build flags leave both fields unset, so e.g. `UV_NO_BUILD=invalid`
-            // doesn't prevent `uv pip tree` from reading installed package metadata.
-            no_binary: Some(no_binary),
-            only_binary: Some(only_binary),
-            ..Self::default()
-        })
-    }
-}
-
 /// Convert command-line arguments into [`PipOptions`].
 pub(crate) trait IntoPipOptions {
     /// Convert command-line arguments into pip options using the effective configuration.
@@ -499,9 +474,8 @@ impl IndexArgs {
         let default_index = default_index
             .and_then(Maybe::into_option)
             .map(|index| index.resolve(configured_indexes))
-            .transpose()?
-            .map(|index| vec![index]);
-        let index = index
+            .transpose()?;
+        let mut index = index
             .map(|indexes| {
                 indexes
                     .into_iter()
@@ -512,8 +486,12 @@ impl IndexArgs {
             })
             .transpose()?;
 
+        if let Some(default_index) = default_index {
+            index.get_or_insert_default().insert(0, default_index);
+        }
+
         Ok(IndexOptions {
-            index: default_index.combine(index),
+            index,
             proxy_index: None,
             index_url: index_url.and_then(Maybe::into_option),
             extra_index_url: extra_index_url
