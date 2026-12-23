@@ -125,6 +125,77 @@ fn conflicting_extras_with_python_forks() -> Result<()> {
     Ok(())
 }
 
+/// Reusing the lock's Python forks during a targeted upgrade solves the Python 3.13+
+/// `compat-lowest` fork first. Its pin should not downgrade the project's main dependency on
+/// `platformdirs` (astral-sh/uv#23838).
+#[test]
+fn upgrade_package_with_conflicting_groups_and_python_forks() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.platformdirs.versions."4.3.6"]
+        requires_python = ">=3.11"
+        sdist = false
+
+        [packages.platformdirs.versions."4.15.1"]
+        requires_python = ">=3.11"
+        sdist = false
+
+        [packages.pydantic.versions."2.4.2"]
+        requires_python = ">=3.11"
+        sdist = false
+
+        [packages.pydantic.versions."2.8.0"]
+        requires_python = ">=3.11"
+        sdist = false
+        "#,
+    )?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.11"
+        dependencies = ["platformdirs>=4.3.6"]
+
+        [dependency-groups]
+        compat-lowest = [
+            "platformdirs==4.3.6",
+            "pydantic==2.4.2; python_version < '3.13'",
+            "pydantic==2.8.0; python_version >= '3.13'",
+        ]
+
+        [tool.uv]
+        conflicts = [[{ group = "main" }, { group = "compat-lowest" }]]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .args(["-P", "platformdirs"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    Updated platformdirs v4.3.6, v4.15.1 -> v4.3.6
+    ");
+
+    uv_snapshot!(context.filters(), context.tree().arg("--frozen"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    project v0.1.0
+    └── platformdirs v4.3.6
+    ");
+
+    Ok(())
+}
+
 /// Conflict discovery can provisionally visit a package that is later excluded after all
 /// transitive extras have been activated. Its dependencies must be evaluated under the package's
 /// reachability marker during that preliminary traversal.
