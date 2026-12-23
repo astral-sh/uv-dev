@@ -7353,25 +7353,24 @@ fn add_script_trailing_comment_lines() -> Result<()> {
     Ok(())
 }
 
-/// Add to a script without an existing metadata table.
+/// Initialize and update inline metadata without moving the script's UTF-8 BOM.
 #[test]
 fn add_script_without_metadata_table() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context!("3.12").with_filter(("\u{feff}", "[BOM]"));
 
     let script = context.temp_dir.child("script.py");
-    script.write_str(indoc! {r#"
-        import requests
-        from rich.pretty import pprint
+    script.write_str("\u{feff}import idna\nimport iniconfig\n")?;
 
-        resp = requests.get("https://peps.python.org/api/peps.json")
-        data = resp.json()
-        pprint([(k, v["title"]) for k, v in data.items()][:10])
-    "#})?;
-
-    uv_snapshot!(context.filters(), context.add().args(["rich", "requests<3"]).arg("--script").arg("script.py"), @"
+    uv_snapshot!(context.filters(), context.add().arg("iniconfig==2.0.0").arg("--script").arg("script.py"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolved 9 packages in [TIME]
+    Resolved 1 package in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.add().arg("idna==3.6").arg("--script").arg("script.py"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
     ");
 
     let script_content = context.read("script.py");
@@ -7381,22 +7380,29 @@ fn add_script_without_metadata_table() -> Result<()> {
     }, {
         assert_snapshot!(
             script_content, @r#"
-        # /// script
+        [BOM]# /// script
         # requires-python = ">=3.12"
         # dependencies = [
-        #     "requests<3",
-        #     "rich>=13.7.1",
+        #     "idna==3.6",
+        #     "iniconfig==2.0.0",
         # ]
         # ///
-        import requests
-        from rich.pretty import pprint
-
-        resp = requests.get("https://peps.python.org/api/peps.json")
-        data = resp.json()
-        pprint([(k, v["title"]) for k, v in data.items()][:10])
+        import idna
+        import iniconfig
         "#
         );
     });
+
+    uv_snapshot!(context.filters(), context.run().arg("script.py"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + idna==3.6
+     + iniconfig==2.0.0
+    ");
+
     Ok(())
 }
 
