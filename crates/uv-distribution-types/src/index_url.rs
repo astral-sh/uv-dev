@@ -163,15 +163,15 @@ impl IndexUrl {
         if let Some(path) = verbatim_url.given()
             && !is_disambiguated_path(path)
         {
-            if cfg!(windows) {
-                warn_user!(
-                    "Relative paths passed to `--index` or `--default-index` should be disambiguated from index names (use `.\\{path}` or `./{path}`). Support for ambiguous values will be removed in the future"
-                );
+            let hint = if cfg!(windows) {
+                format!("Use `.\\{path}` or `./{path}`")
             } else {
-                warn_user!(
-                    "Relative paths passed to `--index` or `--default-index` should be disambiguated from index names (use `./{path}`). Support for ambiguous values will be removed in the future"
-                );
-            }
+                format!("Use `./{path}`")
+            };
+            warn_user!(
+                "Relative paths passed to `--index` or `--default-index` should be disambiguated from index names. Support for ambiguous values will be removed in the future";
+                hint: hint
+            );
         }
     }
 }

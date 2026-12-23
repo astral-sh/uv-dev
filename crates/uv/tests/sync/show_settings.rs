@@ -3792,7 +3792,8 @@ fn index_by_name_with_matching_path() -> anyhow::Result<()> {
      }
     +
     +----- stderr -----
-    +warning: Relative paths passed to `--index` or `--default-index` should be disambiguated from index names (use `./internal`). Support for ambiguous values will be removed in the future
+    +warning: Relative paths passed to `--index` or `--default-index` should be disambiguated from index names. Support for ambiguous values will be removed in the future
+    +  hint: Use `./internal`
     ...
     ");
 
