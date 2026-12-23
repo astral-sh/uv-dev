@@ -21086,7 +21086,8 @@ fn check_locked_version_valid_script_override() -> Result<()> {
 }
 
 /// The script requires the editable project at `.` only on Windows, so its locked edge to
-/// `iniconfig` omits the Windows marker. Only the Windows requirement applies to that edge.
+/// `iniconfig` omits the Windows marker. Even on other platforms, `--check` must catch a stale
+/// Windows pin and ignore the non-Windows constraint and unselected project groups.
 #[cfg(feature = "test-universal")]
 #[test]
 fn check_locked_version_script_conditional_editable_root() -> Result<()> {
@@ -21099,6 +21100,9 @@ fn check_locked_version_script_conditional_editable_root() -> Result<()> {
         version = "1.0.0"
         requires-python = ">=3.12"
         dependencies = ["iniconfig==2.0.0 ; sys_platform == 'win32'"]
+
+        [dependency-groups]
+        dev = ["pytest"]
     "#};
     pyproject_toml.write_str(pyproject)?;
     context.temp_dir.child("script.py").write_str(indoc! {r#"
@@ -21142,7 +21146,6 @@ fn check_locked_version_script_conditional_editable_root() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().args(["--script", "script.py", "--check"]), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: The metadata-free check found the lockfile up to date, but the regular check did not: Locked `iniconfig==2.0.0` does not satisfy `==1.1.1`.
     error: The lockfile at `script.py.lock` needs to be updated, but `--check` was provided.
       cause: Locked `iniconfig==2.0.0` does not satisfy `==1.1.1`.
 
