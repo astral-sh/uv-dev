@@ -14,6 +14,7 @@ use uv_git_types::{GitHubRepository, GitOid, GitReference, GitUrl};
 use uv_static::EnvVars;
 use uv_version::version;
 
+use crate::git::GitFetchFailure;
 use crate::{
     Fetch, GitSource, Reporter,
     rate_limit::{GITHUB_RATE_LIMIT_STATUS, is_github_rate_limited},
@@ -44,7 +45,7 @@ impl GitResolverError {
                     if let Some(error) = cause.downcast_ref::<reqwest::Error>() {
                         return error.status() == Some(reqwest::StatusCode::NOT_FOUND);
                     }
-                    if cause.is::<std::io::Error>() {
+                    if cause.is::<GitFetchFailure>() || cause.is::<std::io::Error>() {
                         return false;
                     }
                 }
