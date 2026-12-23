@@ -4400,7 +4400,7 @@ impl Lock {
         hasher: &HashStrategy,
         index: &DistributionMetadataIndex,
         database: &DistributionDatabase<'_, Context>,
-        allow_missing_package_metadata: bool,
+        lock_without_metadata: bool,
     ) -> Result<LockSatisfaction, LockError> {
         // Validate that the lockfile was generated with the same root members.
         {
@@ -4702,27 +4702,112 @@ impl Lock {
             }
         }
 
+        // Revision 0 does not record empty extras, so stripping its declarations
+        // cannot reproduce the sections in a metadata-free lock.
+        // Preview locks may retain Git or URL declarations, while empty projects
+        // can produce a regular lock without any declarations to compare.
+        let has_metadata = self.packages.iter().any(Package::has_metadata);
+        let preview_lock = lock_without_metadata
+            && (!has_metadata
+                || self
+                    .requires_preview_features
+                    .contains(&PreviewFeature::LockWithoutMetadata.to_string()));
+        let cross_check = self.supports_provides_extra() && !preview_lock;
         let mut source_tree_metadata = FxHashMap::default();
-        self.satisfies_packages(
-            root,
-            packages,
-            requirements,
-            &normalized_constraints,
-            &normalized_overrides,
-            excludes,
-            dependency_groups,
-            dependency_metadata,
-            indexes,
-            tags,
-            markers,
-            build_options,
-            hasher,
-            index,
-            database,
-            &mut source_tree_metadata,
-            allow_missing_package_metadata,
-        )
-        .await
+        let mut validate = async |metadata_free: bool| {
+            let stripped = (metadata_free && has_metadata && cross_check)
+                .then(|| self.clone().without_package_metadata());
+            let lock = stripped.as_ref().unwrap_or(self);
+            lock.satisfies_packages(
+                root,
+                packages,
+                requirements,
+                &normalized_constraints,
+                &normalized_overrides,
+                excludes,
+                dependency_groups,
+                dependency_metadata,
+                indexes,
+                tags,
+                markers,
+                build_options,
+                hasher,
+                ValidationIndex {
+                    index,
+                    cached_only: metadata_free != lock_without_metadata,
+                },
+                database,
+                &mut source_tree_metadata,
+                metadata_free,
+            )
+            .await
+        };
+
+        // Run the selected check first so the other check can reuse its metadata without
+        // fetching distributions or running additional builds.
+        let active = validate(lock_without_metadata).await;
+        if !cross_check || (!lock_without_metadata && active.is_err()) {
+            return active;
+        }
+        let advisory = validate(!lock_without_metadata).await;
+        if let Err(error) = &advisory
+            && error.is_metadata_unavailable()
+        {
+            return active;
+        }
+        let (regular, metadata_free) = if lock_without_metadata {
+            (advisory?, active)
+        } else {
+            (active?, advisory)
+        };
+        match (regular, metadata_free) {
+            (LockSatisfaction::Satisfied, Ok(LockSatisfaction::Satisfied)) => {
+                Ok(LockSatisfaction::Satisfied)
+            }
+            (
+                regular @ LockSatisfaction::Mismatch(_),
+                Ok(mismatch @ LockSatisfaction::Mismatch(_)),
+            ) => {
+                // Both checks require a fresh resolution. Explain it using the active format.
+                Ok(if lock_without_metadata {
+                    mismatch
+                } else {
+                    regular
+                })
+            }
+            (LockSatisfaction::Satisfied, Ok(LockSatisfaction::Mismatch(reason))) => {
+                LockErrorKind::ValidationDisagreement {
+                    accepted_by: "regular",
+                    rejected_by: "metadata-free",
+                    reason: reason.to_string(),
+                }
+                .report_validation_error(lock_without_metadata)?;
+                Ok(LockSatisfaction::Satisfied)
+            }
+            (LockSatisfaction::Mismatch(reason), Ok(LockSatisfaction::Satisfied)) => {
+                // A change to the saved declarations alone does not establish that the
+                // metadata-free check missed a stale dependency.
+                if !matches!(
+                    reason,
+                    LockSatisfactionError::MismatchedPackageRequirements(..)
+                        | LockSatisfactionError::MismatchedPackageProvidesExtra(..)
+                        | LockSatisfactionError::MismatchedPackageDependencyGroups(..)
+                ) {
+                    reason.report_disagreement(lock_without_metadata)?;
+                }
+                Ok(LockSatisfaction::Mismatch(reason))
+            }
+            (_, Err(error))
+                if lock_without_metadata && (error.is_resolution() || error.is_no_build()) =>
+            {
+                Err(error)
+            }
+            (regular, Err(error)) => {
+                LockErrorKind::MetadataFreeValidation(error)
+                    .report_validation_error(lock_without_metadata)?;
+                Ok(regular)
+            }
+        }
     }
 
     async fn satisfies_packages<Context: BuildContext>(
@@ -4740,7 +4825,7 @@ impl Lock {
         markers: &MarkerEnvironment,
         build_options: &BuildOptions,
         hasher: &HashStrategy,
-        index: &DistributionMetadataIndex,
+        index: ValidationIndex<'_>,
         database: &DistributionDatabase<'_, Context>,
         source_tree_metadata: &mut FxHashMap<PackageId, Option<SourceTreeRequiresDist>>,
         allow_missing_package_metadata: bool,
@@ -4757,8 +4842,8 @@ impl Lock {
         });
         // Skip the version check if a package-scoped override uses an unsupported source, such as
         // a direct URL or a named index. Standard validation can still compare the package's
-        // current requirements with those saved in the lockfile. The `lock-without-metadata`
-        // preview needs the overrides to check the resolved dependencies, so return the error below.
+        // current requirements with those saved in the lockfile. Metadata-free validation
+        // needs the overrides to check resolved dependencies, so return the error below.
         if let Ok(modifiers) = &modifiers
             && let Some(mismatch) = VersionChecker::check(
                 self,
@@ -5460,7 +5545,7 @@ impl Lock {
         markers: &MarkerEnvironment,
         build_options: &BuildOptions,
         hasher: &HashStrategy,
-        index: &DistributionMetadataIndex,
+        index: ValidationIndex<'_>,
         database: &DistributionDatabase<'_, Context>,
         source_tree_metadata: &mut FxHashMap<PackageId, Option<SourceTreeRequiresDist>>,
     ) -> Result<DependencySourceChanges<'lock>, LockError> {
@@ -5784,7 +5869,7 @@ impl Lock {
         markers: &MarkerEnvironment,
         build_options: &BuildOptions,
         hasher: &HashStrategy,
-        index: &DistributionMetadataIndex,
+        index: ValidationIndex<'_>,
         database: &DistributionDatabase<'_, Context>,
         source_tree_metadata: &mut FxHashMap<PackageId, Option<SourceTreeRequiresDist>>,
     ) -> Result<DependencySources<'_>, LockError> {
@@ -6168,9 +6253,10 @@ impl Lock {
         markers: &MarkerEnvironment,
         build_options: &BuildOptions,
         hasher: &HashStrategy,
-        index: &DistributionMetadataIndex,
+        index: ValidationIndex<'_>,
         database: &DistributionDatabase<'_, Context>,
     ) -> Result<DistributionMetadata, LockError> {
+        let ValidationIndex { index, cached_only } = index;
         let first_party = match &package.id.source {
             Source::Editable(path) | Source::Directory(path)
                 if database.is_first_party(&package.id.name, &root.join(path)) =>
@@ -6213,6 +6299,10 @@ impl Lock {
             .is_none_or(|expected| expected.matches(archive.hashes.as_slice()))
         {
             return Ok(archive.metadata.clone());
+        }
+
+        if cached_only {
+            return Err(LockErrorKind::UncachedMetadata.into());
         }
 
         let metadata_hashes = if let Some(expected) = locked_hashes {
@@ -6318,6 +6408,13 @@ pub struct Auditable<'lock> {
     packages: Vec<(&'lock Package, &'lock Version)>,
 }
 
+/// An advisory check can reuse metadata from regular validation without starting a build.
+#[derive(Clone, Copy)]
+struct ValidationIndex<'a> {
+    index: &'a DistributionMetadataIndex,
+    cached_only: bool,
+}
+
 #[derive(Clone)]
 struct SourceTreeRequiresDist {
     version: Option<Version>,
@@ -6385,6 +6482,17 @@ pub enum LockSatisfaction {
     Satisfied,
     /// The lockfile does not satisfy the workspace requirements.
     Mismatch(LockSatisfactionError),
+}
+
+impl LockSatisfactionError {
+    fn report_disagreement(&self, lock_without_metadata: bool) -> Result<(), LockError> {
+        LockErrorKind::ValidationDisagreement {
+            accepted_by: "metadata-free",
+            rejected_by: "regular",
+            reason: self.to_string(),
+        }
+        .report_validation_error(lock_without_metadata)
+    }
 }
 
 /// A reason why the lockfile does not satisfy the workspace requirements.
@@ -10079,9 +10187,18 @@ impl std::fmt::Display for LockError {
 }
 
 impl LockError {
-    /// Returns true if a version scope targets a dynamic local package.
-    pub fn is_dynamic_version_scope(&self) -> bool {
-        matches!(&*self.kind, LockErrorKind::DynamicVersionScope { .. })
+    fn is_metadata_unavailable(&self) -> bool {
+        self.is_no_build() || matches!(*self.kind, LockErrorKind::UncachedMetadata)
+    }
+
+    /// Return whether resolving again would hide a validation error.
+    pub fn is_validation_policy_error(&self) -> bool {
+        matches!(
+            &*self.kind,
+            LockErrorKind::DynamicVersionScope { .. }
+                | LockErrorKind::ValidationDisagreement { .. }
+                | LockErrorKind::MetadataFreeValidation(_)
+        )
     }
 
     /// Returns true if the [`LockError`] is a resolver error.
@@ -10445,6 +10562,16 @@ impl std::fmt::Display for WheelTagHint {
     }
 }
 
+impl LockErrorKind {
+    fn report_validation_error(self, lock_without_metadata: bool) -> Result<(), LockError> {
+        if lock_without_metadata {
+            return Err(self.into());
+        }
+        warn_user_once_with_chain!(&self);
+        Ok(())
+    }
+}
+
 /// An error that occurs when generating a `Lock` data structure.
 ///
 /// These errors are sometimes the result of possible programming bugs.
@@ -10453,6 +10580,19 @@ impl std::fmt::Display for WheelTagHint {
 /// is with the caller somewhere in such cases.
 #[derive(DebugNoInline, thiserror::Error)]
 enum LockErrorKind {
+    #[error(
+        "The {accepted_by} check found the lockfile up to date, \
+         but the {rejected_by} check did not: {reason}"
+    )]
+    ValidationDisagreement {
+        accepted_by: &'static str,
+        rejected_by: &'static str,
+        reason: String,
+    },
+    #[error("Package metadata is unavailable without an additional fetch or build")]
+    UncachedMetadata,
+    #[error("Failed to validate the lockfile without package metadata")]
+    MetadataFreeValidation(#[source] LockError),
     #[error(
         "Scoping `{setting}` to `{name}=={version}` may select stale dependencies because \
          the local package's dynamic version is omitted from the lockfile"
