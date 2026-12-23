@@ -26,6 +26,8 @@ The main request is for consistent object-first syntax or explicit verbs for ope
 
 A maintainer asked whether the reporter was proposing a full conversion to object-first commands and considered that scope unrealistic. They cited the breaking change for existing users and the friction for users coming from other packaging tools with familiar verb-first commands. The maintainer suggested a personal wrapper that translates the preferred syntax into existing commands as a workaround. The assessment concerns a wholesale redesign. Virtual environment listing remains tracked in astral-sh/uv#9805.
 
+A maintainer explained that top-level project commands leave the project implicit because a `uv project` prefix would add verbosity to common workflows with little benefit. They also tied the positional destination in `uv venv` to compatibility with `python -m venv` and `virtualenv`. In their example, `python -m venv list` creates a virtual environment in a directory named `list`.
+
 ## Related
 
 - astral-sh/uv#9805 (issue, open) — Add uv venv list. Tracks the exact read-only command the reporter expected, with a proposal to enumerate and switch between virtual environments. It addresses environment listing within the broader command-design feedback.
