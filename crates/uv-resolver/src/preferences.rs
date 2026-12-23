@@ -192,6 +192,10 @@ struct Entry {
 pub struct Preferences(FxHashMap<PackageName, Vec<Entry>>);
 
 impl Preferences {
+    pub(crate) fn revision(&self, name: &PackageName) -> usize {
+        self.0.get(name).map_or(0, Vec::len)
+    }
+
     /// Create a map of pinned packages from an iterator of [`Preference`] entries.
     ///
     /// The provided [`ResolverEnvironment`] will be used to filter the preferences

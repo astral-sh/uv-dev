@@ -354,6 +354,22 @@ enum VersionMapDistHandleInner<'a> {
 }
 
 impl<'a> VersionMapDistHandle<'a> {
+    pub(crate) fn cached_for_prefetch(&self) -> Result<Option<&'a PrioritizedDist>, ()> {
+        match self.inner {
+            VersionMapDistHandleInner::Eager(dist) => Ok(Some(dist)),
+            VersionMapDistHandleInner::Lazy { lazy, dist } => match &dist.simple {
+                Some(simple) => {
+                    let datum = lazy.simple_metadata.datum(simple.datum_index).ok_or(())?;
+                    if datum.metadata.is_some() {
+                        return Err(());
+                    }
+                    Ok(simple.dist.get().ok_or(())?.as_ref())
+                }
+                None => Ok(dist.flat.as_ref()),
+            },
+        }
+    }
+
     /// Returns whether this distribution can be considered for selection.
     fn is_included(&self) -> bool {
         match self.inner {
