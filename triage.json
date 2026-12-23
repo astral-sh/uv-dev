@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 22624,
+        "title": "Skip invalid `# /// script` occurrences when locating PEP 723 metadata",
+        "url": "https://github.com/astral-sh/uv/pull/22624",
+        "state": "open",
+        "reason": "This changes the same opening-tag search and reproduces the same silent dependency skip and import error when an earlier invalid marker hides a later valid block. Its patch keeps the line-start check that rejects a marker immediately after a UTF-8 BOM."
+      },
+      {
+        "kind": "issue",
+        "number": 6700,
+        "title": "uv does not recognize dependencies declared in script",
+        "url": "https://github.com/astral-sh/uv/issues/6700",
+        "state": "closed",
+        "reason": "This also reported silently skipped script dependencies. Maintainers traced it to bare blank lines inside the comment block. uv had already recognized the opener in that case."
+      },
+      {
+        "kind": "pull_request",
+        "number": 6704,
+        "title": "Error on unclosed script tags",
+        "url": "https://github.com/astral-sh/uv/pull/6704",
+        "state": "merged",
+        "reason": "This added a user-facing error for the interrupted block in astral-sh/uv#6700. It runs after uv recognizes the opening tag, so a BOM-rejected opener never reaches that diagnostic."
+      }
+    ],
+    "search_scope": "Searched open and closed issues for the exact import error, `# /// script`, and reports of skipped inline dependencies across packages and platforms. Separately searched for UTF-8 BOM, byte-order mark, `utf-8-sig`, and first-line parsing. GitHub’s PR search was rate-limited, so I used PR listings across open, closed, and merged states, parser history, and linked discussions. I ruled out astral-sh/uv#8317 and astral-sh/uv#9483 as invocation cases, astral-sh/uv#10918 and astral-sh/uv#20944 as closing-tag whitespace cases, and astral-sh/uv#23568 as BOM handling for `.python-version`."
+  },
+  "type": "bug",
+  "type_reason": "The uv 0.14.0 source and the checkout both reject the first-line `# /// script` marker after a UTF-8 BOM and return the same result as a script with no metadata. That skips the documented inline dependency setup. Earlier parser history contains the same check, and the related work covers different triggers.",
+  "summary": "An open parser PR addresses a similar silent metadata skip when an invalid marker hides a later block. A historical issue and merged fix cover diagnostics for a block interrupted after its opener. No existing item covered a first-line opener after a UTF-8 BOM.",
+  "draft_response": "In uv 0.14.0, a UTF-8 BOM immediately before `# /// script` causes uv to treat the script as having no inline metadata. `uv run` then skips the script’s dependency setup, which explains the import error you reported. As a workaround, you can keep the BOM and add a blank line before `# /// script`."
+}
