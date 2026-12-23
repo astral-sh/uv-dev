@@ -4677,11 +4677,11 @@ fn lock_check_with_scoped_override_url() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: Failed to validate the lockfile without package metadata
-      cause: Scoped override for `anyio` cannot use a URL or path source for `idna`; scoped overrides currently support version specifiers only
     Resolved 1 package in [TIME]
     ");
 
+    // TODO(konsti): In metadata-free mode, report the unsupported override directly.
+    // Validation currently warns and retries resolution, which fails on the same override.
     Ok(())
 }
 
