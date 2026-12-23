@@ -395,6 +395,7 @@ async fn invalid_ssl_cert_file_warns_default_roots_are_disabled() {
     exit_code: 2 (failure)
     ----- stderr -----
     warning: Invalid `SSL_CERT_FILE`. Path does not exist: [TEMP_DIR]/missing.pem. No default certificates will be trusted.
+      hint: Correct the file path in `SSL_CERT_FILE` or unset `SSL_CERT_FILE` if it was set unintentionally
     error: Request failed after 3 retries in [TIME]
       cause: Failed to fetch: http://[LOCALHOST]/tqdm/
       cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/tqdm/)
@@ -418,6 +419,7 @@ async fn invalid_ssl_cert_dir_warns_default_roots_are_disabled() {
     exit_code: 2 (failure)
     ----- stderr -----
     warning: Invalid `SSL_CERT_DIR`. The directory does not exist: [TEMP_DIR]/missing-certs. No default certificates will be trusted.
+      hint: Correct the directory list in `SSL_CERT_DIR` or unset `SSL_CERT_DIR` if it was set unintentionally
     error: Request failed after 3 retries in [TIME]
       cause: Failed to fetch: http://[LOCALHOST]/tqdm/
       cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/tqdm/)
