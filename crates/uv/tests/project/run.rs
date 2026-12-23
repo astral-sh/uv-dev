@@ -521,6 +521,37 @@ fn run_pep723_script() -> Result<()> {
 }
 
 #[test]
+fn run_pep723_script_with_utf8_bom() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+
+    let contents = indoc! {r#"
+        # /// script
+        # requires-python = ">=3.10"
+        # dependencies = ["intelhex==2.3.0"]
+        # ///
+
+        import intelhex
+    "#};
+    context
+        .temp_dir
+        .child("test.py")
+        .write_str(&format!("\u{feff}{contents}"))?;
+
+    // A BOM before the opening marker makes `uv run` skip dependency installation without
+    // warning. See astral-sh/uv#24213.
+    uv_snapshot!(context.filters(), context.run().arg("test.py"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Traceback (most recent call last):
+      File "[TEMP_DIR]/test.py", line 6, in <module>
+        import intelhex
+    ModuleNotFoundError: No module named 'intelhex'
+    "#);
+
+    Ok(())
+}
+
+#[test]
 fn run_pep723_script_empty_dependency() -> Result<()> {
     let context = uv_test::test_context!("3.12");
 

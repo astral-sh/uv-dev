@@ -1127,6 +1127,42 @@ fn init_script_file_conflicts() -> Result<()> {
     Ok(())
 }
 
+/// `uv init --script` misses the metadata after the BOM and prepends a new block. This moves the
+/// BOM into the script body, where Python rejects it. See astral-sh/uv#24213.
+#[test]
+fn init_pep723_script_with_utf8_bom() -> Result<()> {
+    let context = uv_test::test_context!("3.13").with_filter(("\u{feff}", "[BOM]"));
+
+    let contents = indoc! {r#"
+        # /// script
+        # dependencies = []
+        # ///
+
+        print("Hello, world!")
+    "#};
+    context
+        .temp_dir
+        .child("script.py")
+        .write_str(&format!("\u{feff}{contents}"))?;
+
+    uv_snapshot!(context.filters(), context.init().arg("--script").arg("script.py"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Initialized script at `script.py`
+    ");
+
+    uv_snapshot!(context.filters(), context.run().arg("script.py").env(EnvVars::PYTHONIOENCODING, "utf-8"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+      File "[TEMP_DIR]/script.py", line 6
+        [BOM]# /// script
+        ^
+    SyntaxError: invalid non-printable character U+FEFF
+    "#);
+
+    Ok(())
+}
+
 // Init script should not trash an existing shebang.
 #[test]
 fn init_script_shebang() -> Result<()> {
