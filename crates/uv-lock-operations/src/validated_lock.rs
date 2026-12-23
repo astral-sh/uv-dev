@@ -346,10 +346,15 @@ impl ValidatedLock {
         matches!(self, Self::Satisfies(_))
     }
 
-    /// Return whether the existing lock can provide version preferences.
+    /// Return the existing lock if its versions can guide a fresh resolution.
     #[must_use]
-    pub fn is_usable(&self) -> bool {
-        !matches!(self, Self::Unusable(..))
+    pub fn preferences(&self) -> Option<&Lock> {
+        match self {
+            Self::Satisfies(lock) | Self::Preferable(lock, _) | Self::Versions(lock, _) => {
+                Some(lock)
+            }
+            Self::Unusable(..) => None,
+        }
     }
 
     /// Convert the [`ValidatedLock`] into a [`Lock`].

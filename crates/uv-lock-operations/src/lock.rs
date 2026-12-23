@@ -978,12 +978,7 @@ async fn do_lock(
             .with_first_party_packages(&first_party_packages);
 
             // Determine whether we can reuse the existing package versions.
-            let versions_lock = existing_lock.as_ref().and_then(|lock| match &lock {
-                ValidatedLock::Satisfies(lock) => Some(lock),
-                ValidatedLock::Preferable(lock, _) => Some(lock),
-                ValidatedLock::Versions(lock, _) => Some(lock),
-                ValidatedLock::Unusable(..) => None,
-            });
+            let versions_lock = existing_lock.as_ref().and_then(ValidatedLock::preferences);
 
             // If an existing lockfile exists, build up a set of preferences.
             let LockedRequirements { preferences, git } = versions_lock
