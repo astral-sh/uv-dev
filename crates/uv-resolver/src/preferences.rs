@@ -267,6 +267,12 @@ impl Preferences {
         Self(map)
     }
 
+    /// A revision number for a single package's preferences during a solve.
+    /// Only insertions are possible after initialization.
+    pub(crate) fn revision(&self, name: &PackageName) -> usize {
+        self.0.get(name).map_or(0, Vec::len)
+    }
+
     /// Record the version selected by a completed fork for use by later forks.
     ///
     /// Only deduplicate pins from completed forks. A prerelease pinned in the

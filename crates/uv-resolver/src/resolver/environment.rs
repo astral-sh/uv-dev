@@ -5,6 +5,7 @@ use itertools::Itertools;
 use tracing::trace;
 
 use uv_distribution_types::{RequiresPython, RequiresPythonRange};
+use uv_normalize::PackageName;
 use uv_pep440::VersionSpecifiers;
 use uv_pep508::{MarkerEnvironment, MarkerTree};
 use uv_pypi_types::{
@@ -123,6 +124,30 @@ enum Kind {
 }
 
 impl ResolverEnvironment {
+    /// Return the domain of a registry search if its group filters apply only
+    /// to workspace packages. A lock can seed forks with an extra filter
+    /// absent from the project's conflicts. That filter could change which
+    /// requirements apply when we read wheel metadata.
+    pub(super) fn registry_domain(
+        &self,
+        workspace: &BTreeSet<PackageName>,
+    ) -> Option<(MarkerTree, &Arc<[MarkerTree]>)> {
+        let Kind::Universal {
+            markers,
+            initial_forks,
+            include,
+            exclude,
+        } = &self.kind
+        else {
+            return None;
+        };
+        include
+            .iter()
+            .chain(exclude.iter())
+            .all(|item| workspace.contains(item.package()))
+            .then_some((*markers, initial_forks))
+    }
+
     /// Create a resolver environment that is fixed to one and only one marker
     /// environment.
     ///
@@ -271,7 +296,7 @@ impl ResolverEnvironment {
     ///
     /// This panics if the resolver environment corresponds to one and only one
     /// specific marker environment. i.e., "pip"-style resolution.
-    fn narrow_environment(&self, rhs: MarkerTree) -> Self {
+    pub(super) fn narrow_environment(&self, rhs: MarkerTree) -> Self {
         match self.kind {
             Kind::Specific { .. } => {
                 unreachable!("environment narrowing only happens in universal resolution")
