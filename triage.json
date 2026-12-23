@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 9805,
+        "title": "Add uv venv list",
+        "url": "https://github.com/astral-sh/uv/issues/9805",
+        "state": "open",
+        "reason": "Tracks the exact read-only command the reporter expected, with a proposal to enumerate and switch between virtual environments. It addresses environment listing within the broader command-design feedback."
+      },
+      {
+        "kind": "issue",
+        "number": 1674,
+        "title": "ui-consistency:  should subcommands  with no argument show help by default?",
+        "url": "https://github.com/astral-sh/uv/issues/1674",
+        "state": "closed",
+        "reason": "Reports accidentally creating an environment while trying to discover the command's options. A maintainer explained that bare `uv venv` intentionally creates an environment without requiring a name. This report supplies `list` as a positional path."
+      },
+      {
+        "kind": "issue",
+        "number": 5702,
+        "title": "Improve ordering of top-level commands",
+        "url": "https://github.com/astral-sh/uv/issues/5702",
+        "state": "closed",
+        "reason": "Discussed grouping project, standalone, and internal commands in top-level help. Maintainers opted for ordering the commands in a single list, which addresses the help-discoverability part of the report."
+      },
+      {
+        "kind": "pull_request",
+        "number": 5830,
+        "title": "Improve display order of top-level commands",
+        "url": "https://github.com/astral-sh/uv/pull/5830",
+        "state": "merged",
+        "reason": "Implemented the ordering from astral-sh/uv#5702 by reordering command declarations and updating the help snapshots and CLI reference. Its scope was help presentation."
+      },
+      {
+        "kind": "issue",
+        "number": 1657,
+        "title": "Change the name of `uv pip`",
+        "url": "https://github.com/astral-sh/uv/issues/1657",
+        "state": "closed",
+        "reason": "Commenters proposed `uv venv create` and an environment namespace. The maintainer discussion explained the distinction between the top-level workflow and the pip-compatible interface, and the issue was closed with the `uv pip` name retained."
+      }
+    ],
+    "search_scope": "Searched open and closed issues for the literal commands `uv venv list`, `uv venv list --help`, `uv venv create`, and the object-first syntax proposal. Conceptual searches covered `conda env list`, positional paths, accidental creation, namespaces, and top-level help ordering and grouping. Pull request search omitted a known merge, so I also searched the complete open, closed, and merged pull request title lists using authenticated `gh` and inspected linked changes. Ruled out astral-sh/uv#1459, which fixed bullet formatting in `--python` help, and astral-sh/uv#18214, which moved project environments into the cache. The broad rollout tracker astral-sh/uv#2917 concerned the original project workflow."
+  },
+  "type": "enhancement",
+  "type_reason": "The main request is for consistent object-first syntax or explicit verbs for operations that make changes. The source and documentation agree that `uv venv` accepts a destination path and that `--help` displays creation help. astral-sh/uv#9805 covers the concrete listing example. The broader command-design proposal extends beyond that feature.",
+  "summary": "astral-sh/uv#9805 tracks virtual environment listing. astral-sh/uv#1674 explains why `uv venv` creates an environment directly, and astral-sh/uv#5702 and astral-sh/uv#5830 cover the existing help order. `uv venv create` also came up in the `uv pip` naming discussion at astral-sh/uv#1657.",
+  "draft_response": "`uv venv` is the environment creation command, so `uv venv list` treats `list` as the destination directory. Adding `--help` shows the creation command’s usage without creating an environment. The request for a read-only list of virtual environments is tracked in astral-sh/uv#9805.\n\nCommands such as `uv add` and `uv sync` act on the current project. `uv python` and `uv tool` group commands for Python installations and tools. The top-level help displays these in one list. For a task-based view of the commands, see the [Features guide](https://docs.astral.sh/uv/getting-started/features/).\n\nIf you’d like to pursue explicit creation syntax, a focused proposal for how it would work alongside existing uses of `uv venv <path>` would give us a concrete change to discuss."
+}
