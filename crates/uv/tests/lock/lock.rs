@@ -24651,6 +24651,58 @@ fn lock_validation_changed_declarations() -> Result<()> {
     Ok(())
 }
 
+/// The comparison must catch an unconditional edge to a Windows dependency even
+/// when tightening a compatible bound resolves to the same package IDs.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_validation_changed_graph() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let links = context.workspace_root.join("test/links");
+    let pyproject = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok", "simple-launcher ; sys_platform == 'win32'"]
+    "#};
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(pyproject)?;
+    context
+        .lock()
+        .args(["--offline", "--no-index", "--find-links"])
+        .arg(&links)
+        .assert()
+        .success();
+
+    let lock = context.read("uv.lock").replacen(
+        "name = \"ok\"\n",
+        "name = \"ok\"\ndependencies = [{ name = \"simple-launcher\" }]\n",
+        1,
+    );
+    context.temp_dir.child("uv.lock").write_str(&lock)?;
+    pyproject_toml.write_str(&pyproject.replace("\"ok\"", "\"ok>=1\""))?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--offline", "--no-index", "--find-links"]).arg(&links)
+        .args(["--preview-features", "lock-without-metadata"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    error: The metadata-free check found the lockfile up to date, but the regular check did not: Requirements for `project==0.1.0` changed from `ok` to `ok>=1`
+    ");
+    assert_eq!(context.read("uv.lock"), lock);
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--offline", "--no-index", "--find-links"]).arg(&links), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    warning: The metadata-free check found the lockfile up to date, but the regular check did not: Requirements for `project==0.1.0` changed from `ok` to `ok>=1`
+    ");
+    assert_ne!(context.read("uv.lock"), lock);
+    Ok(())
+}
+
 /// Metadata-free validation should catch a missing edge even when the regular
 /// check accepts the saved declarations.
 #[cfg(feature = "test-universal")]
