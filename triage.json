@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 7731,
+        "title": "Depedency with the same name as the project doesn't error",
+        "url": "https://github.com/astral-sh/uv/issues/7731",
+        "state": "closed",
+        "reason": "Reports the same collision after `uv init ruff` followed by `uv add ruff`. At the time, uv silently accepted the self-dependency. Maintainers discussed a dedicated error, which astral-sh/uv#7766 added."
+      },
+      {
+        "kind": "pull_request",
+        "number": 7766,
+        "title": "Reject self-dependencies in `uv add`",
+        "url": "https://github.com/astral-sh/uv/pull/7766",
+        "state": "merged",
+        "reason": "Shipped in uv 0.4.18. Added the direct name-match check and the advice to rename a project that shadows a third-party package. The error still leaves the user to find the setting to edit."
+      },
+      {
+        "kind": "pull_request",
+        "number": 7943,
+        "title": "Allow self-depedencies in the `dev` section",
+        "url": "https://github.com/astral-sh/uv/pull/7943",
+        "state": "merged",
+        "reason": "Shipped in uv 0.4.19. Restricted the check to regular project dependencies and added the `--dev` and `--optional` wording shown in the report."
+      },
+      {
+        "kind": "issue",
+        "number": 7329,
+        "title": "Project's name interferes with resolution logic",
+        "url": "https://github.com/astral-sh/uv/issues/7329",
+        "state": "closed",
+        "reason": "Maintainers discussed a clearer hint for a project name that shadows a third-party package. In that case `uv add dagster-webserver` reached the resolver, where a transitive dependency on `dagster` collided with the local project name."
+      },
+      {
+        "kind": "pull_request",
+        "number": 7505,
+        "title": "Provide resolution hints in case of possible local name conflicts",
+        "url": "https://github.com/astral-sh/uv/pull/7505",
+        "state": "merged",
+        "reason": "Shipped in uv 0.4.14 and closed astral-sh/uv#7329. Added a rename hint to resolver failures involving a transitive dependency. The direct name check in this report runs before dependency solving."
+      }
+    ],
+    "search_scope": "Searched open and closed astral-sh/uv issues and open, closed, and merged PRs with `gh`. Looked for `uv add requests`, `uv add -r requirements.txt`, `test1`, the name-match and self-dependency error fragments, and the rename wording. Broadened to directory-derived project names, package shadowing, and diagnostics without the example package names. Followed issue comments, linked fixes, commit searches, patches, and release notes. Ruled out astral-sh/uv#9716 and astral-sh/uv#21845 because they change resolver errors for incompatible self-dependency versions. Astral-sh/uv#11858 and astral-sh/uv#16582 cover missing project metadata and invalid editable paths, respectively."
+  },
+  "type": "enhancement",
+  "type_reason": "The updated report shows the intended rejection of a regular dependency whose name matches the project. The current diagnostic identifies the collision and recommends renaming. The improvement is to tell users where to make that change, in `[project].name` in `pyproject.toml`. The earlier issue addressed silent acceptance and its fix is still present.",
+  "summary": "astral-sh/uv#7731 and astral-sh/uv#7766 establish the direct name collision and its existing rename hint. astral-sh/uv#7943 explains the flag wording. astral-sh/uv#7329 and astral-sh/uv#7505 cover the corresponding hint for transitive name collisions.",
+  "draft_response": "By default, `uv init` uses the directory name for the project name in `pyproject.toml`. When that name is `requests`, both `uv add requests` and `uv add -r requirements.txt` see the matching requirement as a dependency on your own project. To add the PyPI package, change `name` under `[project]` to something distinct, such as `requests-example`, then rerun `uv add`. For a fresh project, you can use `uv init --name requests-example`.\n\nThe current hint suggests renaming the project. It would be clearer if it pointed directly to `[project].name` in `pyproject.toml`."
+}
