@@ -1,0 +1,10 @@
+{
+  "related": {
+    "items": [],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests with gh for “@UPDATE,” “ONN,” and their combination. Also searched for status updates, self-updates, dependency upgrades, and prior fixes. Pull request search missed a known match, so I filtered 1,000 recent pull requests across all states and 500 open pull requests, then followed references from the closest results. I ruled out astral-sh/uv#5514 (a macOS self-update hang), astral-sh/uv#12142 and astral-sh/uv#23826 (interrupted Windows self-updates), and astral-sh/uv#11973 and astral-sh/uv#6794 (updating dependency bounds in pyproject.toml). The report supplies no corresponding symptom or request. One tool result displayed a truncated signed attachment URL from a public comment."
+  },
+  "type": "question",
+  "type_reason": "The issue needs clarification. “@UPDATE” and “ONN” do not identify an intended change, incorrect behavior, or a discussion the reporter is asking about.",
+  "summary": "No related issues or pull requests were identified from the report.",
+  "draft_response": "Could you clarify what “ONN” refers to and what you’d like help with? If you ran a uv command, please share the exact command, your uv version, and what you expected and saw. If you’re requesting a change, a short example of what you’d like uv to do would help."
+}
