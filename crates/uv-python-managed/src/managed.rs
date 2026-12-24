@@ -399,6 +399,8 @@ impl ManagedPythonInstallation {
             }
             // PyPy uses a full version number, even on Windows.
             ImplementationName::PyPy => format!("{}.{}", self.key.major, self.key.minor),
+            // Imre ships the compiler alongside the runtime archives at the installation root.
+            ImplementationName::Imre => return self.path.join("imre"),
             // Pyodide and GraalPy do not have a version suffix.
             ImplementationName::Pyodide => String::new(),
             ImplementationName::GraalPy => String::new(),
@@ -500,6 +502,9 @@ impl ManagedPythonInstallation {
 
     /// Ensure the environment contains the canonical Python executable names.
     pub async fn ensure_canonical_executables(&self) -> Result<(), Error> {
+        if self.implementation() == ImplementationName::Imre {
+            return Ok(());
+        }
         let installation = self.clone();
         spawn_blocking(move || {
             let python = installation.executable(false);
@@ -559,6 +564,13 @@ impl ManagedPythonInstallation {
         // Construct the path to the `stdlib` directory.
         let stdlib = if self.key.os().is_windows() {
             python_dir.join("Lib")
+        } else if self.implementation() == ImplementationName::Imre {
+            // Imre's archive lacks the standard library directory that holds the marker.
+            let stdlib = python_dir
+                .join("lib")
+                .join(format!("imre{}", self.key.version().python_version()));
+            fs::tokio::create_dir_all(&stdlib).await?;
+            stdlib
         } else {
             let lib_suffix = self.key.variant.lib_suffix();
             let python = if matches!(

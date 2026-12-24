@@ -144,6 +144,7 @@ class ImplementationName(StrEnum):
     CPYTHON = "cpython"
     PYPY = "pypy"
     GRAALPY = "graalpy"
+    IMRE = "imre"
 
 
 class Variant(StrEnum):
@@ -728,6 +729,48 @@ class GraalPyFinder(Finder):
                 download.sha256 = resp.text.strip()
 
 
+class ImreFinder(Finder):
+    implementation = ImplementationName.IMRE
+
+    # Imre's release tags and archive names don't include the Python version.
+    RELEASE_URL = (
+        "https://api.github.com/repos/astral-experiments/imre/releases/tags/0.2.2"
+    )
+    PYTHON_VERSION = Version(3, 14, 0)
+    TARGETS: ClassVar[dict[str, PlatformTriple]] = {
+        "aarch64-apple-darwin": PlatformTriple("darwin", Arch("aarch64"), "none"),
+        "aarch64-unknown-linux-gnu": PlatformTriple("linux", Arch("aarch64"), "gnu"),
+        "x86_64-unknown-linux-gnu": PlatformTriple("linux", Arch("x86_64"), "gnu"),
+    }
+
+    def __init__(self, client: httpx.AsyncClient):
+        self.client = client
+
+    async def find(self) -> list[PythonDownload]:
+        resp = await self.client.get(self.RELEASE_URL)
+        resp.raise_for_status()
+        release = resp.json()
+        assets = {asset["name"]: asset for asset in release["assets"]}
+        downloads = []
+        for target, triple in self.TARGETS.items():
+            filename = f"imre-{target}.tar.gz"
+            asset = assets[filename]
+            downloads.append(
+                PythonDownload(
+                    release=0,
+                    version=self.PYTHON_VERSION,
+                    triple=triple,
+                    flavor=release["tag_name"],
+                    implementation=self.implementation,
+                    filename=filename,
+                    url=asset["browser_download_url"],
+                    build=release["tag_name"],
+                    sha256=asset["digest"].removeprefix("sha256:"),
+                )
+            )
+        return downloads
+
+
 def render(downloads: list[PythonDownload]) -> None:
     """Render `download-metadata.json`."""
 
@@ -758,6 +801,7 @@ def render(downloads: list[PythonDownload]) -> None:
             ImplementationName.CPYTHON,
             ImplementationName.PYPY,
             ImplementationName.GRAALPY,
+            ImplementationName.IMRE,
         ]
         prerelease = prerelease_sort_key(download.version.prerelease)
         return (
@@ -826,6 +870,7 @@ async def find() -> None:
         CPythonFinder(client),
         PyPyFinder(client),
         GraalPyFinder(client),
+        ImreFinder(client),
         PyodideFinder(client),
     ]
     downloads = []
