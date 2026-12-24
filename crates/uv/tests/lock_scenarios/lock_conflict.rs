@@ -12145,3 +12145,290 @@ fn conflicting_extras_reuse_pin_from_same_index() -> Result<()> {
 
     Ok(())
 }
+
+/// The cross group takes pins from the newest and minimum groups.
+/// In the compatible group, uv must also honor the transitive bound
+/// on shared. Keeping the preferred version of left would violate it.
+#[test]
+fn conflicting_groups_require_compatible_pins() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.left.versions."1.0"]
+        requires = ["shared>=1"]
+
+        [packages.left.versions."2.0"]
+        requires = ["shared>=2"]
+
+        [packages.right.versions."1.0"]
+        requires = ["shared==1"]
+
+        [packages.right.versions."2.0"]
+        requires = ["shared==2"]
+
+        [packages.shared.versions."1.0"]
+        [packages.shared.versions."2.0"]
+        "#,
+    )?;
+
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        newest = ["left==2", "right==2"]
+        minimum = ["left==1", "right==1"]
+        cross = ["left==1", "right==2"]
+        compatible = ["left>=1", "right==1"]
+
+        [tool.uv]
+        default-groups = []
+        conflicts = [[
+            { group = "newest" },
+            { group = "minimum" },
+            { group = "cross" },
+            { group = "compatible" },
+        ]]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 7 packages in [TIME]
+    " );
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen").arg("--group").arg("cross"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + left==1.0
+     + right==2.0
+     + shared==2.0
+    " );
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen").arg("--group").arg("compatible"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 2 packages in [TIME]
+    Uninstalled 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     - right==2.0
+     + right==1.0
+     - shared==2.0
+     + shared==1.0
+    " );
+
+    Ok(())
+}
+
+/// When beta introduces author, it constrains shared before page can.
+/// Adding author directly also lets uv choose shared first. In that
+/// case uv should keep the higher shared pin and backtrack on beta.
+#[test]
+fn conflicting_groups_introduce_a_bound_later() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.relay.versions."1"]
+        requires = ["beta"]
+
+        [packages.beta.versions."1"]
+        requires = ["shared>=2", "author==1"]
+
+        [packages.beta.versions."2"]
+        requires = ["shared<2", "author==1"]
+
+        [packages.author.versions."1"]
+        requires = ["page==1"]
+
+        [packages.page.versions."1"]
+        requires = ["shared<3"]
+
+        [packages.shared.versions."1"]
+        [packages.shared.versions."2"]
+        "#,
+    )?;
+    let manifest = |deps: &[&str]| {
+        formatdoc! { r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = {deps:?}
+
+        [dependency-groups]
+        red = ["beta==2"]
+        blue = ["beta==1"]
+
+        [tool.uv]
+        conflicts = [[{{ group = "red" }}, {{ group = "blue" }}]]
+    "# }
+    };
+    let project = context.temp_dir.child("pyproject.toml");
+    project.write_str(&manifest(&["relay"]))?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 5 packages in [TIME]
+    Installed 5 packages in [TIME]
+     + author==1
+     + beta==2
+     + page==1
+     + relay==1
+     + shared==1
+    ");
+
+    project.write_str(&manifest(&["author==1", "relay"]))?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--upgrade-package").arg("author")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 8 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 2 packages in [TIME]
+    Uninstalled 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     - beta==2
+     + beta==1
+     - shared==1
+     + shared==2
+    ");
+
+    Ok(())
+}
+
+/// A partition from the initial lock can still filter on an undeclared extra.
+/// Reusing its pins must not hide the new `editor[render]` conflict.
+#[test]
+fn initial_partition_with_an_undeclared_conflict_item() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.editor.versions."1".extras]
+        render = ["legacy>=2"]
+
+        [packages.legacy.versions."1"]
+        "#,
+    )?;
+    let project = context.temp_dir.child("pyproject.toml");
+    let manifest = indoc! { r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["editor==1", "legacy==1"]
+
+        [project.optional-dependencies]
+        compact = []
+        full = []
+
+        [tool.uv]
+        conflicts = [[{ extra = "compact" }, { extra = "full" }]]
+    "# };
+    project.write_str(manifest)?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    let lock = context.temp_dir.child("uv.lock");
+    let mut initial = context.read("uv.lock").parse::<toml_edit::DocumentMut>()?;
+    initial["resolution-markers"] = toml_edit::value(
+        [
+            "extra != 'extra-6-legacy-render'",
+            "extra == 'extra-6-legacy-render'",
+        ]
+        .into_iter()
+        .collect::<toml_edit::Array>(),
+    );
+    lock.write_str(&initial.to_string())?;
+    project.write_str(&manifest.replace("editor", "editor[render]"))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies for split (markers: python_full_version >= '3.12'; included: legacy[render], project[full]; excluded: project[compact])
+      cause: Because all versions of editor[render] depend on legacy>=2 and your project depends on editor[render]==1, we can conclude that your project depends on legacy>=2.
+             And because your project depends on legacy==1, we can conclude that your project's requirements are unsatisfiable.
+    ");
+    Ok(())
+}
+
+/// Both packages advertise a newer beta. Only codec lacks a stable release.
+#[test]
+fn upgrade_prereleases_in_conflicting_groups() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.editor.versions."1"]
+        requires = ["codec", "renderer"]
+        [packages.codec.versions."2b1"]
+        [packages.codec.versions."2b2"]
+        [packages.renderer.versions."1"]
+        [packages.renderer.versions."2b2"]
+        "#,
+    )?;
+    let project = context.temp_dir.child("pyproject.toml");
+    let manifest = indoc! { r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["editor", "codec==2b1"]
+
+        [dependency-groups]
+        compact = []
+        full = []
+
+        [tool.uv]
+        conflicts = [[{ group = "compact" }, { group = "full" }]]
+    "# };
+    project.write_str(manifest)?;
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    project.write_str(&manifest.replace(r#", "codec==2b1""#, ""))?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url").arg(server.index_url())
+        .args(["-P", "codec", "-P", "renderer"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    Updated codec v2b1 -> v2b2
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--group", "full"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + codec==2b2
+     + editor==1
+     + renderer==1
+    ");
+    Ok(())
+}
