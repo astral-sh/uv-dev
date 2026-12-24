@@ -648,7 +648,7 @@ impl BuildContext for BuildDispatch<'_> {
             }
         }
 
-        let builder = SourceBuild::setup(
+        let mut setup = SourceBuild::setup(
             source,
             subdirectory,
             install_path,
@@ -671,9 +671,17 @@ impl BuildContext for BuildDispatch<'_> {
             build_output,
             self.client.credentials_cache(),
         )
-        .boxed_local()
-        .await?;
-        Ok(builder)
+        .boxed_local();
+
+        // Polling the boxed future can recursively poll another source build for a build
+        // requirement. Leave room for the resolver and installer to reach the next setup
+        // call, which can take several hundred KiB of stack in debug builds.
+        future::poll_fn(|cx| {
+            const RED_ZONE: usize = 1024 * 1024;
+            const STACK_SIZE: usize = 4 * 1024 * 1024;
+            stacker::maybe_grow(RED_ZONE, STACK_SIZE, || setup.as_mut().poll(cx))
+        })
+        .await
     }
 
     async fn direct_build<'data>(
