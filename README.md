@@ -1,4 +1,4 @@
-# Improve error hint when uv add hits a self-dependency from pyproject.toml
+# Mention pyproject.toml in self-dependency error message
 
 Issue astral-sh/uv#24211
 
@@ -6,7 +6,7 @@ Classification **enhancement**
 
 ## Summary
 
-Running `uv init` inside a directory named `requests` gives the project that name by default. A later `uv add requests` or `uv add -r requirements.txt` with `requests` in the file fails because the dependency name matches the project name. The updated GitHub report supplies the same diagnostic with `test1` as the matching name. The diagnostic identifies the collision and suggests renaming the project. It leaves the file and field implicit.
+The original report describes running `uv init` inside a directory named `requests`, then running `uv add requests` or `uv add -r requirements.txt` with `requests` in the file. The directory supplies the default project name, so the dependency name matches the project name. The current issue body shows the diagnostic with `test1` as the matching name and omits the setup steps. The diagnostic identifies the collision and suggests renaming the project. The current title asks for the error to mention `pyproject.toml`.
 
 ## Draft response
 
@@ -31,6 +31,10 @@ The updated report shows the intended rejection of a regular dependency whose na
 - `crates/uv-project-commands/src/init.rs:136` derives the default name from the directory. The initializer writes it into `[project]` in `pyproject.toml` at `crates/uv-project-commands/src/init.rs:932`.
 - `crates/uv/src/lib.rs:2537` collects both direct package arguments and requirements-file inputs for `uv add`. At `crates/uv-project-commands/src/add.rs:547`, the command rejects a regular dependency whose normalized name matches the project before it edits the project file or solves the dependency graph.
 - The `add_self` snapshot in `crates/uv/tests/project/edit.rs:11967` shows the same diagnostic with `anyio`. The GitHub report provides the error text and leaves the uv version unspecified. The source and existing snapshot establish the behavior in this checkout.
+
+## Maintainer follow-up
+
+A maintainer asked the reporter for a minimal reproduction and an example of the preferred error text. The original `requests` scenario describes how to trigger the collision, and the existing `add_self` snapshot covers the direct `uv add` case with `anyio`. The discussion contains no reporter follow-up with a complete reproduction for the `test1` output or proposed wording.
 
 ## Search coverage
 
