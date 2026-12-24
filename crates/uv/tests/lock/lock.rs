@@ -52669,3 +52669,112 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
 
     Ok(())
 }
+
+/// The first Python conflict changes which version of `b` we try, revealing a
+/// split at Python 3.13. Further rejections of `c` repeat the same decisions,
+/// including one about a package with a yanked release.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_repeated_python_rejections_preserve_split() -> Result<()> {
+    let mut index = indoc! {r#"
+        [packages.api.versions.1]
+        [packages.api.versions.2]
+        yanked = true
+        [packages.a.versions.1]
+        [packages.a.versions.2]
+        requires = ["b==1"]
+        [packages.b.versions.1]
+        [packages.b.versions.2]
+        requires_python = ">=3.13"
+        [packages.c.versions.1]
+        # Mixing two Python bounds introduces intermediate causes on the interpreter.
+        [packages.c.versions.33]
+        requires_python = ">=3.15"
+        [packages.left.versions.1]
+        requires = ["shared==1; python_version < '3.13'"]
+        [packages.right.versions.1]
+        requires = ["shared==2; python_version >= '3.13'"]
+        [packages.shared.versions.1]
+        [packages.shared.versions.2]
+    "#}
+    .to_string();
+    for version in 2..=32 {
+        writeln!(
+            index,
+            "[packages.c.versions.{version}]\nrequires_python = '>=3.14'"
+        )?;
+    }
+    for version in 3..=12 {
+        writeln!(
+            index,
+            "[packages.api.versions.{version}]\nrequires_python = '>=3.14'"
+        )?;
+    }
+    let server = PackseServer::from_inline_toml(&index)?;
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, server.index_url());
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "sibling"
+        version = "1"
+        requires-python = ">=3.12"
+    "#})?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12,<3.14"
+        dependencies = ["api", "a", "b", "c", "left", "right", "sibling"]
+        [tool.uv.sources]
+        sibling = { path = "member" }
+    "#})?;
+
+    let result = context
+        .lock()
+        .env(EnvVars::RUST_LOG, "uv_resolver=debug")
+        .assert()
+        .success();
+    let trace = std::str::from_utf8(&result.get_output().stderr)?;
+    // Use an upper bound so further reductions in solver work are fine.
+    let searches = trace
+        .matches("Searching for a compatible version of sibling @")
+        .count();
+    assert!((1..20).contains(&searches), "{searches} searches\n{trace}");
+    let lock = context.read("uv.lock").parse::<toml_edit::DocumentMut>()?;
+    let packages = lock["package"].as_array_of_tables().unwrap();
+    let versions = |name| {
+        packages
+            .iter()
+            .filter(move |package| package["name"].as_str() == Some(name))
+    };
+    assert!(versions("c").map(|p| p["version"].as_str()).eq([Some("1")]));
+    assert!(
+        versions("api")
+            .map(|p| p["version"].as_str())
+            .eq([Some("1")])
+    );
+    let shared = versions("shared")
+        .map(|package| {
+            let markers = package["resolution-markers"].as_array().unwrap();
+            assert_eq!(markers.len(), 1);
+            (
+                package["version"].as_str(),
+                markers.get(0).unwrap().as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shared,
+        [
+            (Some("1"), Some("python_full_version < '3.13'")),
+            (Some("2"), Some("python_full_version >= '3.13'")),
+        ]
+    );
+    Ok(())
+}
