@@ -1,7 +1,7 @@
 pub(crate) use crate::pubgrub::dependencies::{DependencySource, PubGrubDependency};
 pub(crate) use crate::pubgrub::package::{PubGrubPackage, PubGrubPackageInner, PubGrubPython};
 pub(crate) use crate::pubgrub::priority::{PubGrubPriorities, PubGrubPriority, PubGrubTiebreaker};
-pub(crate) use crate::pubgrub::range::Range;
+pub(crate) use crate::pubgrub::range::{Range, UnionCache};
 pub use crate::pubgrub::report::PubGrubHint;
 pub(crate) use crate::pubgrub::report::{PubGrubReportFormatter, report as report_derivation_tree};
 
