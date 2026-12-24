@@ -14,7 +14,7 @@ use version_ranges::Ranges;
 use uv_normalize::{ExtraName, GroupName};
 use uv_pep440::{Version, VersionParseError, VersionSpecifier};
 
-use super::algebra::{Edges, INTERNER, InternerGuard, NodeId, Variable};
+use super::algebra::{Edges, INTERNER, InternerGuard, NodeId, Variable, predicate_disjoint};
 use super::simplify;
 #[cfg(test)]
 use crate::Pep508ErrorSource;
@@ -895,7 +895,7 @@ impl MarkerTree {
     /// false negatives, i.e. it may not be able to detect that two markers are disjoint for
     /// complex expressions.
     pub fn is_disjoint(self, other: Self) -> bool {
-        if let Some(disjoint) = self.0.is_disjoint_trivial(other.0) {
+        if let Some(disjoint) = predicate_disjoint(self.0, other.0) {
             return disjoint;
         }
         INTERNER.lock().is_disjoint_nontrivial(self.0, other.0)

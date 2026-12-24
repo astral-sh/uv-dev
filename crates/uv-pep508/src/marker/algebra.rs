@@ -73,6 +73,9 @@ use crate::{
 
 pub(super) mod isop;
 mod platform;
+mod relations;
+
+pub(super) use relations::predicate_disjoint;
 
 /// The global node interner.
 pub(crate) static INTERNER: LazyLock<Interner> = LazyLock::new(Interner::default);
@@ -1250,7 +1253,7 @@ impl NodeId {
     }
 
     /// Returns whether the nodes are disjoint if that can be determined without the interner.
-    pub(crate) fn is_disjoint_trivial(self, other: Self) -> Option<bool> {
+    fn is_disjoint_trivial(self, other: Self) -> Option<bool> {
         self.and_trivial(other).map(Self::is_false)
     }
 }

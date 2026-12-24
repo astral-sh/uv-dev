@@ -34876,6 +34876,41 @@ fn lock_multiple_sources_conflict() -> Result<()> {
     Ok(())
 }
 
+/// Both sources apply to CPython 3.12.4. Sampling only the first release
+/// of each Python minor would miss that shared endpoint.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_multiple_sources_share_python_patch_boundary() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.11"
+        dependencies = ["b"]
+
+        [tool.uv.sources]
+        b = [
+            { path = "one", marker = "python_full_version >= '3.12.4' and python_full_version < '3.14'" },
+            { path = "two", marker = "implementation_name != 'pypy' and python_full_version <= '3.12.4'" },
+        ]
+    "#})?;
+
+    // Preserve the exact Python patch boundary in the overlap and suggested fix.
+    let filters: &[(&str, &str)] = &[];
+    uv_snapshot!(filters, context.lock(), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: Failed to parse `tool.uv.sources`
+      cause: Source markers must be disjoint, but the following markers overlap: `python_full_version >= '3.12.4' and python_full_version < '3.14'` and `python_full_version <= '3.12.4' and implementation_name != 'pypy'`.
+
+    hint: replace `python_full_version <= '3.12.4' and implementation_name != 'pypy'` with `python_full_version < '3.12.4' and implementation_name != 'pypy'`
+    ");
+
+    Ok(())
+}
+
 /// Ensure that non-adjacent overlapping source markers are rejected.
 #[cfg(feature = "test-universal")]
 #[test]
