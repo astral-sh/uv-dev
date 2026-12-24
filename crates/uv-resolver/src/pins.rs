@@ -155,3 +155,28 @@ impl<'index> FilePins<'index> {
         }
     }
 }
+
+/// A previously selected registry distribution and its metadata.
+pub(crate) struct SavedRegistryPin<'index>(FilePin<'index>);
+
+impl<'index> FilePins<'index> {
+    pub(crate) fn save(
+        &self,
+        name: &PackageName,
+        version: &Version,
+    ) -> Option<SavedRegistryPin<'index>> {
+        let pin = self.0.get(&(name.clone(), version.clone()))?;
+        matches!(pin, FilePin::Registry { .. }).then(|| SavedRegistryPin(pin.clone()))
+    }
+
+    pub(crate) fn restore(
+        &mut self,
+        name: &PackageName,
+        version: &Version,
+        pin: &SavedRegistryPin<'index>,
+    ) {
+        self.0
+            .entry((name.clone(), version.clone()))
+            .or_insert_with(|| pin.0.clone());
+    }
+}

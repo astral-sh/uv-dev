@@ -12145,3 +12145,86 @@ fn conflicting_extras_reuse_pin_from_same_index() -> Result<()> {
 
     Ok(())
 }
+
+/// The cross group takes pins from the newest and minimum groups.
+/// In the compatible group, uv must also honor the transitive bound
+/// on shared. Keeping the preferred version of left would violate it.
+#[test]
+fn conflicting_groups_require_compatible_pins() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.left.versions."1.0"]
+        requires = ["shared>=1"]
+
+        [packages.left.versions."2.0"]
+        requires = ["shared>=2"]
+
+        [packages.right.versions."1.0"]
+        requires = ["shared==1"]
+
+        [packages.right.versions."2.0"]
+        requires = ["shared==2"]
+
+        [packages.shared.versions."1.0"]
+        [packages.shared.versions."2.0"]
+        "#,
+    )?;
+
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        newest = ["left==2", "right==2"]
+        minimum = ["left==1", "right==1"]
+        cross = ["left==1", "right==2"]
+        compatible = ["left>=1", "right==1"]
+
+        [tool.uv]
+        default-groups = []
+        conflicts = [[
+            { group = "newest" },
+            { group = "minimum" },
+            { group = "cross" },
+            { group = "compatible" },
+        ]]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 7 packages in [TIME]
+    " );
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen").arg("--group").arg("cross"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + left==1.0
+     + right==2.0
+     + shared==2.0
+    " );
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen").arg("--group").arg("compatible"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 2 packages in [TIME]
+    Uninstalled 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     - right==2.0
+     + right==1.0
+     - shared==2.0
+     + shared==1.0
+    " );
+
+    Ok(())
+}
