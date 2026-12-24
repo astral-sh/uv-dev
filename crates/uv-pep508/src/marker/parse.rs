@@ -1,8 +1,10 @@
 use arcstr::ArcStr;
 use itertools::Itertools;
+use rustc_hash::FxBuildHasher;
 use smallvec::SmallVec;
+use std::hash::BuildHasher;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use uv_normalize::{
     ExtraName, GroupName, InvalidVariantComponent, VariantFeature, VariantNamespace, VariantValue,
 };
@@ -194,6 +196,72 @@ fn parse_marker_value<T: Pep508Url>(
             Ok(value)
         }
     }
+}
+
+/// Look for a comparison ending in a single-quoted value.
+fn comparison_key(rest: &str) -> Option<&str> {
+    const MAX_KEY_BYTES: usize = 192;
+
+    // Limit the scan on a miss. The parser will check this tentative end.
+    let end = rest.floor_char_boundary(MAX_KEY_BYTES);
+    let (_, after_open) = rest[..end].split_once('\'')?;
+    let (_, after_close) = after_open.split_once('\'')?;
+    Some(&rest[..end - after_close.len()])
+}
+
+/// Parse a comparison, reusing previously validated spellings in long markers.
+#[inline(never)]
+fn parse_cached_environment_comparison<T: Pep508Url>(
+    cursor: &mut Cursor,
+    reporter: &mut impl Reporter,
+) -> Result<Option<MarkerTree>, Pep508Error<T>> {
+    const MIN_MARKER_BYTES: usize = 256;
+    // A single bound for the process. Sharing the slots adds no
+    // thread-local storage, which can reduce the available stack.
+    type Slot = OnceLock<(Box<str>, MarkerTree)>;
+    static COMPARISONS: [[Slot; 2]; 256] = [const { [const { Slot::new() }; 2] }; 256];
+
+    // Keep this check in the leaf. The cache frame has returned before a
+    // boolean operator recursively intersects its operands.
+    if cursor.input().len() < MIN_MARKER_BYTES {
+        return parse_marker_key_op_value(cursor, MarkerContext::Environment, reporter);
+    }
+    cursor.eat_whitespace();
+    let Some(key) = comparison_key(&cursor.input()[cursor.pos()..]) else {
+        return parse_marker_key_op_value(cursor, MarkerContext::Environment, reporter);
+    };
+    let start = cursor.pos();
+    let bucket = FxBuildHasher.hash_one(key).to_le_bytes()[0];
+    let mut slots = COMPARISONS[usize::from(bucket)].iter();
+    let vacant = loop {
+        let Some(slot) = slots.next() else {
+            return parse_marker_key_op_value(cursor, MarkerContext::Environment, reporter);
+        };
+        let Some((spelling, marker)) = slot.get() else {
+            break slot;
+        };
+        if spelling.as_ref() == key {
+            // This spelling parsed through its closing quote, independently
+            // of any tokens that follow it.
+            *cursor = cursor.clone().at(start + key.len());
+            return Ok(Some(*marker));
+        }
+    };
+
+    let mut warned = false;
+    let result =
+        parse_marker_key_op_value(cursor, MarkerContext::Environment, &mut |kind, message| {
+            warned = true;
+            reporter.report(kind, message);
+        })?;
+    if let Some(marker) = result
+        && !warned
+        && cursor.pos() == start + key.len()
+    {
+        // Another parser may have filled the slot in the meantime.
+        let _ = vacant.set((key.into(), marker));
+    }
+    Ok(result)
 }
 
 /// ```text
@@ -715,7 +783,7 @@ fn parse_extra_expr(
 /// marker_expr   = marker_var:l marker_op:o marker_var:r -> (o, l, r)
 ///               | wsp* '(' marker:m wsp* ')' -> m
 /// ```
-fn parse_marker_expr<T: Pep508Url>(
+fn parse_marker_expr<T: Pep508Url, const CACHE_COMPARISONS: bool>(
     cursor: &mut Cursor,
     context: MarkerContext,
     depth: usize,
@@ -740,9 +808,11 @@ fn parse_marker_expr<T: Pep508Url>(
                 input: cursor.to_string().split_off(offset),
             });
         }
-        let marker = parse_marker_or(cursor, context, depth + 1, reporter)?;
+        let marker = parse_marker_or::<T, CACHE_COMPARISONS>(cursor, context, depth + 1, reporter)?;
         cursor.next_expect_char(')', start_pos)?;
         Ok(marker)
+    } else if CACHE_COMPARISONS {
+        parse_cached_environment_comparison(cursor, reporter)
     } else {
         parse_marker_key_op_value(cursor, context, reporter)
     }
@@ -752,7 +822,7 @@ fn parse_marker_expr<T: Pep508Url>(
 /// marker_and    = marker_expr:l wsp* 'and' marker_expr:r -> ('and', l, r)
 ///               | marker_expr:m -> m
 /// ```
-fn parse_marker_and<T: Pep508Url>(
+fn parse_marker_and<T: Pep508Url, const CACHE_COMPARISONS: bool>(
     cursor: &mut Cursor,
     context: MarkerContext,
     depth: usize,
@@ -762,7 +832,9 @@ fn parse_marker_and<T: Pep508Url>(
         cursor,
         "and",
         MarkerTree::and,
-        |cursor, reporter| parse_marker_expr(cursor, context, depth, reporter),
+        |cursor, reporter| {
+            parse_marker_expr::<T, CACHE_COMPARISONS>(cursor, context, depth, reporter)
+        },
         reporter,
     )
 }
@@ -771,7 +843,7 @@ fn parse_marker_and<T: Pep508Url>(
 /// marker_or     = marker_and:l wsp* 'or' marker_and:r -> ('or', l, r)
 ///                   | marker_and:m -> m
 /// ```
-fn parse_marker_or<T: Pep508Url>(
+fn parse_marker_or<T: Pep508Url, const CACHE_COMPARISONS: bool>(
     cursor: &mut Cursor,
     context: MarkerContext,
     depth: usize,
@@ -781,7 +853,9 @@ fn parse_marker_or<T: Pep508Url>(
         cursor,
         "or",
         MarkerTree::or,
-        |cursor, reporter| parse_marker_and(cursor, context, depth, reporter),
+        |cursor, reporter| {
+            parse_marker_and::<T, CACHE_COMPARISONS>(cursor, context, depth, reporter)
+        },
         reporter,
     )
 }
@@ -839,7 +913,9 @@ pub(crate) fn parse_markers_cursor<T: Pep508Url>(
     cursor: &mut Cursor,
     reporter: &mut impl Reporter,
 ) -> Result<Option<MarkerTree>, Pep508Error<T>> {
-    parse_markers_cursor_with_context(cursor, MarkerContext::Environment, reporter)
+    // Specialize caching for standalone markers. Requirements may be parsed
+    // recursively via included files and retain the original leaf parser.
+    parse_selector::<T, true>(cursor, MarkerContext::Environment, reporter)
 }
 
 /// ```text
@@ -850,7 +926,15 @@ pub(crate) fn parse_markers_cursor_with_context<T: Pep508Url>(
     context: MarkerContext,
     reporter: &mut impl Reporter,
 ) -> Result<Option<MarkerTree>, Pep508Error<T>> {
-    let marker = parse_marker_or(cursor, context, 0, reporter)?;
+    parse_selector::<T, false>(cursor, context, reporter)
+}
+
+fn parse_selector<T: Pep508Url, const CACHE_COMPARISONS: bool>(
+    cursor: &mut Cursor,
+    context: MarkerContext,
+    reporter: &mut impl Reporter,
+) -> Result<Option<MarkerTree>, Pep508Error<T>> {
+    let marker = parse_marker_or::<T, CACHE_COMPARISONS>(cursor, context, 0, reporter)?;
     cursor.eat_whitespace();
     if let Some((pos, unexpected)) = cursor.next() {
         // If we're here, both parse_marker_or and parse_marker_and returned because the next
