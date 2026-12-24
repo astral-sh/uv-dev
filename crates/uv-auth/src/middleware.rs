@@ -127,6 +127,19 @@ impl TextStoreMode {
         }
     }
 
+    /// Look up the most specific stored login for this request.
+    async fn credentials(&self, url: &SafeUrl, username: Option<&str>) -> Option<&Credentials> {
+        let store = self.get().await?;
+        debug!("Checking text store for credentials for `{url}`");
+        match store.get_credentials(url, username) {
+            Ok(credentials) => credentials,
+            Err(err) => {
+                debug!("Failed to get credentials from text store: {err}");
+                None
+            }
+        }
+    }
+
     /// Get the parsed credential store, if enabled.
     async fn get(&self) -> Option<&TextCredentialStore> {
         match self {
@@ -337,8 +350,8 @@ impl Middleware for AuthMiddleware {
     /// - Check the cache (URL key)
     /// - Perform the request
     /// - On 401, 403, or 404 check for authentication if there was a cache miss
-    ///     - Check the cache (index URL or realm key) for the username and password
-    ///     - Check the netrc for a username and password
+    ///     - Check the index cache, then the realm cache if there is no matching stored login
+    ///     - Check credential providers for a username and password
     ///     - Perform the request again if found
     ///     - Add the username and password to the cache if successful
     async fn handle(
@@ -459,16 +472,10 @@ impl Middleware for AuthMiddleware {
             .as_ref()
             .map(|credentials| credentials.to_username())
             .unwrap_or(Username::none());
-        let credentials = if let Some(index) = index {
-            self.cache().get_url(&index.url, &username).or_else(|| {
-                self.cache()
-                    .get_realm(Realm::from(retry_request_url), username)
-            })
-        } else {
-            // Since there is no known index for this URL, check if there are credentials in
-            // the realm-level cache.
-            self.cache()
-                .get_realm(Realm::from(retry_request_url), username)
+        let credentials = match index.and_then(|index| self.cache().get_url(&index.url, &username))
+        {
+            Some(credentials) => Some(credentials),
+            None => self.realm_credentials(retry_request_url, username).await,
         }
         .or(credentials);
 
@@ -540,6 +547,25 @@ impl Middleware for AuthMiddleware {
 }
 
 impl AuthMiddleware {
+    /// A different path on this host may have authenticated while the request was in flight.
+    /// Only reuse its credentials if the store has no login for the requested path.
+    async fn realm_credentials(
+        &self,
+        url: &SafeUrl,
+        username: Username,
+    ) -> Option<Arc<Authentication>> {
+        let cached = self.cache().get_realm(Realm::from(url), username.clone())?;
+        if self
+            .text_store
+            .credentials(url, username.as_deref())
+            .await
+            .is_some()
+        {
+            return None;
+        }
+        Some(cached)
+    }
+
     /// Run a request to completion.
     ///
     /// If credentials are present, insert them into the cache on success.
@@ -610,10 +636,8 @@ impl AuthMiddleware {
                         .get_url(&index.root_url, credentials.as_username().as_ref())
                 })
         } else {
-            self.cache().get_realm(
-                Realm::from(SafeUrl::ref_cast(request.url())),
-                credentials.to_username(),
-            )
+            self.realm_credentials(SafeUrl::ref_cast(request.url()), credentials.to_username())
+                .await
         };
         if let Some(credentials) = maybe_cached_credentials {
             request = credentials.authenticate(request).await?;
@@ -664,7 +688,7 @@ impl AuthMiddleware {
 
     /// Fetch credentials for a URL.
     ///
-    /// Supports netrc file and keyring lookups.
+    /// Match local credentials per request and share expensive keyring lookups.
     async fn fetch_credentials(
         &self,
         credentials: Option<&Authentication>,
@@ -678,29 +702,6 @@ impl AuthMiddleware {
             GcsEndpointProvider::is_gcs_endpoint(url, self.preview).map_err(Error::Middleware)?;
         let is_azure_endpoint = AzureEndpointProvider::is_azure_endpoint(url, self.preview)
             .map_err(Error::Middleware)?;
-        let username = Username::from(
-            credentials.map(|credentials| credentials.username().unwrap_or_default().to_string()),
-        );
-
-        // Fetches can be expensive, so we will only run them _once_ per realm or index URL and username combination
-        // All other requests for the same realm or index URL will wait until the first one completes
-        let key = if let Some(index) = index {
-            (FetchUrl::Index(index.url.clone()), username)
-        } else {
-            (FetchUrl::Realm(Realm::from(url)), username)
-        };
-        if let Some(credentials) = self.cache().fetches.register_or_wait(&key).await {
-            if credentials.is_some() {
-                trace!("Using credentials from previous fetch for {}", key.0);
-            } else {
-                trace!(
-                    "Skipping fetch of credentials for {}, previous attempt failed",
-                    key.0
-                );
-            }
-
-            return Ok(credentials);
-        }
 
         // Support for known providers, like Hugging Face and S3.
         if let Some(credentials) = HuggingFaceProvider::credentials_for(url)
@@ -708,7 +709,6 @@ impl AuthMiddleware {
             .map(Arc::new)
         {
             debug!("Found Hugging Face credentials for `{url}`");
-            self.cache().fetches.done(key, Some(credentials.clone()));
             return Ok(Some(credentials));
         }
 
@@ -729,7 +729,6 @@ impl AuthMiddleware {
 
             if let Some(credentials) = credentials {
                 debug!("Found S3 credentials for `{url}`");
-                self.cache().fetches.done(key, Some(credentials.clone()));
                 return Ok(Some(credentials));
             }
         }
@@ -751,7 +750,6 @@ impl AuthMiddleware {
 
             if let Some(credentials) = credentials {
                 debug!("Found GCS credentials for `{url}`");
-                self.cache().fetches.done(key, Some(credentials.clone()));
                 return Ok(Some(credentials));
             }
         }
@@ -773,47 +771,47 @@ impl AuthMiddleware {
 
             if let Some(credentials) = credentials {
                 debug!("Found Azure credentials for `{url}`");
-                self.cache().fetches.done(key, Some(credentials.clone()));
                 return Ok(Some(credentials));
             }
         }
 
-        // Netrc support based on: <https://github.com/gribouille/netrc>.
-        let credentials = if let Some(credentials) = self.netrc.get().and_then(|netrc| {
+        // Match local credentials against the request URL before sharing expensive keyring
+        // lookups. Even two requests for the same index can match different stored paths.
+        let username = credentials.and_then(Authentication::username);
+        if let Some(credentials) = self.netrc.get().and_then(|netrc| {
             debug!("Checking netrc for credentials for `{url}`");
-            Credentials::from_netrc(
-                netrc,
-                url,
-                credentials
-                    .as_ref()
-                    .and_then(|credentials| credentials.username()),
-            )
+            Credentials::from_netrc(netrc, url, username)
         }) {
             debug!("Found credentials in netrc file for `{url}`");
-            Some(credentials)
-
-        // Text credential store support.
-        } else if let Some(credentials) = self.text_store.get().await.and_then(|text_store| {
-            debug!("Checking text store for credentials for `{url}`");
-            match text_store.get_credentials(
-                url,
-                credentials
-                    .as_ref()
-                    .and_then(|credentials| credentials.username()),
-            ) {
-                Ok(credentials) => credentials.cloned(),
-                Err(err) => {
-                    debug!("Failed to get credentials from text store: {err}");
-                    None
-                }
-            }
-        }) {
+            return Ok(Some(Arc::new(Authentication::from(credentials))));
+        }
+        if let Some(credentials) = self.text_store.credentials(url, username).await {
             debug!("Found credentials in plaintext store for `{url}`");
-            Some(credentials)
-        } else if let Some(credentials) = {
+            return Ok(Some(Arc::new(Authentication::from(credentials.clone()))));
+        }
+
+        let fetch_url = if let Some(index) = index {
+            FetchUrl::Index(index.url.clone())
+        } else {
+            FetchUrl::Realm(Realm::from(url))
+        };
+        let key = (fetch_url, Username::from(username.map(str::to_string)));
+        if let Some(credentials) = self.cache().fetches.register_or_wait(&key).await {
+            if credentials.is_some() {
+                trace!("Using credentials from previous fetch for {}", key.0);
+            } else {
+                trace!(
+                    "Skipping fetch of credentials for {}, previous attempt failed",
+                    key.0
+                );
+            }
+
+            return Ok(credentials);
+        }
+
+        let credentials = if let Some(credentials) = {
             if self.preview.is_enabled(PreviewFeature::NativeAuth) {
                 let native_store = KeyringProvider::native();
-                let username = credentials.and_then(|credentials| credentials.username());
                 let display_username = if let Some(username) = username {
                     format!("{username}@")
                 } else {
@@ -850,7 +848,7 @@ impl AuthMiddleware {
                 // The subprocess keyring provider is _slow_ so we do not perform fetches for all
                 // URLs; instead, we fetch if there's a username or if the user has requested to
                 // always authenticate.
-                if let Some(username) = credentials.and_then(|credentials| credentials.username()) {
+                if let Some(username) = username {
                     if let Some(index) = index {
                         debug!(
                             "Checking keyring for credentials for index URL `{}@{}`",
@@ -2822,6 +2820,76 @@ mod tests {
             200,
             "Credentials should be pulled from the text store"
         );
+
+        Ok(())
+    }
+
+    /// Complete one challenge first to reproduce the cache state seen by a slower sibling.
+    #[test(tokio::test)]
+    async fn test_text_store_sibling_paths() -> Result<(), Error> {
+        let server = start_test_server("alice", "first").await;
+        let base = SafeUrl::parse(&server.uri())?;
+        let mut store = TextCredentialStore::default();
+        store.insert(
+            base.join("one")?.try_into()?,
+            Credentials::basic(Some("alice".to_string()), Some("first".to_string())),
+        );
+        store.insert(
+            base.join("two")?.try_into()?,
+            Credentials::basic(Some("bob".to_string()), Some("second".to_string())),
+        );
+
+        // Both accounts can access the second path, but only Bob can see the private release.
+        Mock::given(method("GET"))
+            .and(path_regex("^/two/"))
+            .and(basic_auth("bob", "second"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("private release"))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+
+        let client = test_client_builder()
+            .with(
+                AuthMiddleware::new()
+                    .with_netrc(None)
+                    .with_text_store(Some(store)),
+            )
+            .build();
+
+        let first = base.join("one/a")?.into_unsafe_url();
+        let second = base.join("two/b")?.into_unsafe_url();
+        assert_eq!(client.get(first).send().await?.status(), 200);
+        assert_eq!(
+            client.get(second).send().await?.text().await?,
+            "private release"
+        );
+
+        Ok(())
+    }
+
+    /// A failed lookup for one path must not hide a stored login under the same index.
+    #[test(tokio::test)]
+    async fn test_text_store_after_cache_miss() -> Result<(), Error> {
+        let server = start_test_server("user", "password").await;
+        let base = SafeUrl::parse(&server.uri())?;
+        let mut store = TextCredentialStore::default();
+        store.insert(
+            base.join("private")?.try_into()?,
+            Credentials::basic(Some("user".to_string()), Some("password".to_string())),
+        );
+        let client = test_client_builder()
+            .with(
+                AuthMiddleware::new()
+                    .with_netrc(None)
+                    .with_indexes(indexes_for(&base, AuthPolicy::Auto))
+                    .with_text_store(Some(store)),
+            )
+            .build();
+
+        let missing = base.join("other")?.into_unsafe_url();
+        let private = base.join("private/a")?.into_unsafe_url();
+        assert_eq!(client.get(missing).send().await?.status(), 401);
+        assert_eq!(client.get(private).send().await?.status(), 200);
 
         Ok(())
     }
