@@ -895,7 +895,12 @@ impl MarkerTree {
     /// false negatives, i.e. it may not be able to detect that two markers are disjoint for
     /// complex expressions.
     pub fn is_disjoint(self, other: Self) -> bool {
-        if let Some(disjoint) = self.0.is_disjoint_trivial(other.0) {
+        #[cfg(target_pointer_width = "64")]
+        let answer = self.0.known_disjoint(other.0);
+        #[cfg(not(target_pointer_width = "64"))]
+        let answer = self.0.is_disjoint_trivial(other.0);
+
+        if let Some(disjoint) = answer {
             return disjoint;
         }
         INTERNER.lock().is_disjoint_nontrivial(self.0, other.0)

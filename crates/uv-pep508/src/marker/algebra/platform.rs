@@ -23,7 +23,7 @@ pub(super) struct Cache {
 }
 
 // Bit zero in a NodeId is reserved for complemented edges.
-const PLATFORM_KEY: usize = 1 << 1;
+pub(super) const PLATFORM_KEY: usize = 1 << 1;
 const MIXED_KEYS: usize = 1 << 2;
 
 fn is_platform_key(var: &Variable) -> bool {
