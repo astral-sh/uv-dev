@@ -3,9 +3,10 @@ use assert_cmd::assert::OutputAssertExt;
 use assert_fs::prelude::*;
 use indoc::{formatdoc, indoc};
 use serde_json::json;
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
 use uv_test::packse::PackseServer;
 use uv_test::uv_snapshot;
@@ -360,6 +361,97 @@ async fn audit_vulnerability_found() {
     Resolved 2 packages in [TIME]
     Found 1 known vulnerability and no adverse project statuses in 1 package
     ");
+}
+
+/// Querying OSV by name and version alone gives a false positive for a local directory dependency
+/// that shares its name with an unrelated PyPI package (astral-sh/uv#24129).
+#[tokio::test]
+async fn audit_local_directory_matches_pypi() -> Result<()> {
+    let context = uv_test::test_context!("3.15");
+
+    let project = context.temp_dir.child("project");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.15"
+    "#})?;
+
+    let numpy = context.temp_dir.child("numpy");
+    numpy.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "numpy"
+        version = "0.1.0"
+        requires-python = ">=3.15"
+    "#})?;
+    let numpy_url = SafeUrl::from_file_path(numpy.path())
+        .map_err(|()| anyhow::anyhow!("failed to convert dependency path to file URL"))?;
+
+    context
+        .add()
+        .current_dir(project.path())
+        .arg(format!("numpy @ {numpy_url}"))
+        .arg("--no-sync")
+        .arg("--offline")
+        .assert()
+        .success();
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .and(body_json(json!({
+            "queries": [{
+                "package": {"name": "numpy", "ecosystem": "PyPI"},
+                "version": "0.1.0"
+            }]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": [{"vulns": [{"id": "PYSEC-2017-1"}]}]
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v1/vulns/PYSEC-2017-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "PYSEC-2017-1",
+            "modified": "2026-01-01T00:00:00Z",
+            "summary": "A test advisory for PyPI NumPy",
+            "affected": [{
+                "package": {"name": "numpy", "ecosystem": "PyPI"},
+                "versions": ["0.1.0"]
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.audit()
+        .current_dir(project.path())
+        .arg("--preview-features")
+        .arg("audit")
+        .arg("--service-url")
+        .arg(server.uri()), @"
+    exit_code: 1 (failure)
+    ----- stdout -----
+
+    Vulnerabilities:
+
+    numpy 0.1.0 has 1 known vulnerability:
+
+    - PYSEC-2017-1: A test advisory for PyPI NumPy
+
+      No fix versions available
+
+      Advisory information: https://osv.dev/vulnerability/PYSEC-2017-1
+
+
+    ----- stderr -----
+    Using CPython 3.15.[X] interpreter at: [PYTHON-3.15]
+    Resolved 2 packages in [TIME]
+    Found 1 known vulnerability and no adverse project statuses in 1 package
+    ");
+
+    Ok(())
 }
 
 /// Audit a project when OSV returns a malformed vulnerability record.
