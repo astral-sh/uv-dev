@@ -32,6 +32,8 @@ The consumer declares `numpy` as a regular dependency and maps it to the local d
 
 Against the default OSV service, the audit exited 1 and printed `numpy 0.1.0 has 7 known vulnerabilities:` with no adverse project statuses. One of the findings, `PYSEC-2017-1`, identifies the affected package as `pkg:pypi/numpy` in the public OSV record. Both uv 0.14.0 and the installed uv 0.13.12 also returned seven findings and exit 1 with CPython 3.12.3 when `add --no-sync` was used. [OSV record for PYSEC-2017-1](https://api.osv.dev/v1/vulns/PYSEC-2017-1)
 
+A contributor also reported that the local `numpy @ file://...` dependency was sent to OSV and returned seven PyPI NumPy findings on `main` at commit `26bb5c7`.
+
 A separate run of uv 0.14.0 on the 3.15.3 fixture pointed `--service-url` at a local OSV stub. The stub recorded a single `POST /v1/querybatch` with `{"queries":[{"package":{"name":"numpy","ecosystem":"PyPI"},"version":"0.1.0"}]}`. The request carried no directory source. The stub returned an empty result for that query, and the audit exited 0.
 
 In `crates/uv/tests/build/audit.rs`, `audit_vulnerability_found` locks registry-backed `iniconfig==2.0.0` and checks that a mocked OSV finding appears in the audit output. `audit_reuses_settings_workspace_discovery` creates a workspace and checks discovery and a clean audit of zero packages. The parent regression in astral-sh/uv-dev#3734 covers the standalone local dependency with a mocked advisory for its PyPI namesake.
@@ -48,6 +50,8 @@ Seven focused debug-profile integration tests passed after the fix. They cover t
 
 A maintainer noted in astral-sh/uv#24129 that Python's package name and version do not establish whether a local path contains the same project published on PyPI. The current lookup can surface relevant advisories for a local copy of a PyPI release. Excluding all direct local paths avoids the reproduced false positive and could also suppress a relevant advisory for such a copy. The recorded validation covers the unrelated namesake and transitive registry dependencies. Advisory coverage for local copies of public releases remains unverified, and the discussion leaves the desired behavior open.
 
+A contributor proposed restricting OSV lookups to registry-backed packages by default and offering an explicit opt-in to name/version matching for local paths, direct URLs, and Git dependencies. This would extend the default exclusion beyond the local paths covered by the draft. The proposal is open, and the contributor is waiting for agreement on the advisory coverage trade-off before opening a PR.
+
 The maintainer pointed to using distinct internal package names as a way to avoid collisions where renaming is feasible. The reporter pointed out that an unrelated project can later register the same name on PyPI. The internal dependency can then trigger the same false positive if a public advisory matches its name and version.
 
 ## Related
@@ -62,6 +66,7 @@ The maintainer pointed to using distinct internal package names as a way to avoi
 
 - In 0.14.0, the lockfile traversal included reachable, versioned dependencies outside the workspace. `audit_lock` took the name and version for OSV and separately obtained registry indexes for PEP 792 status checks. [Lockfile traversal](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-lock/src/lock/mod.rs#L3752) · [Audit operation](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-audit-operations/src/lib.rs#L57)
 - The OSV client supplies the name, version, and literal ecosystem `PyPI`. The same lookup is present in the 0.13.12 source. The 0.14.0 release was published December 17, 2026, before the December 18 flat-index comment change. [0.14.0 OSV query](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-audit/src/service/osv.rs#L329) · [0.13.12 OSV query](https://github.com/astral-sh/uv/blob/0.13.12/crates/uv-audit/src/service/osv.rs#L329) · [0.14.0 release](https://github.com/astral-sh/uv/releases/tag/0.14.0)
+- At `26bb5c7`, `audit_lock` still passes an unrestricted source filter to the traversal and builds the OSV batch from the resulting name/version pairs. The separate project-status lookup uses registry-backed projects and excludes flat indexes. [Audit operation](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/crates/uv-audit-operations/src/lib.rs#L57) · [Lockfile package views](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/crates/uv-lock/src/lock/mod.rs#L6298)
 
 ## Search scope
 
