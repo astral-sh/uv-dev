@@ -264,14 +264,17 @@ jobs:
         with:
           enable-cache: auto
 
-      - name: "Install required Python versions"
+      - name: Install Rust and Python
+        working-directory: ${{ env.UV_WORKSPACE }}
         env:
           UV_PYTHON_DOWNLOADS_JSON_URL: crates/uv-python-managed/download-metadata.json
-        run: uv python install
-
-      - name: "Install Rust toolchain"
-        working-directory: ${{ env.UV_WORKSPACE }}
-        run: rustup toolchain install --profile minimal
+        run: |
+          $rustup = Start-Process rustup -ArgumentList 'toolchain', 'install', '--profile', 'minimal' -NoNewWindow -PassThru
+          uv python install
+          $pythonExitCode = $LASTEXITCODE
+          $rustup.WaitForExit()
+          if ($pythonExitCode -ne 0) { exit $pythonExitCode }
+          exit $rustup.ExitCode
 
       - uses: astral-sh/github-actions/rust-workspace-cache@a1219d234dc374e5d5724f1295a66c59dd51e6d2 # 2026.12.19.0
         with:
