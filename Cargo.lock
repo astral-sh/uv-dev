@@ -8071,6 +8071,7 @@ dependencies = [
 name = "uv-tool-commands"
 version = "0.0.110"
 dependencies = [
+ "anstream",
  "anyhow",
  "console",
  "fs-err",
