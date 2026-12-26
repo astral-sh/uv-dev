@@ -7250,12 +7250,17 @@ fn pep_751_output_file_relative_paths() -> Result<()> {
     Ok(())
 }
 
-/// Project sync and sync from the PEP 751 export both install a wheel whose `Requires-Python`
-/// excludes Python 3.14.1 (astral-sh/uv#24222).
+/// Both newer releases exclude Python 3.14.1, so project sync and sync from the PEP 751 export
+/// must use the fallback release on that patch.
+/// The fallback's minimum of 3.12 leaves 1.0.0 as the only candidate below that boundary.
 #[cfg(feature = "test-python-managed")]
 #[test]
 fn pep_751_dependency_requires_python_patch_exclusion() -> Result<()> {
     let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.example.versions."0.9.0"]
+        requires_python = ">=3.12"
+        sdist = false
+
         [packages.example.versions."1.0.0"]
         requires_python = ">=3.11,!=3.14.1"
         sdist = false
@@ -7266,7 +7271,12 @@ fn pep_751_dependency_requires_python_patch_exclusion() -> Result<()> {
     "#})?;
     let context = uv_test::test_context_with_versions!(&[])
         .with_managed_python_dirs()
-        .with_env(EnvVars::UV_DEFAULT_INDEX, server.index_url());
+        .with_env(EnvVars::UV_DEFAULT_INDEX, server.index_url())
+        .with_filters(
+            server
+                .files()
+                .map(|(filename, hash)| (hash.to_owned(), format!("[SHA256:{filename}]"))),
+        );
 
     context
         .temp_dir
@@ -7294,10 +7304,10 @@ fn pep_751_dependency_requires_python_patch_exclusion() -> Result<()> {
     ----- stderr -----
     Using CPython 3.14.1
     Creating virtual environment at: .venv
-    Resolved 3 packages in [TIME]
+    Resolved 4 packages in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + example==2.0.0
+     + example==0.9.0
     ");
 
     uv_snapshot!(context.filters(), context.export()
@@ -7310,17 +7320,24 @@ fn pep_751_dependency_requires_python_patch_exclusion() -> Result<()> {
 
     [[packages]]
     name = "example"
+    version = "0.9.0"
+    marker = "python_full_version == '3.14.1'"
+    index = "http://[LOCALHOST]/simple/"
+    wheels = [{ url = "http://[LOCALHOST]/files/example-0.9.0-py3-none-any.whl", upload-time = 2024-03-24T00:00:00Z, hashes = { sha256 = "[SHA256:example-0.9.0-py3-none-any.whl]" } }]
+
+    [[packages]]
+    name = "example"
     version = "1.0.0"
     marker = "python_full_version < '3.12'"
     index = "http://[LOCALHOST]/simple/"
-    wheels = [{ url = "http://[LOCALHOST]/files/example-1.0.0-py3-none-any.whl", upload-time = 2024-03-24T00:00:00Z, hashes = { sha256 = "79ef71b46adf0cfafc00914ba4efa696ece6123acaec5825a6298e9f6649287c" } }]
+    wheels = [{ url = "http://[LOCALHOST]/files/example-1.0.0-py3-none-any.whl", upload-time = 2024-03-24T00:00:00Z, hashes = { sha256 = "[SHA256:example-1.0.0-py3-none-any.whl]" } }]
 
     [[packages]]
     name = "example"
     version = "2.0.0"
-    marker = "python_full_version >= '3.12'"
+    marker = "python_full_version > '3.14.1' or (python_full_version >= '3.12' and python_full_version < '3.14.1')"
     index = "http://[LOCALHOST]/simple/"
-    wheels = [{ url = "http://[LOCALHOST]/files/example-2.0.0-py3-none-any.whl", upload-time = 2024-03-24T00:00:00Z, hashes = { sha256 = "919eb8e4df4763fcdfc9abb499e05a37d5419786ca6dd0d0819cd46d70035700" } }]
+    wheels = [{ url = "http://[LOCALHOST]/files/example-2.0.0-py3-none-any.whl", upload-time = 2024-03-24T00:00:00Z, hashes = { sha256 = "[SHA256:example-2.0.0-py3-none-any.whl]" } }]
     "#);
 
     context
@@ -7334,7 +7351,7 @@ fn pep_751_dependency_requires_python_patch_exclusion() -> Result<()> {
     ----- stderr -----
     Using Python 3.14.1 environment at: pylock-env
     Installed 1 package in [TIME]
-     + example==2.0.0
+     + example==0.9.0
     ");
 
     Ok(())

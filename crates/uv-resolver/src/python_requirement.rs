@@ -1,8 +1,8 @@
 use std::collections::Bound;
 
 use uv_distribution_types::{RequiresPython, RequiresPythonRange};
-use uv_pep440::Version;
-use uv_pep508::{MarkerEnvironment, MarkerTree};
+use uv_pep440::{Operator, Version, VersionSpecifier};
+use uv_pep508::{MarkerEnvironment, MarkerExpression, MarkerTree, MarkerValueVersion};
 use uv_python_interpreter::Interpreter;
 use uv_python_types::PythonVersion;
 
@@ -19,6 +19,8 @@ pub struct PythonRequirement {
     target: RequiresPython,
     /// The canonical marker representation of the target Python requirement.
     target_marker: MarkerTree,
+    /// The target's explicit exclusions, which must survive narrowing to a fork's bounds.
+    target_exclusions: MarkerTree,
 }
 
 impl PythonRequirement {
@@ -29,12 +31,24 @@ impl PythonRequirement {
         target: RequiresPython,
     ) -> Self {
         let target_marker = target.to_marker_tree();
+        let target_exclusions =
+            python_specifiers_marker(target.specifiers().iter().filter(|specifier| {
+                match specifier.operator() {
+                    Operator::NotEqual => {
+                        specifier.version() == &specifier.version().only_release()
+                    }
+                    Operator::NotEqualStar => true,
+                    _ => false,
+                }
+            }))
+            .negate();
         Self {
             source,
             exact,
             installed,
             target,
             target_marker,
+            target_exclusions,
         }
     }
 
@@ -121,12 +135,15 @@ impl PythonRequirement {
     ///
     /// Returns `None` if the given range is not narrower than the current range.
     pub(crate) fn narrow(&self, target: &RequiresPythonRange) -> Option<Self> {
-        Some(Self::new(
-            self.source,
-            self.exact.clone(),
-            self.installed.clone(),
-            self.target.narrow(target)?,
-        ))
+        let target = self.target.narrow(target)?;
+        Some(Self {
+            source: self.source,
+            exact: self.exact.clone(),
+            installed: self.installed.clone(),
+            target_marker: target.to_marker_tree(),
+            target,
+            target_exclusions: self.target_exclusions,
+        })
     }
 
     /// Split the [`PythonRequirement`] at the given version.
@@ -192,6 +209,22 @@ impl PythonRequirement {
     pub(crate) fn to_marker_tree(&self) -> MarkerTree {
         self.target_marker
     }
+
+    /// Returns the target Python versions in this range after applying explicit exclusions.
+    pub(crate) fn supported_versions(&self) -> MarkerTree {
+        self.target_marker.and(self.target_exclusions.negate())
+    }
+}
+
+pub(crate) fn python_specifiers_marker<'a>(
+    specifiers: impl Iterator<Item = &'a VersionSpecifier>,
+) -> MarkerTree {
+    specifiers.fold(MarkerTree::TRUE, |marker, specifier| {
+        marker.and(MarkerTree::expression(MarkerExpression::Version {
+            key: MarkerValueVersion::PythonFullVersion,
+            specifier: specifier.clone(),
+        }))
+    })
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, PartialOrd, Hash, Ord)]

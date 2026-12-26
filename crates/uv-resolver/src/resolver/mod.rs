@@ -1384,20 +1384,20 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         }
 
         // The version is incompatible due to its `Requires-Python` requirement.
-        if let Some(requires_python) = metadata.requires_python.as_ref() {
-            if !python_requirement.target().is_contained_by(requires_python) {
-                let kind = if python_requirement.installed() == python_requirement.target() {
-                    PythonRequirementKind::Installed
-                } else {
-                    PythonRequirementKind::Target
-                };
-                return Ok(Some(ResolverVersion::Unavailable(
-                    version.clone(),
-                    UnavailableVersion::IncompatibleDist(IncompatibleDist::Source(
-                        IncompatibleSource::RequiresPython(requires_python.clone(), kind),
-                    )),
-                )));
-            }
+        if let Some(requires_python) = metadata.requires_python.as_ref()
+            && !env.allows_requires_python(requires_python, python_requirement)
+        {
+            let kind = if python_requirement.installed() == python_requirement.target() {
+                PythonRequirementKind::Installed
+            } else {
+                PythonRequirementKind::Target
+            };
+            return Ok(Some(ResolverVersion::Unavailable(
+                version.clone(),
+                UnavailableVersion::IncompatibleDist(IncompatibleDist::Source(
+                    IncompatibleSource::RequiresPython(requires_python.clone(), kind),
+                )),
+            )));
         }
 
         if let Dist::Source(SourceDist::Directory(directory)) = dist {
@@ -1548,7 +1548,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
         // Check whether the version is incompatible due to its Python requirement.
         if let Some((requires_python, incompatibility)) =
-            Self::check_requires_python(dist, python_requirement)
+            Self::check_requires_python(dist, python_requirement, env)
         {
             if matches!(self.options.fork_strategy, ForkStrategy::RequiresPython) {
                 if env.marker_environment().is_none() {
@@ -2009,9 +2009,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     fn check_requires_python<'dist>(
         dist: &'dist CompatibleDist,
         python_requirement: &PythonRequirement,
+        env: &ResolverEnvironment,
     ) -> Option<(&'dist VersionSpecifiers, IncompatibleDist)> {
         let requires_python = dist.requires_python()?;
-        if python_requirement.target().is_contained_by(requires_python) {
+        if env.allows_requires_python(requires_python, python_requirement) {
             None
         } else {
             let incompatibility = if matches!(dist, CompatibleDist::CompatibleWheel { .. }) {
@@ -2275,7 +2276,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         // If there was no requires-python on the index page, we may have an incompatible
         // distribution or need to fork.
         if let Some(requires_python) = &metadata.requires_python
-            && !python_requirement.target().is_contained_by(requires_python)
+            && !env.allows_requires_python(requires_python, python_requirement)
         {
             return Dependencies::RequiresPython(requires_python.clone());
         }
