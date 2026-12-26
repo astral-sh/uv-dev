@@ -5,12 +5,13 @@ use itertools::Itertools;
 use tracing::trace;
 
 use uv_distribution_types::{RequiresPython, RequiresPythonRange};
-use uv_pep440::VersionSpecifiers;
+use uv_pep440::{Operator, VersionSpecifiers};
 use uv_pep508::{MarkerEnvironment, MarkerTree};
 use uv_pypi_types::{
     ConflictItem, ConflictItemRef, ConflictKind, ConflictKindRef, ResolverMarkerEnvironment,
 };
 
+use crate::python_requirement::python_specifiers_marker;
 use crate::resolver::ForkState;
 use crate::universal_marker::{ConflictMarker, UniversalMarker};
 use crate::{PythonRequirement, ResolveError};
@@ -200,6 +201,29 @@ impl ResolverEnvironment {
         match self.kind {
             Kind::Specific { .. } => true,
             Kind::Universal { ref markers, .. } => !markers.is_disjoint(marker),
+        }
+    }
+
+    /// Check a dependency's Python lower bound and exact release exclusions.
+    pub(crate) fn allows_requires_python(
+        &self,
+        requires_python: &VersionSpecifiers,
+        python_requirement: &PythonRequirement,
+    ) -> bool {
+        if !python_requirement.target().is_contained_by(requires_python) {
+            return false;
+        }
+
+        let allowed = dependency_python_patch_marker(requires_python);
+        if allowed.is_true() {
+            return true;
+        }
+
+        match &self.kind {
+            Kind::Specific { marker_env } => allowed.evaluate(marker_env.markers(), &[]),
+            Kind::Universal { markers, .. } => markers
+                .and(python_requirement.supported_versions())
+                .is_disjoint(allowed.negate()),
         }
     }
 
@@ -536,37 +560,49 @@ impl std::fmt::Display for ResolverEnvironment {
     }
 }
 
-/// Fork the resolver based on a `Requires-Python` specifier.
+/// Build the compatibility marker for a dependency's exact release exclusions.
+fn dependency_python_patch_marker(requires_python: &VersionSpecifiers) -> MarkerTree {
+    python_specifiers_marker(requires_python.iter().filter(|specifier| {
+        *specifier.operator() == Operator::NotEqual
+            && specifier.version() == &specifier.version().only_release()
+    }))
+}
+
+/// Fork the resolver at a dependency's Python lower bound or around excluded patch versions.
 pub(crate) fn fork_version_by_python_requirement(
     requires_python: &VersionSpecifiers,
     python_requirement: &PythonRequirement,
     env: &ResolverEnvironment,
 ) -> Vec<ResolverEnvironment> {
-    let requires_python = RequiresPython::from_specifiers(requires_python.clone());
-    let lower = requires_python.range().lower().clone();
+    let Some(env_marker) = env.fork_markers() else {
+        return vec![];
+    };
+    let dependency_python = RequiresPython::from_specifiers(requires_python.clone());
+    let lower = dependency_python.range().lower().clone();
 
     // Attempt to split the current Python requirement based on the `requires-python` specifier.
     //
     // For example, if the current requirement is `>=3.10`, and the split point is `>=3.11`, then
     // the result will be `>=3.10 and <3.11` and `>=3.11`.
-    //
-    // However, if the current requirement is `>=3.10`, and the split point is `>=3.9`, then the
-    // lower segment will be empty, so we should return an empty list.
     let Some((lower, upper)) = python_requirement.split(lower.into()) else {
+        // A lower-bound split cannot isolate an excluded patch within the current range.
+        let allowed = dependency_python_patch_marker(requires_python);
+        if !allowed.is_true() {
+            let supported = env_marker.and(python_requirement.supported_versions());
+            if !supported.is_disjoint(allowed)
+                && !supported.is_disjoint(allowed.negate())
+                && let Some((compatible, excluded)) = fork_by_marker(env, allowed)
+            {
+                return vec![excluded, compatible];
+            }
+        }
+
         trace!(
             "Unable to split Python requirement `{}` via `Requires-Python` specifier `{}`",
             python_requirement.target(),
-            requires_python,
+            dependency_python,
         );
         return vec![];
-    };
-
-    let Kind::Universal {
-        markers: ref env_marker,
-        ..
-    } = env.kind
-    else {
-        panic!("resolver must be in universal mode for forking")
     };
 
     let mut envs = vec![];

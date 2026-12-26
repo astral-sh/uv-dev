@@ -47806,6 +47806,46 @@ fn no_warning_without_and_with_lower_bound() -> Result<()> {
     Ok(())
 }
 
+/// A direct wheel requirement has no alternate release for the excluded Python patch.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_wheel_url_requires_python_patch_exclusion() -> Result<()> {
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.example.versions."1.0.0"]
+        requires_python = ">=3.12,!=3.14.1"
+        sdist = false
+    "#})?;
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+            dependencies = ["example @ {wheel_url}"]
+        "#, wheel_url = server.file_url("example-1.0.0-py3-none-any.whl")})?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because the requested Python version (>=3.12) does not satisfy all of:
+                 Python>=3.12,<3.14.1
+                 Python>3.14.1
+             and example==1.0.0 depends on one of:
+                 Python>=3.12,<3.14.1
+                 Python>3.14.1
+             we can conclude that example==1.0.0 cannot be used.
+             And because only example==1.0.0 is available and your project depends on example, we can conclude that your project's requirements are unsatisfiable.
+
+    hint: The `requires-python` value (>=3.12) includes Python versions that are not supported by your dependencies (e.g., example==1.0.0 only supports >=3.12, <3.14.1 | >3.14.1). Consider using a more restrictive `requires-python` value (like >=3.12, <3.14.1 | >3.14.1).
+    ");
+
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_unsupported_wheel_url_requires_python() -> Result<()> {
