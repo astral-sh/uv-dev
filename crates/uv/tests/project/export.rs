@@ -7250,6 +7250,96 @@ fn pep_751_output_file_relative_paths() -> Result<()> {
     Ok(())
 }
 
+/// Project sync and sync from the PEP 751 export both install a wheel whose `Requires-Python`
+/// excludes Python 3.14.1 (astral-sh/uv#24222).
+#[cfg(feature = "test-python-managed")]
+#[test]
+fn pep_751_dependency_requires_python_patch_exclusion() -> Result<()> {
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.example.versions."1.0.0"]
+        requires_python = ">=3.11,!=3.14.1"
+        sdist = false
+
+        [packages.example.versions."2.0.0"]
+        requires_python = ">=3.12,!=3.14.1"
+        sdist = false
+    "#})?;
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_managed_python_dirs()
+        .with_env(EnvVars::UV_DEFAULT_INDEX, server.index_url());
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = ">=3.11"
+            dependencies = ["example"]
+        "#})?;
+    context
+        .python_install()
+        .args(["--no-bin", "3.14.1"])
+        .assert()
+        .success();
+    context
+        .lock()
+        .args(["--python", "3.14.1"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.sync().args(["--python", "3.14.1"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.14.1
+    Creating virtual environment at: .venv
+    Resolved 3 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + example==2.0.0
+    ");
+
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--frozen", "--no-header", "--format", "pylock.toml", "--output-file", "pylock.toml"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    lock-version = "1.0"
+    created-by = "uv"
+    requires-python = ">=3.11"
+
+    [[packages]]
+    name = "example"
+    version = "1.0.0"
+    marker = "python_full_version < '3.12'"
+    index = "http://[LOCALHOST]/simple/"
+    wheels = [{ url = "http://[LOCALHOST]/files/example-1.0.0-py3-none-any.whl", upload-time = 2024-03-24T00:00:00Z, hashes = { sha256 = "79ef71b46adf0cfafc00914ba4efa696ece6123acaec5825a6298e9f6649287c" } }]
+
+    [[packages]]
+    name = "example"
+    version = "2.0.0"
+    marker = "python_full_version >= '3.12'"
+    index = "http://[LOCALHOST]/simple/"
+    wheels = [{ url = "http://[LOCALHOST]/files/example-2.0.0-py3-none-any.whl", upload-time = 2024-03-24T00:00:00Z, hashes = { sha256 = "919eb8e4df4763fcdfc9abb499e05a37d5419786ca6dd0d0819cd46d70035700" } }]
+    "#);
+
+    context
+        .venv()
+        .args(["--python", "3.14.1", "pylock-env"])
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.pip_sync()
+        .args(["--python", "pylock-env", "--preview-features", "pylock", "pylock.toml"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using Python 3.14.1 environment at: pylock-env
+    Installed 1 package in [TIME]
+     + example==2.0.0
+    ");
+
+    Ok(())
+}
+
 /// Support `UV_NO_EDITABLE=1 uv export`.
 ///
 /// <https://github.com/astral-sh/uv/issues/15103>
