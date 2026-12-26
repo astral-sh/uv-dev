@@ -1,0 +1,59 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 24029,
+        "title": "Skip file-level deduplication for wheel files smaller than 1 KiB",
+        "url": "https://github.com/astral-sh/uv/pull/24029",
+        "state": "merged",
+        "reason": "Introduced the exact 1 KiB cutoff shipped in uv 0.14.0. In the earlier cache sample, it retained 98.6% of the deduplication savings with 29% fewer hardlinks. The cutoff was shared across platforms."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21327,
+        "title": "Deduplicate all files in the wheel cache",
+        "url": "https://github.com/astral-sh/uv/pull/21327",
+        "state": "merged",
+        "reason": "Introduced per-file sharing between `archive-v0` and `files-v0`. Its benchmark comment measured about 3–4% cold-install overhead for selected wheels on Linux/ext4 against a binary-only cache. The new report isolates the per-file threshold on macOS."
+      },
+      {
+        "kind": "pull_request",
+        "number": 24049,
+        "title": "Use fewer file store directories for `--no-cache` installs",
+        "url": "https://github.com/astral-sh/uv/pull/24049",
+        "state": "open",
+        "reason": "Targets directory creation and removal in the same file store by reducing the number of shards for temporary caches. The reported command creates a fresh persistent cache with `--cache-dir`."
+      },
+      {
+        "kind": "pull_request",
+        "number": 24022,
+        "title": "Link small cached payloads while unpacking seekable wheels",
+        "url": "https://github.com/astral-sh/uv/pull/24022",
+        "state": "open",
+        "reason": "Uses the same local-wheel path and 1 KiB floor to skip writes on file-store hits. It skips lookups when the file store is absent, so the empty-cache reproduction still pays to publish new objects."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23819,
+        "title": "Stabilize the content-addressed cache",
+        "url": "https://github.com/astral-sh/uv/pull/23819",
+        "state": "merged",
+        "reason": "Enabled content-addressed caching by default in uv 0.14.0. It explains why a standard install of a new wheel exercises file sharing without a preview flag."
+      },
+      {
+        "kind": "pull_request",
+        "number": 19694,
+        "title": "Deduplicate binary payloads in the wheel cache",
+        "url": "https://github.com/astral-sh/uv/pull/19694",
+        "state": "closed",
+        "reason": "The superseded prototype documented the cold-install cost of sharing every file and provided the cache-size sample used to choose 1 KiB in astral-sh/uv#24029. Its benchmarks compared file selection policies in the earlier implementation."
+      }
+    ],
+    "search_scope": "Authenticated `gh` searches covered open and closed issues and open, closed, and merged pull requests. Literal searches used the 1 KiB and 4 KiB sizes, 1,023/1,024 bytes, `fileprobe`, `archive-v0`, `files-v0`, and `MIN_FILE_SIZE`. Symptom searches looked for slow wheel installs and cold-cache preparation without package or platform filters. Fix-oriented searches covered file-level deduplication, hardlink cutoffs, cache shards, and the uv 0.14.0 rollout. PR listings, comments, and cross-references supplemented the search index. Ruled out astral-sh/uv#24127, which fixes a WSL1 rename failure in the same cold-cache path, astral-sh/uv#24121, which optimizes copying into an environment on macOS, and astral-sh/uv#24191 and astral-sh/uv#24201, which concern an NTFS link-count failure and its fix."
+  },
+  "type": "bug",
+  "type_reason": "The reported one-byte change more than doubles cold local-wheel install time on two Macs. The release source confirms that the change crosses the threshold for publishing new objects to the default cache. The threshold is intentional, and the measured slowdown is a performance problem in an existing install path. A macOS-specific cutoff is a proposed mitigation. The related work covers the original design and different cache scenarios, with no prior fix for this slowdown identified.",
+  "summary": "astral-sh/uv#24029 set the 1 KiB cutoff, and astral-sh/uv#23819 enabled the content-addressed cache by default in uv 0.14.0. Open PRs cover cache hits and temporary caches. No existing discussion was found for the reported macOS slowdown with a fresh persistent cache.",
+  "draft_response": "uv 0.14.0 starts sharing eligible wheel files at 1 KiB. On an empty cache, crossing that threshold can create file-store directories and add a hardlink for each new object. astral-sh/uv#24029 chose that cutoff to retain most of the space savings while reducing hardlink counts. The earlier benchmarks ran on Linux/ext4, and astral-sh/uv#24022 saves writes when the file is already cached.\n\nYour measurements show the jump moving with the cutoff. The next step is to profile wheel preparation on macOS to separate directory creation from linking, then retest 1 KiB and 4 KiB on a quiet Mac with representative fresh installs, cached installs, and upgrades. Measuring disk usage alongside install time will help decide whether to change the cutoff."
+}
