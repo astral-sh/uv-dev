@@ -42,6 +42,14 @@ In `crates/uv/tests/build/cache.rs`, `only_payload_files_use_archive_file_store_
 
 Independent verification of the timing needs an Apple Silicon Mac running stock uv 0.14.0 and CPython 3.13.15 with the same paired, fresh-cache fixture. Record the filesystem for the temporary cache and environment. The Linux results cannot establish the macOS slowdown or how much of it comes from directory creation, hardlinking, or other preparation work.
 
+## macOS profiling
+
+The reporter kept the 1,024-byte wheel fixed and varied `UV_CONCURRENT_INSTALLS`. At default concurrency, 54% and 39% of uv's on-CPU samples in two runs showed spinning on a lock in the macOS sandbox's hardlink check. With one worker, the spin path appeared in 1 of 6,048 samples and 0 of 4,998 samples. The link check itself still appeared in about 54% of samples, and all 1,024 cache hardlinks were present. [Reporter’s profiling comment](https://github.com/astral-sh/uv/issues/24221#issuecomment-8094791501)
+
+In uv 0.14.0, `UV_CONCURRENT_INSTALLS` sets the size of the shared Rayon pool, which also runs the file-store publication workers. The profiles point to lock contention as a possible contributor to the slowdown. Quantifying its effect on elapsed time requires a wall-clock comparison because the setting affects other work in the pool as well. [Pool configuration](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv/src/lib.rs#L552) · [File-store publication](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-distribution/src/distribution_database.rs#L1722)
+
+For the macOS reproduction, run the paired fresh-cache benchmark at both payload sizes with default concurrency and with `UV_CONCURRENT_INSTALLS=1`. Record wall time and the `Prepared` and `Installed` timings alongside the inode checks. Collect CPU profiles in separate runs.
+
 ## Related
 
 - astral-sh/uv#24029 (merged) introduced the 1 KiB cutoff shipped in uv 0.14.0. In the earlier cache sample, it retained 98.6% of the deduplication savings with 29% fewer hardlinks. The cutoff was shared across platforms.
