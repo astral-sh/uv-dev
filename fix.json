@@ -1,0 +1,11 @@
+{
+  "outcome": "fixed",
+  "summary": "The resolver now honors exact patch exclusions in dependency `Requires-Python` and selects a compatible release for the excluded patch. The updated regression verifies that project sync and sync from the exported PEP 751 lock both install the fallback. On CPython 3.14.1, pip accepts the regenerated NetworkX lock. NetworkX 3.6 still has the import error and its published metadata allows that interpreter.",
+  "validation": [
+    "Debug integration tests passed for the PEP 751 round trip, exclusions discovered in distribution metadata, and direct wheel rejection.",
+    "Focused checks passed for dependency upper bounds, project exclusions, the fewest-version strategy, and pylock wheel filtering.",
+    "pip 26.3.1 accepted the regenerated NetworkX export on CPython 3.14.1. The cryptography export selected a release whose metadata allows both Python 3.9.0 and 3.9.1.",
+    "`cargo +stable fmt --all -- --check` and `git diff --check` passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3810"
+}

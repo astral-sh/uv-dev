@@ -4,7 +4,7 @@ Issue astral-sh/uv#24222
 
 ## Summary
 
-Universal locking selects dependency releases for Python patch versions that their published `Requires-Python` excludes. With NetworkX on CPython 3.14.1, both project sync and sync from the exported PEP 751 lock install a release that immediately fails to import. pip rejects the same export. The cryptography example shows the same lock and export behavior for Python 3.9.0 and 3.9.1.
+In uv 0.13.12 and 0.14.0, universal locking selected dependency releases for Python patch versions that their published `Requires-Python` excludes. With NetworkX on CPython 3.14.1, both project sync and sync from the exported PEP 751 lock install a release that immediately fails to import. pip rejects the same export. The cryptography example shows the same lock and export behavior for Python 3.9.0 and 3.9.1.
 
 The reporter asks uv to honor exact patch exclusions separately from upper bounds or to warn and document when an exclusion falls inside the project's supported range.
 
@@ -71,9 +71,22 @@ Evaluating the exported markers selected the releases shown above. Both releases
 - `crates/uv/tests/pip_install/pip_install.rs`, `pep_751_package_requires_python`, uses a hand-written `pylock.toml` and checks that uv rejects an incompatible explicit package-level requirement for an active entry and skips the check for a marker-excluded entry.
 - `crates/uv/tests/project/export.rs`, `pylock_toml_filter_by_requires_python`, snapshots an export with the project's top-level `>=3.12` and the NumPy wheels selected for that range. These tests cover project exclusions, explicit package metadata on input, and export filtering. The reproduction exercises exclusions from dependency metadata through universal lock, export, and sync.
 
+## Fix
+
+**Implemented in the checkout.** The resolver's dependency compatibility check previously reduced Python requirements to a lower endpoint. The resolver now also checks exact release exclusions against the current Python environment or universal fork. Under the default fork strategy it can solve excluded patches in a separate branch, which lets project sync and PEP 751 consumers pick the release locked for that patch. The check applies to index metadata, metadata discovered after candidate selection, and direct wheel requirements.
+
+The parent regression initially passed while expecting the incompatible `example==2.0.0` on CPython 3.14.1. Changing the expected install to `example==0.9.0` made it fail on the unchanged resolver. The fixed test verifies project sync, the exported markers for all three releases, and sync from the export on CPython 3.14.1.
+
+Focused debug validation passed for the parent round trip, the direct wheel rejection test, and the existing `index_has_no_requires_python` test extended with consecutive exclusions. In that test uv learns the exclusions during metadata expansion and compiles a fallback pin for the excluded patches. The existing tests for dependency upper bounds, project-level exclusions, the fewest-version strategy, and pylock wheel filtering also passed.
+
+Against PyPI, the debug build locked and synced NetworkX 3.6 on CPython 3.14.1, and pip 26.3.1 accepted the exported lock in a dry run. NetworkX 3.6 still hits the same import error on that interpreter and its published metadata allows 3.14.1. The generated cryptography export selected 43.0.3 for both 3.9.0 and 3.9.1, which its published metadata allows. The cryptography check used marker evaluation. For existing locks from the affected version, `uv lock --upgrade` reran resolution and corrected the NetworkX pins before re-export.
+
 ## Related
 
+- astral-sh/uv-dev#3809 added the parent regression for project sync and PEP 751 export and sync.
 - astral-sh/uv#4022 discusses relaxing dependency `Requires-Python` upper bounds and includes a maintainer comment about packages excluding buggy CPython patch releases. astral-sh/uv#4086 implemented the lower-bound policy.
 - astral-sh/uv#18164 reports project sync installing a dependency with an incompatible Python upper bound. The current report concerns exact patch exclusions and interoperability with pip.
 - astral-sh/uv#21036 reports consecutive wildcard exclusions dropped from the project's top-level `requires-python` during lock serialization. astral-sh/uv#21045 fixed that behavior in uv 0.12.4.
 - Related search results concern missing index metadata and an incompatible minimum for NetworkX (astral-sh/uv#13079 and astral-sh/uv#13086), the top-level Python range in `uv pip compile` (astral-sh/uv#15995), and explicitly configured pylock environment markers (astral-sh/uv#22594 and astral-sh/uv#22596).
+
+Pull request: https://github.com/astral-sh/uv-dev/pull/3810
