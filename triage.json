@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 16343,
+        "title": "uv resolves wrong version when using git source with a subdirectory",
+        "url": "https://github.com/astral-sh/uv/issues/16343",
+        "state": "closed",
+        "reason": "A maintainer confirmed that an explicit Git URL takes precedence over an index and that the selected checkout supplies the package version. That report used a version-qualified upgrade to try to select an older commit from a branch. This report supplies the exact commit."
+      },
+      {
+        "kind": "issue",
+        "number": 14954,
+        "title": "uv lock --upgrade-package doesn't update git commit hash for individual subdirectory dependencies from the same repository",
+        "url": "https://github.com/astral-sh/uv/issues/14954",
+        "state": "open",
+        "reason": "A maintainer reproduced the same command retaining an old commit when other packages from the same repository remain locked to it. That report refreshes a moving branch for several packages. This report shows one subdirectory dependency pinned to a full commit."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21224,
+        "title": "Ensure full Git commit pins resolve to the requested commit",
+        "url": "https://github.com/astral-sh/uv/pull/21224",
+        "state": "merged",
+        "reason": "This change makes a full SHA select an exact commit and rejects a locked Git source whose resolved commit disagrees with its full revision. It shipped before uv 0.13.5. Checking the locked SHA would show whether the new report involves that behavior."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search open and closed astral-sh/uv issues for kornia-rs, kornia-py, the full SHA, uv 0.13.5 and its build identifier, Python 3.15 wheels, and the exact configuration and command. Broader searches covered registry-to-Git source changes, unchanged versions, subdirectories, moving references, and full commit pins. Searched open, closed, and merged pull requests by keyword and checked the pull request lists around uv 0.13.5. Followed maintainer comments and references. Ruled out astral-sh/uv#14684, which points to the shared-repository case in astral-sh/uv#14954, astral-sh/uv#8050, which concerns `--locked` accepting an already inconsistent Git lockfile, and astral-sh/uv#12445, which concerns interpreter discovery for a free-threaded 3.13 environment. The merged changes in astral-sh/uv#22464 and astral-sh/uv#22466 are already in 0.13.5 and cover installed-package reuse and exact-revision parsing."
+  },
+  "type": "question",
+  "type_reason": "The report asks how to lock an unreleased Git commit, which uv supports. A synthetic test with the published Linux build of uv 0.13.5 switched a subdirectory dependency from a registry to its exact Git revision with both `uv lock` and `uv lock --upgrade-package`, while the package version stayed at `0.2.1`. The reporter’s lock entry and command output are still needed to verify what uv selected for `kornia-rs` on macOS.",
+  "summary": "The closest reports explain how Git sources determine package versions and cover stale commit selection for packages sharing a moving Git reference. A merged change enforces exact commit pins. The reported version alone leaves the selected source undetermined.",
+  "draft_response": "Your `tool.uv.sources` entry already pins the Git commit. Run `uv lock` after saving `pyproject.toml` and check the `kornia-rs` entry in `uv.lock`. Its `source` should contain a Git URL ending in the pinned SHA. The `version` field comes from the package’s metadata, so it can stay the same when the source changes.\n\nThe Cargo workspace at that commit declares `0.2.0`. If the entry still shows `0.2.1`, points to PyPI, or records a different commit after relocking, please share that entry and the output of `uv lock`.\n\nOnce the lock records the expected SHA, commit `pyproject.toml` and `uv.lock` and run `uv sync --locked --python 3.15` in CI with the package’s Rust build toolchain available."
+}
