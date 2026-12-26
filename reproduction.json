@@ -1,0 +1,4 @@
+{
+  "reproduction": "not_reproducible",
+  "reason": "On x86_64 Linux with ext4, uv 0.14.0, and CPython 3.13.15, I ran eight paired offline `uv pip install` trials with fresh environments and empty caches. Each wheel contained 1,024 distinct uncompressed payloads. Increasing the payload size from 1,023 to 1,024 bytes produced the reported change from 0 to 1,024 cache hardlinks. Median install time rose from 86.84 to 91.65 ms. Copy mode also showed a smaller increase, and uv 0.13.12 showed no consistent timing increase with or without the cache preview. The reported doubling remains unverified and needs the same benchmark on Apple Silicon macOS. In `crates/uv/tests/build/cache.rs`, `only_payload_files_use_archive_file_store_local_serial` and `only_payload_files_use_archive_file_store_local_concurrent` verify cache sharing at the cutoff without measuring performance. Updated `$TMPDIR/README.md` with the commands and results."
+}
