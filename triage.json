@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 4022,
+        "title": "Discarding upper-bounds on `Requires-Python`",
+        "url": "https://github.com/astral-sh/uv/issues/4022",
+        "state": "closed",
+        "reason": "The lower-bound policy discussion includes a maintainer comment acknowledging that packages have used patch exclusions for buggy CPython releases. The issue tracks relaxing dependency upper bounds. The requested treatment of exact exclusions and the pylock behavior have no resolution there."
+      },
+      {
+        "kind": "pull_request",
+        "number": 4086,
+        "title": "Ignore upper-bounds on `Requires-Python`",
+        "url": "https://github.com/astral-sh/uv/pull/4086",
+        "state": "merged",
+        "reason": "Introduced lower-bound-only dependency checks to avoid caps such as `<4` and closed astral-sh/uv#4022. This is the history of the policy that can skip an interior exclusion."
+      },
+      {
+        "kind": "issue",
+        "number": 18164,
+        "title": "uv lock does not capture requires-python metadata from packages",
+        "url": "https://github.com/astral-sh/uv/issues/18164",
+        "state": "closed",
+        "reason": "Reports that project sync succeeds with an incompatible dependency. The maintainer response addressed dependency upper bounds, and the reporter closed the issue. The current report adds exact patch exclusions and pip rejecting the exported lock."
+      },
+      {
+        "kind": "issue",
+        "number": 21036,
+        "title": "Double `requires-python` exclusion gets ignored",
+        "url": "https://github.com/astral-sh/uv/issues/21036",
+        "state": "closed",
+        "reason": "Two adjacent wildcard exclusions in the project's own `requires-python` were dropped when serializing the top-level range in `uv.lock`. The current exclusions come from dependency metadata during candidate selection."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21045,
+        "title": "Preserve consecutive Python minor-version exclusions",
+        "url": "https://github.com/astral-sh/uv/pull/21045",
+        "state": "merged",
+        "reason": "Fixed the top-level serialization bug in astral-sh/uv#21036 and shipped in uv 0.12.4. The existing exact-patch test also sets the exclusions on the project itself. Dependency compatibility still uses lower-bound semantics in uv 0.14.0."
+      }
+    ],
+    "search_scope": "Searched open and closed astral-sh/uv issues by package and Python version, literal `!=` specifiers, the `wrapper_descriptor` / `__annotate__` error, and pip's `requires a different Python` error. Searched separately for incompatible lock and sync results, pylock export and consumption, warning requests, lower-bound checks, and exclusion fixes. Searched pull requests with authenticated `gh`, supplementing rate-limited text searches with open, closed, and merged PR listings and linked fixes. Ruled out astral-sh/uv#13079 and astral-sh/uv#13086, which handle a missing index annotation and an incompatible minimum despite involving NetworkX, and astral-sh/uv#15995, which concerns the top-level range written by `uv pip compile`. Astral-sh/uv#22594 and astral-sh/uv#22596 handle explicitly configured pylock environment markers."
+  },
+  "type": "bug",
+  "type_reason": "uv 0.14.0 compares dependency Python lower bounds, so a lock can select a release on a Python patch version that its published metadata excludes. The pylock exporter carries those pins forward and omits the optional per-package requirement that uv's pylock reader checks. The earlier fixes concern upper-bound policy or project-level range serialization. There is no evidence of a previous fix for this dependency behavior or an item tracking the same problem.",
+  "summary": "astral-sh/uv#4022 and astral-sh/uv#4086 explain the lower-bound policy. astral-sh/uv#18164 describes an upper-bound sync symptom. astral-sh/uv#21036 and astral-sh/uv#21045 cover a separate project-level serialization bug. The reported patch exclusions affect locking, sync, and pip interoperability. The source and published metadata confirm the compatibility gap. The CLI outcomes are from the report.",
+  "draft_response": "Thanks for the two examples. In uv 0.14.0, locking compares dependency `Requires-Python` lower bounds, so it can select a release that excludes your exact Python patch version. The pylock export carries that selection forward without a package-level `requires-python` field. `uv pip sync` checks the field when it is present, so with this export it has no package-level exclusion to check. In your example, pip reports the incompatibility from the selected distribution's metadata.\n\nFor now, add `!=3.14.1` to your project's `requires-python`, regenerate the lock and export, and sync with a supported patch release. You can apply the same workaround for Python 3.9.0 and 3.9.1 if you can exclude them from your supported range."
+}
