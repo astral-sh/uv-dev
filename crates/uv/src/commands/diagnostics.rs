@@ -64,6 +64,11 @@ fn write_error_chain(err: &anyhow::Error, stream: impl fmt::Write) -> fmt::Resul
 /// that implement [`Hinted`]. All hint rendering logic should be consolidated here.
 pub(crate) fn hints_for_error(err: &anyhow::Error) -> Hints<'static> {
     let mut hints = Hints::none();
+    // `anyhow` contexts are visible through its downcast API, even when `chain`
+    // exposes the context wrapper instead of the message itself.
+    if let Some(message) = err.downcast_ref::<uv_errors::MessageWithHint>() {
+        hints.extend(message.hints());
+    }
     for cause in err.chain() {
         collect_hint::<AddDependencyError>(cause, &mut hints);
         collect_hint::<ToolRunUsageError>(cause, &mut hints);

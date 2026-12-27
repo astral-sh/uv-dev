@@ -6,6 +6,7 @@ use owo_colors::OwoColorize;
 use uv_auth::{AuthBackend, Credentials, Service, TextCredentialStore};
 use uv_command_support::{ExitStatus, Printer};
 use uv_distribution_types::IndexUrl;
+use uv_errors::MessageWithHint;
 use uv_pep508::VerbatimUrl;
 use uv_preview::Preview;
 
@@ -69,7 +70,10 @@ pub(crate) async fn login(
             let prompt = "username: ";
             uv_console::username(prompt, &term)?
         } else {
-            bail!("No username provided; did you mean to provide `--username` or `--token`?");
+            bail!(MessageWithHint::new(
+                "No username provided",
+                "Provide `--username` or use `--token` for token authentication"
+            ));
         }
     };
     if username.is_empty() {
@@ -100,7 +104,10 @@ pub(crate) async fn login(
                 let prompt = "password: ";
                 uv_console::password(prompt, &term)?
             } else {
-                bail!("No password provided; did you mean to provide `--password` or `--token`?");
+                bail!(MessageWithHint::new(
+                    "No password provided",
+                    "Provide `--password` or use `--token` for token authentication"
+                ));
             }
         }
     };
