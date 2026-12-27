@@ -98,6 +98,7 @@ fn build_warns_cache_inside_source() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     warning: The cache directory `project/.uv-cache` is inside the build source directory `project` and may be included in distributions
+      hint: Set `UV_CACHE_DIR` or pass `--cache-dir` to use a directory outside the build source
     Building source distribution...
     Successfully built project/dist/project-0.1.0.tar.gz
     ");
@@ -150,6 +151,7 @@ fn build_warns_symlinked_cache_inside_source() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     warning: The cache directory `cache-link` is inside the build source directory `project` and may be included in distributions
+      hint: Set `UV_CACHE_DIR` or pass `--cache-dir` to use a directory outside the build source
     Building source distribution...
     Successfully built project/dist/project-0.1.0.tar.gz
     ");
