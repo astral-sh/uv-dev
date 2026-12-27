@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 3573,
+        "title": "Unknown operation system: mingw_x86_64_ucrt",
+        "url": "https://github.com/astral-sh/uv/issues/3573",
+        "state": "open",
+        "reason": "The original report identifies the MinGW Python interpreter error and the `bin/` layout as two parts of MSYS2 compatibility. A maintainer discussed supporting `bin/` on Windows, and the same reporter later documented both the failed MSYS2 Python probe and the successful UCRT64 `uv venv` creation that produced `Scripts/`."
+      },
+      {
+        "kind": "issue",
+        "number": 20953,
+        "title": "Feature Request: Add MSYS2 environment detection via `$MINGW_PREFIX`",
+        "url": "https://github.com/astral-sh/uv/issues/20953",
+        "state": "closed",
+        "reason": "Explicitly requested shell-environment detection and `bin/` virtual environments for MSYS2 Python, alongside broader interpreter selection and validation changes. Its linked implementation attempt, astral-sh/uv#20956, closed unmerged."
+      },
+      {
+        "kind": "pull_request",
+        "number": 20956,
+        "title": "feat(python): add MSYS2 environment discovery via MINGW_PREFIX (astral-sh/uv#20953)",
+        "url": "https://github.com/astral-sh/uv/pull/20956",
+        "state": "closed",
+        "reason": "Linked to astral-sh/uv#20953. The diff added `$MINGW_PREFIX/bin` to the interpreter search and left virtual environment creation outside its scope. It closed unmerged."
+      },
+      {
+        "kind": "issue",
+        "number": 1251,
+        "title": "Support msys2 python",
+        "url": "https://github.com/astral-sh/uv/issues/1251",
+        "state": "closed",
+        "reason": "An earlier report identified Windows assumptions about `Scripts/` versus `bin/` for MSYS2 Python. The refactor linked in its timeline retained a `bin/` fallback when locating an interpreter in an existing environment."
+      },
+      {
+        "kind": "pull_request",
+        "number": 2102,
+        "title": "Centralize virtualenv path construction",
+        "url": "https://github.com/astral-sh/uv/pull/2102",
+        "state": "merged",
+        "reason": "The refactor linked from astral-sh/uv#1251 kept the Windows `bin/python.exe` fallback for existing environments and passed the paths actually created by `uv venv` back to its callers."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs in astral-sh/uv for `MSYSTEM`, `MSYS2`, `UCRT64`, `CLANG64`, `MINGW_PREFIX`, the activation paths, and the platform strings `mingw_x86_64_ucrt` and `mingw_x86_64_ucrt_gnu`. Searched separately for Windows virtual environment layout, Git Bash and Cygwin activation, interpreter discovery and `sysconfig`, and merged path fixes. PR keyword queries returned no matches, so PR evidence came from linked records and diffs, plus checks of recent and open PR listings. Ruled out astral-sh/uv#4984 and astral-sh/uv#5956 as activation command formatting, astral-sh/uv#19702 and astral-sh/uv#19703 as fish `PATH` conversion, and astral-sh/uv#15800 and astral-sh/uv#17621 as general cross-platform alias requests. Reviewed the checkout source and historical release evidence. Validation was source-based."
+  },
+  "type": "duplicate",
+  "type_reason": "astral-sh/uv#3573 is open and already covers the MSYS2 Python compatibility gap, including the need to handle `bin/` environments and the same reporter’s UCRT64 example of `uv venv` creating `Scripts/`. The related merged changes addressed existing-environment lookup and activation path handling. The MSYS2 detection proposal’s linked PR closed unmerged, so the evidence supports an ongoing compatibility issue.",
+  "summary": "The open discussion at astral-sh/uv#3573 already covers the `bin/` layout and contains the reporter’s UCRT64 example. astral-sh/uv#20953 explicitly proposed MSYS2-aware creation, and its discovery PR, astral-sh/uv#20956, closed unmerged.",
+  "draft_response": "For a virtual environment created with standard Windows Python, use `source .venv/Scripts/activate` from MSYS2 Bash. uv writes activation scripts to the directory specified by the selected Python’s virtual environment layout. The compatibility issue with MSYS2’s MinGW Python and its `bin/` layout is already tracked in astral-sh/uv#3573, where you posted the UCRT64 example. Please continue the discussion there."
+}
