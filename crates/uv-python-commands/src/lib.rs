@@ -1,5 +1,6 @@
 //! Commands for discovering and managing Python installations.
 
+mod bin_link;
 pub mod dir;
 pub mod find;
 pub mod install;
