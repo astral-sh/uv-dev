@@ -7964,6 +7964,136 @@ fn emit_build_options_only_binary_all() -> Result<()> {
     Ok(())
 }
 
+/// Included directives take effect at the `-r` line. Each line is independent, so the included
+/// `:none:` leaves the earlier `:all:` in effect.
+#[test]
+fn pip_build_included_reset_contributes_no_ban() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    context.temp_dir.child("reset.txt").write_str(indoc! {"
+        --only-binary :none:
+        --no-binary from-include
+    "})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(indoc! {"
+        --only-binary :all:
+        --no-binary before-include
+        -r reset.txt
+        --no-binary after-include
+        basic-package==0.1.0
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .arg("--find-links").arg(context.workspace_root.join("test/links"))
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary :all:
+    --no-binary before-include
+    --no-binary from-include
+    --no-binary after-include
+
+    basic-package==0.1.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
+
+/// File specifiers are concatenated project-first. In that order, a user reset clears the project's ban.
+#[test]
+fn pip_build_user_reset_clears_project_build_ban() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("[pip]\nonly-binary = ['a']")?;
+    let user = context.user_config_dir.child("uv/uv.toml");
+    user.write_str("[pip]\nonly-binary = ['b']")?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("basic-package==0.1.0")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .arg("--find-links").arg(context.workspace_root.join("test/links"))
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary a
+    --only-binary b
+
+    basic-package==0.1.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    user.write_str("[pip]\nonly-binary = [':none:', 'b']")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .arg("--find-links").arg(context.workspace_root.join("test/links"))
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary b
+
+    basic-package==0.1.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
+
+/// Both bans on `a` are emitted, and the restriction on `b` remains.
+#[test]
+fn pip_build_named_cli_wheel_requirement_keeps_configured_wheel_bans() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("no-binary-package = ['a', 'b']")?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("basic-package==0.1.0")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .arg("--find-links").arg(context.workspace_root.join("test/links"))
+        .arg("--emit-build-options")
+        .arg("--no-header")
+        .arg("--only-binary").arg("a"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary a
+    --no-binary b
+    --only-binary a
+
+    basic-package==0.1.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
+
 /// Package lists accumulate across sources until `:none:` starts a new list.
 #[test]
 fn emit_build_options_from_environment() -> Result<()> {
@@ -15831,6 +15961,24 @@ fn incompatible_build_constraint() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn build_hash_preview_warning_with_invalid_python_default() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("requirements.in").touch()?;
+
+    uv_snapshot!(context.pip_compile()
+        .arg("requirements.in")
+        .arg("--require-build-hashes")
+        .env(EnvVars::UV_REQUIRE_BUILD_HASHES, "0")
+        .env(EnvVars::UV_PIP_SYSTEM_PYTHON, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+    error: Failed to parse environment variable `UV_PIP_SYSTEM_PYTHON` with invalid value `invalid`: expected a boolish value
+    ");
+    Ok(())
+}
+
 /// Include a `build_constraints.txt` file with a compatible constraint.
 #[test]
 fn compatible_build_constraint() -> Result<()> {
@@ -20625,6 +20773,48 @@ fn compile_missing_python_version() -> Result<()> {
 
     ----- stderr -----
     Resolved 3 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// Moving the wheel requirement from the file to the CLI leaves the build
+/// restriction unchanged. Only the file directive suppresses the fallback warning.
+#[test]
+fn compile_python_fallback_warning_depends_on_build_option_source() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let requirements = context.temp_dir.child("requirements.in");
+    let mut compile = context.pip_compile();
+    compile
+        .arg("requirements.in")
+        .args(["--python-version", "3.13.99"])
+        .arg("--no-index")
+        .arg("--find-links")
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--no-header", "--no-annotate"]);
+
+    requirements.write_str(indoc! {"
+        --only-binary :all:
+        basic-package==0.1.0
+    "})?;
+    uv_snapshot!(context.filters(), &mut compile, @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    basic-package==0.1.0
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    requirements.write_str("basic-package==0.1.0")?;
+    uv_snapshot!(context.filters(), compile.args(["--only-binary", ":all:"]), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    basic-package==0.1.0
+
+    ----- stderr -----
+    warning: The requested Python version 3.13.[X] is not available; 3.13.[X] will be used to build dependencies instead.
+    Resolved 1 package in [TIME]
     ");
 
     Ok(())

@@ -5052,6 +5052,55 @@ fn run_remote_pep723_script() {
     ");
 }
 
+/// Download a script using the local network settings, then apply the
+/// script's network settings when running it.
+#[tokio::test]
+async fn run_remote_script_offline_setting() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .user_config_dir
+        .child("uv")
+        .child("uv.toml")
+        .write_str("offline = true")?;
+
+    let server = MockServer::start().await;
+    let script = indoc! { r"
+        # /// script
+        # dependencies = []
+        # [tool.uv]
+        # offline = true
+        # ///
+    " };
+    Mock::given(method("GET"))
+        .and(path("/main.py"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(script))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let url = format!("{}/main.py", server.uri());
+
+    // The user configuration prevents fetching the script.
+    uv_snapshot!(context.filters(), context.run().arg("--refresh").arg(&url), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Network connectivity is disabled, but the requested data wasn't found in the cache: http://[LOCALHOST]/main.py
+    ");
+
+    // The project allows the download. The script then enables offline mode for the run.
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("offline = false")?;
+    uv_snapshot!(context.filters(), context.run().arg("--refresh").arg(url), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: the argument `offline` (workspace configuration) cannot be used with `--refresh`
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn run_remote_pep723_script_with_nonexistent_ssl_cert_file() {
     let context = uv_test::test_context!("3.12");

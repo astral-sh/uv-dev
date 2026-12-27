@@ -256,13 +256,6 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
         }
     }
 
-    // Load configuration from the filesystem, prioritizing (in order):
-    // 1. The configuration file specified on the command-line.
-    // 2. The nearest configuration file (`uv.toml` or `pyproject.toml`) above the workspace root.
-    //    If found, this file is combined with the user configuration file.
-    // 3. The nearest configuration file (`uv.toml` or `pyproject.toml`) in the directory tree,
-    //    starting from the current directory.
-
     // Pass the (possibly non-existent) cache dir path to the initial workspace discovery.
     let discovery_cache = Cache::from_settings(
         cli.top_level.cache_args.no_cache,
@@ -282,28 +275,19 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     } else if !config_discovery.enabled() {
         None
     } else if matches!(&*cli.command, Commands::Tool(_) | Commands::Self_(_)) {
-        // For commands that operate at the user-level, ignore local configuration.
-        FilesystemOptions::user()
-            .map_err(map_settings_error)?
-            .combine(FilesystemOptions::system().map_err(map_settings_error)?)
-    } else if let Ok(workspace) = Workspace::discover(
-        &project_dir,
-        &DiscoveryOptions::default(),
-        &discovery_cache,
-        &workspace_cache,
-    )
-    .await
-    {
-        let project =
-            FilesystemOptions::find(workspace.install_path()).map_err(map_settings_error)?;
-        let system = FilesystemOptions::system().map_err(map_settings_error)?;
-        let user = FilesystemOptions::user().map_err(map_settings_error)?;
-        project.combine(user).combine(system)
+        FilesystemOptions::discover(None).map_err(map_settings_error)?
     } else {
-        let project = FilesystemOptions::find(&project_dir).map_err(map_settings_error)?;
-        let system = FilesystemOptions::system().map_err(map_settings_error)?;
-        let user = FilesystemOptions::user().map_err(map_settings_error)?;
-        project.combine(user).combine(system)
+        let workspace = Workspace::discover(
+            &project_dir,
+            &DiscoveryOptions::default(),
+            &discovery_cache,
+            &workspace_cache,
+        )
+        .await;
+        let root = workspace
+            .as_ref()
+            .map_or(project_dir.as_ref(), |workspace| workspace.install_path());
+        FilesystemOptions::discover(Some(root)).map_err(map_settings_error)?
     };
 
     // If the target is a remote script, download it.

@@ -38,11 +38,13 @@ use uv_warnings::warn_user;
 
 pub use crate::combine::*;
 pub use crate::index_environment::{IndexSettingsError, PipIndexOptions};
+pub use crate::pip::*;
 pub use crate::resolved::*;
 pub use crate::settings::*;
 
 mod combine;
 mod index_environment;
+mod pip;
 mod resolved;
 mod settings;
 
@@ -168,6 +170,19 @@ impl ParsedOptions {
 pub struct FilesystemOptions(Options);
 
 impl FilesystemOptions {
+    /// Project settings take precedence over user settings, then system settings.
+    /// Without a project scope, only user and system files participate.
+    pub fn discover(project_root: Option<&Path>) -> Result<Option<Self>, Error> {
+        let Some(root) = project_root else {
+            return Ok(Self::user()?.combine(Self::system()?));
+        };
+        let project = Self::find(root)?;
+        // Report system file errors before user file errors during project discovery.
+        let system = Self::system()?;
+        let user = Self::user()?;
+        Ok(project.combine(user).combine(system))
+    }
+
     /// Convert the [`FilesystemOptions`] into [`Options`].
     pub fn into_options(self) -> Options {
         self.0
@@ -226,7 +241,7 @@ impl Deref for FilesystemOptions {
 
 impl FilesystemOptions {
     /// Load the user [`FilesystemOptions`].
-    pub fn user() -> Result<Option<Self>, Error> {
+    fn user() -> Result<Option<Self>, Error> {
         let Some(dir) = user_config_dir() else {
             return Ok(None);
         };
@@ -254,7 +269,7 @@ impl FilesystemOptions {
         }
     }
 
-    pub fn system() -> Result<Option<Self>, Error> {
+    fn system() -> Result<Option<Self>, Error> {
         if parse_boolish_environment_variable(EnvVars::UV_NO_SYSTEM_CONFIG)? == Some(true) {
             return Ok(None);
         }
@@ -272,7 +287,7 @@ impl FilesystemOptions {
     ///
     /// The search starts at the given path and goes up the directory tree until a `uv.toml` file or
     /// `pyproject.toml` file is found.
-    pub fn find(path: &Path) -> Result<Option<Self>, Error> {
+    fn find(path: &Path) -> Result<Option<Self>, Error> {
         for ancestor in path.ancestors() {
             match Self::from_directory(ancestor) {
                 Ok(Some(options)) => {
@@ -959,6 +974,16 @@ impl EnvFlag {
     }
 }
 
+/// Capture parse results separately from selecting defaults. A pip flag can
+/// make an invalid boolean irrelevant to this invocation.
+#[derive(Debug, Clone)]
+pub struct BuildEnvironment {
+    no_binary: Result<Option<bool>, InvalidEnvironmentVariable>,
+    no_build: Result<Option<bool>, InvalidEnvironmentVariable>,
+    pub no_binary_package: Option<Vec<PackageName>>,
+    pub no_build_package: Option<Vec<PackageName>>,
+}
+
 /// A CA store used to verify TLS certificates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -1047,8 +1072,8 @@ pub struct EnvironmentOptions {
     pub overrides: Option<Vec<RequirementsInput>>,
     pub excludes: Option<Vec<RequirementsInput>>,
     pub build_constraints: Option<Vec<RequirementsInput>>,
-    pub no_binary_package: Option<Vec<PackageName>>,
-    pub no_build_package: Option<Vec<PackageName>>,
+    // Keep deferred errors off the stack of async commands that carry these options.
+    pub build: Box<BuildEnvironment>,
     pub no_sources_package: Option<Vec<PackageName>>,
     pub venv_seed: EnvFlag,
     pub venv_clear: EnvFlag,
@@ -1204,8 +1229,16 @@ impl EnvironmentOptions {
             overrides: parse_path_list_environment_variable(EnvVars::UV_OVERRIDE)?,
             excludes: parse_path_list_environment_variable(EnvVars::UV_EXCLUDE)?,
             build_constraints: parse_path_list_environment_variable(EnvVars::UV_BUILD_CONSTRAINT)?,
-            no_binary_package: parse_name_list_environment_variable(EnvVars::UV_NO_BINARY_PACKAGE)?,
-            no_build_package: parse_name_list_environment_variable(EnvVars::UV_NO_BUILD_PACKAGE)?,
+            build: Box::new(BuildEnvironment {
+                no_binary: parse_boolish_environment_variable(EnvVars::UV_NO_BINARY),
+                no_build: parse_boolish_environment_variable(EnvVars::UV_NO_BUILD),
+                no_binary_package: parse_name_list_environment_variable(
+                    EnvVars::UV_NO_BINARY_PACKAGE,
+                )?,
+                no_build_package: parse_name_list_environment_variable(
+                    EnvVars::UV_NO_BUILD_PACKAGE,
+                )?,
+            }),
             no_sources_package: parse_name_list_environment_variable(
                 EnvVars::UV_NO_SOURCES_PACKAGE,
             )?,

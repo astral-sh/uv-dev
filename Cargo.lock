@@ -6128,7 +6128,6 @@ dependencies = [
  "uv-distribution-types",
  "uv-install-wheel",
  "uv-normalize",
- "uv-pep440",
  "uv-pep508",
  "uv-preview",
  "uv-pypi-types",
@@ -7864,11 +7863,14 @@ dependencies = [
 name = "uv-settings"
 version = "0.0.110"
 dependencies = [
+ "anyhow",
  "clap",
  "fs-err",
  "schemars",
  "serde",
  "serde_ignored",
+ "temp-env",
+ "test-case",
  "textwrap",
  "thiserror",
  "toml",

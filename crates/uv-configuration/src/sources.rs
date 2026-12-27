@@ -44,21 +44,6 @@ impl NoSources {
         }
     }
 
-    /// Combine a set of [`NoSources`] values.
-    #[must_use]
-    pub fn combine(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::None, Self::None) => Self::None,
-            (Self::All, _) | (_, Self::All) => Self::All,
-            (Self::Packages(a), Self::None) => Self::Packages(a),
-            (Self::None, Self::Packages(b)) => Self::Packages(b),
-            (Self::Packages(mut a), Self::Packages(b)) => {
-                a.extend(b);
-                Self::Packages(a)
-            }
-        }
-    }
-
     /// Returns `true` if all sources are allowed.
     pub fn is_none(&self) -> bool {
         matches!(self, Self::None)

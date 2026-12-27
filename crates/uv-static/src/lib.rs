@@ -34,7 +34,7 @@ pub fn custom_astral_mirror_url(astral_mirror_url: Option<&str>) -> Option<&str>
     astral_mirror_url.filter(|url| !url.is_empty())
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 #[error("Failed to parse environment variable `{name}` with invalid value `{value}`: {err}")]
 pub struct InvalidEnvironmentVariable {
     pub name: String,

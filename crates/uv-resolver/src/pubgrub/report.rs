@@ -14,7 +14,7 @@ use pubgrub::{DerivationTree, Derived, External, Map, Ranges, ReportFormatter, T
 use reqwest::StatusCode;
 use rustc_hash::FxHashMap;
 
-use uv_configuration::{IndexStrategy, NoBinary, NoBuild};
+use uv_configuration::{IndexStrategy, PackageSelector};
 use uv_distribution_types::{
     Index, IndexCapabilities, IndexLocations, IndexMetadata, IndexUrl, RequiresPython,
 };
@@ -818,13 +818,13 @@ impl PubGrubReportFormatter<'_> {
                                 IncompatibleDist::Wheel(IncompatibleWheel::NoBinary) => {
                                     output_hints.insert(PubGrubHint::NoBinary {
                                         package: name.clone(),
-                                        option: options.build_options.no_binary().clone(),
+                                        option: options.build_options.no_binary.clone(),
                                     });
                                 }
                                 IncompatibleDist::Source(IncompatibleSource::NoBuild) => {
                                     output_hints.insert(PubGrubHint::NoBuild {
                                         package: name.clone(),
-                                        option: options.build_options.no_build().clone(),
+                                        option: options.build_options.no_build.clone(),
                                     });
                                 }
                                 // Check for unavailable versions due to incompatible tags.
@@ -1732,13 +1732,13 @@ pub enum PubGrubHint {
     NoBuild {
         package: PackageName,
         // excluded from `PartialEq` and `Hash`
-        option: NoBuild,
+        option: PackageSelector,
     },
     /// No source distributions are available for a package, and using pre-built wheels was disabled.
     NoBinary {
         package: PackageName,
         // excluded from `PartialEq` and `Hash`
-        option: NoBinary,
+        option: PackageSelector,
     },
     /// An index returned an Unauthorized (401) response.
     UnauthorizedIndex { index: IndexUrl },
@@ -2325,11 +2325,13 @@ impl std::fmt::Display for PubGrubHint {
             }
             Self::NoBuild { package, option } => {
                 let option = match option {
-                    NoBuild::All => "for all packages (i.e., with `--no-build`)".to_string(),
-                    NoBuild::Packages(_) => {
+                    PackageSelector::All => {
+                        "for all packages (i.e., with `--no-build`)".to_string()
+                    }
+                    PackageSelector::Packages(_) => {
                         format!("for `{package}` (i.e., with `--no-build-package {package}`)")
                     }
-                    NoBuild::None => unreachable!(),
+                    PackageSelector::None => unreachable!(),
                 };
                 write!(
                     f,
@@ -2339,11 +2341,13 @@ impl std::fmt::Display for PubGrubHint {
             }
             Self::NoBinary { package, option } => {
                 let option = match option {
-                    NoBinary::All => "for all packages (i.e., with `--no-binary`)".to_string(),
-                    NoBinary::Packages(_) => {
+                    PackageSelector::All => {
+                        "for all packages (i.e., with `--no-binary`)".to_string()
+                    }
+                    PackageSelector::Packages(_) => {
                         format!("for `{package}` (i.e., with `--no-binary-package {package}`)")
                     }
-                    NoBinary::None => unreachable!(),
+                    PackageSelector::None => unreachable!(),
                 };
                 write!(
                     f,

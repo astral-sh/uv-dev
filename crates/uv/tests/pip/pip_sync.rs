@@ -504,6 +504,23 @@ fn noop() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn pip_sync_only_build_policy_reset() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_str("--no-binary :none:")?;
+
+    uv_snapshot!(context.pip_sync().arg("requirements.txt"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: Requirements file `requirements.txt` does not contain any dependencies
+    No requirements found (hint: use `--allow-empty-requirements` to clear the environment)
+    ");
+    Ok(())
+}
+
 /// Attempt to sync an empty set of requirements.
 #[test]
 fn pip_sync_empty() -> Result<()> {
