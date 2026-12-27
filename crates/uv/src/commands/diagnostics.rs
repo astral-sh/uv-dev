@@ -83,6 +83,7 @@ pub(crate) fn hints_for_error(err: &anyhow::Error) -> Hints<'static> {
         collect_hint::<uv_python_discovery::PythonSelectionError>(cause, &mut hints);
         collect_hint::<NoExecutablesError>(cause, &mut hints);
         collect_hint::<ExternallyManagedError>(cause, &mut hints);
+        collect_hint::<uv_python_managed::downloads::Error>(cause, &mut hints);
         collect_hint::<InvalidUpgradeRequestError>(cause, &mut hints);
         collect_hint::<BuildError>(cause, &mut hints);
         collect_hint::<uv_build_backend::Error>(cause, &mut hints);

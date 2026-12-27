@@ -15,6 +15,7 @@ default-run = "uv"
 workspace = true
 
 [dependencies]
+uv-python-managed = { workspace = true }
 uv-python-types = { workspace = true }
 uv-python-interpreter = { workspace = true }
 uv-auth = { workspace = true }
@@ -112,7 +113,6 @@ uv-version = { workspace = true }
 embed-manifest = { workspace = true }
 
 [dev-dependencies]
-uv-python-managed = { workspace = true }
 uv-cache-key = { workspace = true }
 uv-extract = { workspace = true }
 uv-platform = { workspace = true }
