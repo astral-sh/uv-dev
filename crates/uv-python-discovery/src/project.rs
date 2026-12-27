@@ -275,9 +275,8 @@ fn find_workspace_python_requirement(
                 warn_user_once!(
                     "The `requires-python` specifier (`{spec}`) in `{source}` \
                     uses the tilde specifier (`~=`) without a patch version. This will be \
-                    interpreted as `{lower}, {upper}`. Did you mean `{spec_0}` to constrain the \
-                    version as `{lower_0}, {upper_0}`? We recommend only using \
-                    the tilde specifier with a patch version to avoid ambiguity.",
+                    interpreted as `{lower}, {upper}`.";
+                    hint: format!("Did you mean `{spec_0}` to constrain the version as `{lower_0}, {upper_0}`?")
                 );
             }
         }
