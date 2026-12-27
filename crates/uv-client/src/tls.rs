@@ -296,7 +296,8 @@ impl Certificates {
                 if certs.0.is_empty() {
                     warn_user_once!(
                         "No valid certificates found in `SSL_CERT_FILE`: {}. No default certificates will be trusted.",
-                        file.simplified_display().cyan()
+                        file.simplified_display().cyan();
+                        hint: "Correct the file path in `SSL_CERT_FILE` or unset `SSL_CERT_FILE` if it was set unintentionally"
                     );
                     return None;
                 }
@@ -305,21 +306,24 @@ impl Certificates {
             Ok(_) => {
                 warn_user_once!(
                     "Invalid `SSL_CERT_FILE`. Path is not a file: {}. No default certificates will be trusted.",
-                    file.simplified_display().cyan()
+                    file.simplified_display().cyan();
+                    hint: "Correct the file path in `SSL_CERT_FILE` or unset `SSL_CERT_FILE` if it was set unintentionally"
                 );
                 None
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 warn_user_once!(
                     "Invalid `SSL_CERT_FILE`. Path does not exist: {}. No default certificates will be trusted.",
-                    file.simplified_display().cyan()
+                    file.simplified_display().cyan();
+                    hint: "Correct the file path in `SSL_CERT_FILE` or unset `SSL_CERT_FILE` if it was set unintentionally"
                 );
                 None
             }
             Err(err) => {
                 warn_user_once!(
                     "Invalid `SSL_CERT_FILE`. Path is not accessible: {} ({err}). No default certificates will be trusted.",
-                    file.simplified_display().cyan()
+                    file.simplified_display().cyan();
+                    hint: "Correct the file path in `SSL_CERT_FILE` or unset `SSL_CERT_FILE` if it was set unintentionally"
                 );
                 None
             }
@@ -353,7 +357,8 @@ impl Certificates {
                     .iter()
                     .map(Simplified::simplified_display)
                     .join(", ")
-                    .cyan()
+                    .cyan();
+                hint: "Correct the directory list in `SSL_CERT_DIR` or unset `SSL_CERT_DIR` if it was set unintentionally"
             );
             return None;
         }
@@ -370,7 +375,8 @@ impl Certificates {
                     .iter()
                     .map(Simplified::simplified_display)
                     .join(", ")
-                    .cyan()
+                    .cyan();
+                hint: "Correct the directory list in `SSL_CERT_DIR` or unset `SSL_CERT_DIR` if it was set unintentionally"
             );
         }
 
