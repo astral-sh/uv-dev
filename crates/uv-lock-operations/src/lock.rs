@@ -638,7 +638,7 @@ async fn do_lock(
         );
     }
 
-    // Determine the supported Python range. If no range is defined, and warn and default to the
+    // Determine the supported Python range. If no range is defined, warn and default to the
     // current minor version.
     let requires_python = target.requires_python()?;
 
@@ -659,7 +659,12 @@ async fn do_lock(
         let default =
             RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());
         warn_user_once!(
-            "No `requires-python` value found in the workspace. Defaulting to `{default}`."
+            "No `requires-python` value found in the workspace. Defaulting to `{default}`.";
+            hint: if matches!(target, LockTarget::Workspace(workspace) if !workspace.is_non_project()) {
+                uv_warnings::Hints::from("Set `project.requires-python` in `pyproject.toml` to declare the supported Python versions")
+            } else {
+                uv_warnings::Hints::none()
+            }
         );
         default
     };
