@@ -2478,7 +2478,8 @@ fn resolve_both() -> anyhow::Result<()> {
      }
     +
     +----- stderr -----
-    +warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    +warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+    +  hint: Use `dependency-groups.dev` instead
     +warning: Found both a `uv.toml` file and a `[tool.uv]` section in an adjacent `pyproject.toml`. The following fields from `[tool.uv]` will be ignored in favor of the `uv.toml` file:
     +- offline
     +- pip
@@ -3073,7 +3074,8 @@ fn resolve_config_file() -> anyhow::Result<()> {
         .arg("requirements.in"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
-    warning: The `--config-file` argument expects to receive a `uv.toml` file, not a `pyproject.toml`. If you're trying to run a command from another project, use the `--project` argument instead.
+    warning: The `--config-file` argument expects to receive a `uv.toml` file, not a `pyproject.toml`
+      hint: If you're trying to run a command from another project, use `--project` instead
     error: Failed to parse: [CACHE_DIR]/pyproject.toml
       cause: TOML parse error at line 9, column 3
                |
