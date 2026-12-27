@@ -1924,7 +1924,9 @@ fn tool_run_upgrade_warn() {
     pytest 8.1.1
 
     ----- stderr -----
-    warning: Tools cannot be upgraded via `uv tool run`; use `uv tool upgrade --all` to upgrade all installed tools, or `uv tool run package@latest` to run the latest version of a tool.
+    warning: Tools cannot be upgraded via `uv tool run`
+      hint: Use `uv tool upgrade --all` to upgrade all installed tools
+      hint: Use `uv tool run package@latest` to run the latest version of a tool
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Installed [N] packages in [TIME]
@@ -1945,7 +1947,10 @@ fn tool_run_upgrade_warn() {
     pytest 8.1.1
 
     ----- stderr -----
-    warning: Tools cannot be upgraded via `uv tool run`; use `uv tool upgrade --all` to upgrade all installed tools, `uv tool run package@latest` to run the latest version of a tool, or `uv tool run --refresh package` to upgrade any `--with` dependencies.
+    warning: Tools cannot be upgraded via `uv tool run`
+      hint: Use `uv tool upgrade --all` to upgrade all installed tools
+      hint: Use `uv tool run package@latest` to run the latest version of a tool
+      hint: Use `uv tool run --refresh package` to refresh additional dependencies
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Installed [N] packages in [TIME]
