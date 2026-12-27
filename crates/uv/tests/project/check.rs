@@ -265,7 +265,7 @@ fn check_show_command_quotes_script_path() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     context
         .temp_dir
-        .child("script with spaces.py")
+        .child("Alice's script.py")
         .write_str(indoc! {r#"
             # /// script
             # requires-python = ">=3.12"
@@ -279,10 +279,11 @@ fn check_show_command_quotes_script_path() -> Result<()> {
         context.filters(),
         context
             .check()
+            .env(EnvVars::PS_MODULE_PATH, "test")
             .arg("--preview-features")
             .arg("check-command")
             .arg("--script")
-            .arg("script with spaces.py")
+            .arg("Alice's script.py")
             .arg("--ty-version")
             .arg("0.0.17")
             .arg("--show-command"),
@@ -292,7 +293,7 @@ fn check_show_command_quotes_script_path() -> Result<()> {
     All checks passed!
 
     ----- stderr -----
-    Running `ty check --color auto -- 'script with spaces.py'`
+    Running `ty check --color auto -- 'Alice''s script.py'`
     "
     );
 
