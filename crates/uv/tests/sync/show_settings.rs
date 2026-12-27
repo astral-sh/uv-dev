@@ -2855,6 +2855,8 @@ fn unknown_pyproject_setting() -> anyhow::Result<()> {
             [tool.uv]
             unknown = "field"
             "unknown.field" = true
+            index_strategy = "first-index"
+            cache-key = [{ file = "version.txt" }]
             cache-dir = "configured-cache"
             package = false
         "#})?;
@@ -2869,6 +2871,10 @@ fn unknown_pyproject_setting() -> anyhow::Result<()> {
     ----- stderr -----
     warning: Ignoring unknown setting `tool.uv.unknown` in `pyproject.toml`
     warning: Ignoring unknown setting `tool.uv."unknown.field"` in `pyproject.toml`
+    warning: Ignoring unknown setting `tool.uv.index_strategy` in `pyproject.toml`
+      hint: Did you mean `tool.uv.index-strategy`?
+    warning: Ignoring unknown setting `tool.uv.cache-key` in `pyproject.toml`
+      hint: Did you mean `tool.uv.cache-keys`?
     "#);
 
     Ok(())
@@ -2884,6 +2890,9 @@ fn unknown_uv_toml_settings() -> anyhow::Result<()> {
         .write_str(indoc::indoc! {r#"
             cache-dir = "configured-cache"
             "pip.index-url" = "https://example.com/simple"
+            index-ur = "https://example.com/simple"
+            extra-index-ur = "https://example.com/simple"
+            cache-key = [{ file = "version.txt" }]
 
             [audit]
             unknown = true
@@ -2893,6 +2902,7 @@ fn unknown_uv_toml_settings() -> anyhow::Result<()> {
 
             [pip]
             index-url = "https://example.org/simple"
+            index-ur = "https://example.org/simple"
             unknown = true
             "unknown\"\\.field\u202E" = true
         "#})?;
@@ -2907,8 +2917,13 @@ fn unknown_uv_toml_settings() -> anyhow::Result<()> {
 
     ----- stderr -----
     warning: Ignoring unknown setting `"pip.index-url"` in `uv.toml`
+    warning: Ignoring unknown setting `index-ur` in `uv.toml`
+    warning: Ignoring unknown setting `extra-index-ur` in `uv.toml`
+    warning: Ignoring unknown setting `cache-key` in `uv.toml`
     warning: Ignoring unknown setting `audit.unknown` in `uv.toml`
     warning: Ignoring unknown setting `future` in `uv.toml`
+    warning: Ignoring unknown setting `pip.index-ur` in `uv.toml`
+      hint: Did you mean `pip.index-url`?
     warning: Ignoring unknown setting `pip.unknown` in `uv.toml`
     warning: Ignoring unknown setting `pip."unknown\"\\.field\u202E"` in `uv.toml`
     "#);

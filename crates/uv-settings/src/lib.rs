@@ -28,6 +28,7 @@ use uv_distribution_types::{
 use uv_flags::EnvironmentFlags;
 use uv_fs::Simplified;
 use uv_normalize::{GroupName, PackageName};
+use uv_options_metadata::{OptionField, OptionSet, OptionsMetadata, Visit};
 use uv_pep440::Version;
 use uv_preview::{Preview, PreviewFeature};
 use uv_python_types::PythonArchitecture;
@@ -61,6 +62,50 @@ struct UnknownSetting {
 }
 
 impl UnknownSetting {
+    /// Only compare with supported keys in the table containing the unknown setting.
+    fn suggestion(&self, pyproject: bool) -> Option<Self> {
+        struct Keys {
+            pyproject: bool,
+            names: Vec<String>,
+        }
+        impl Visit for Keys {
+            fn record_field(&mut self, name: &str, field: OptionField) {
+                if field.deprecated.is_none() && !(self.pyproject && field.uv_toml_only) {
+                    self.names.push(name.to_string());
+                }
+            }
+
+            fn record_set(&mut self, name: &str, _set: OptionSet) {
+                self.names.push(name.to_string());
+            }
+        }
+
+        let mut keys = Keys {
+            pyproject,
+            names: Vec::new(),
+        };
+        match self.group {
+            None => {
+                Options::record(&mut keys);
+                // The legacy URL settings are deprecated at the top level but supported in `pip`.
+                // Custom build cache keys are read only from `pyproject.toml`.
+                keys.names.retain(|name| match name.as_str() {
+                    "index-url" | "extra-index-url" => false,
+                    "cache-keys" => pyproject,
+                    _ => true,
+                });
+            }
+            Some("pip") => PipOptions::record(&mut keys),
+            Some("audit") => AuditOptions::record(&mut keys),
+            _ => return None,
+        }
+        let key = uv_errors::similar_name(&self.key, keys.names.iter().map(String::as_str))?;
+        Some(Self {
+            group: self.group,
+            key: key.to_string(),
+        })
+    }
+
     /// Render the key as a TOML path under the given prefix.
     fn display(&self, prefix: &[&str]) -> impl fmt::Display {
         fmt::from_fn(move |formatter| {
@@ -157,7 +202,10 @@ impl ParsedOptions {
             warn_user!(
                 "Ignoring unknown setting `{}` in `{}`",
                 key.display(prefix),
-                path.user_display().cyan()
+                path.user_display().cyan();
+                hint: key.suggestion(!prefix.is_empty()).map_or_else(uv_errors::Hints::none, |suggestion| {
+                    uv_errors::Hints::from(format!("Did you mean `{}`?", suggestion.display(prefix)))
+                })
             );
         }
     }

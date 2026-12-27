@@ -17,6 +17,7 @@ test = false
 workspace = true
 
 [dependencies]
+uv-errors = { workspace = true }
 uv-python-types = { workspace = true, features = ["clap"] }
 uv-cache-info = { workspace = true }
 uv-client = { workspace = true }
