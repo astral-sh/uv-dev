@@ -55,7 +55,9 @@ warning: Executable already exists at `…/alias/bin/python3.11` but is not mana
 | Symlinked ancestor | Physical | Yes | 3.11.17 |
 | Physical | Symlinked ancestor | No | 3.11.18 |
 
-**Implementation evidence:** The resolved bin link and the old interpreter under the aliased install path refer to the same inode. This is consistent with the Unix matcher in `crates/uv-python-commands/src/install.rs:1339`, which canonicalizes the bin link and compares it by path equality with `installation.executable(false)`. The discovered install path is made absolute without resolving symlink ancestors in `crates/uv-python-managed/src/managed.rs:342`.
+**Implementation evidence:** The resolved bin link and the old interpreter under the aliased install path refer to the same inode. The Unix matcher in `crates/uv-python-commands/src/install.rs:1326` canonicalizes the bin link and compares it by path equality with `installation.executable(false)`. The candidates come from managed installations discovered on disk, not a database of canonical paths. Their paths are made absolute without resolving symlink ancestors in `crates/uv-python-managed/src/managed.rs:342`.
+
+**Proposed fix (not yet validated):** Canonicalize each candidate managed executable in the Unix matcher before comparing it with the already resolved bin link. Keep the change local to that ownership check rather than changing how uv stores paths or resolves paths elsewhere. A candidate that cannot be resolved should not count as a match, and a valid link to an unmanaged interpreter should still require `--force` to replace.
 
 **Existing tests:** `python_upgrade` in `crates/uv/tests/python/python_upgrade.rs:14` checks successful ordinary patch upgrades, and `python_upgrade_force_install` in `crates/uv/tests/python/python_upgrade.rs:520` checks that uv warns about an unmanaged executable explicitly created in the bin directory. Neither test checks upgrading uv's own link through a symlinked install ancestor. The module is gated by `test-python-managed`.
 
