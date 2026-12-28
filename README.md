@@ -10,6 +10,12 @@ The reporter ran `uv pip install kicad-python-nightly==0.10.0.dev202612271525180
 
 astral-sh/uv#9572 is the open discussion for oversized `.dev` numbers. astral-sh/uv#8271 and astral-sh/uv#11790 document earlier cases, and astral-sh/uv#17985 explains the ceiling in the current error.
 
+## Package-side workaround
+
+The reporter says upstream will publish KiCad nightlies with shorter `.dev` numbers. PyPI confirms that `kicad-python-nightly==0.10.1.dev20261228185500403` was published on December 28, 2026. Its suffix is below uv 0.14.0’s numeric ceiling, so users who can move to that nightly can avoid the reported parse error. Verification covers publication and the numeric bound. [Shorter nightly release](https://pypi.org/project/kicad-python-nightly/0.10.1.dev20261228185500403/)
+
+The reporter is comfortable closing astral-sh/uv#24230 and left it open for discussion of pip compatibility. The original pin still exercises the uv parser limit tracked in astral-sh/uv#9572.
+
 ## Draft response
 
 The `.dev` number in this KiCad nightly release exceeds uv’s 64-bit version parsing limit, so `uv pip install` rejects the pin before dependency resolution. Please follow astral-sh/uv#9572 for updates on handling larger development version numbers. You can keep using `pip` for this exact pin in the meantime.
