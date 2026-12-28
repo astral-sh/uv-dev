@@ -1,0 +1,27 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 24151,
+        "title": "Update Rust crate smallvec to v1.16.6",
+        "url": "https://github.com/astral-sh/uv/pull/24151",
+        "state": "merged",
+        "reason": "The December 21 lockfile update moved smallvec from 1.16.5 to 1.16.6. Renovate listed 1.16.7 as pending, and the merged diff explains the version still on main."
+      },
+      {
+        "kind": "issue",
+        "number": 2658,
+        "title": "Dependency Dashboard",
+        "url": "https://github.com/astral-sh/uv/issues/2658",
+        "state": "open",
+        "reason": "The dashboard lists the smallvec 2.0.0 upgrade under Pending Status Checks. This is the major upgrade the reporter proposes as an alternative to the 1.16.7 lockfile bump."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs for both advisory IDs, smallvec, versions 1.16.5–1.16.7 and 2.0.0, impl_bincode, and the length-prefix wording. Searched scanner findings and periodic dependency updates separately from the optional-feature cause. Checked recent PRs and Cargo.lock commits since the upstream patch, both Renovate branches, and the dashboard and prior update discussions. The preceding 1.16.5 bump in astral-sh/uv#23755 predates the advisory. Scanner reports astral-sh/uv#23465, astral-sh/uv#23280, astral-sh/uv#22936, and astral-sh/uv#19236 concerned other dependencies. No separate issue or PR for the 1.16.7 bump was found."
+  },
+  "type": "enhancement",
+  "type_reason": "The request is to update a Rust dependency so version-based scanners stop flagging uv. Upstream metadata confirms that the affected impl_bincode feature requires bincode, which is absent from the locked graphs for both reported releases and main. The earlier PR applied 1.16.6, and the dashboard tracks a separate major upgrade.",
+  "summary": "astral-sh/uv#24151 merged the 1.16.6 update and listed 1.16.7 as pending. astral-sh/uv#2658 lists the proposed 2.0.0 upgrade.",
+  "draft_response": "Thanks for flagging this. The advisory applies to smallvec’s `impl_bincode` feature, which requires `bincode`. That dependency is absent from the lockfiles for uv 0.14.0, 0.13.17, and main, so those builds don’t include the affected code. We can pick up 1.16.7 in a routine Cargo.lock update so new builds use the patched version."
+}
