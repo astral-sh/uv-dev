@@ -33,6 +33,14 @@ In the reported uv 0.14.0 commit, `parse_dev` calls `parse_number`, which parses
 
 The parser and publication were checked from source and package metadata. The successful pip installation is the reporter’s observation.
 
+## Proposed implementation
+
+A contributor on astral-sh/uv#24230 offered to widen the `.dev` component to `u128`, keep the other version components at their current widths, and update the cache format. The KiCad suffix fits in `u128`. The contributor is seeking maintainer feedback on that scope. In astral-sh/uv#8271, maintainers raised the cost of growing the version representation and discussed a separate representation for unusually large values.
+
+The current parser uses the shared `u64` number parser for `.dev`. The full version representation stores `.dev` as `Option<u64>`. Version ordering uses `u64::MAX` to sort an absent development suffix after numeric suffixes within the same prerelease or post-release, and the `>V` range for a development version computes `dev + 1`. Widening the field would need to preserve that ordering and leave room for the range boundary. [Development suffix parser](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/crates/uv-pep440/src/version.rs#L2234-L2247) · [Full version representation](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/crates/uv-pep440/src/version.rs#L1525-L1556) · [Suffix ordering](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/crates/uv-pep440/src/version.rs#L2796-L2858) · [Exclusive lower bound](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/crates/uv-pep440/src/version_ranges.rs#L245-L252)
+
+The Simple API cache stores `Version` in its `rkyv` metadata. A change to the archived layout would require checking cache versioning for that bucket and any other archives that embed `Version`. [Cached version metadata](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/crates/uv-client/src/registry_client.rs#L1869-L1888) · [Cache bucket versions](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/crates/uv-cache/src/lib.rs#L1378-L1386)
+
 ## Search scope
 
 Searched open and closed issues and open, closed, and merged pull requests for the exact parse error, both numeric bounds, the package, and the reported suffix. Broadened the symptom searches to pinned installs, development releases, and long version numbers. Separately checked the compatibility label, PEP 440 version parsing, `u64` overflow, arbitrary precision, and potential fixes referencing the earlier issues. Followed the issue history and checked parser changes and the uv 0.14.0 source. Ruled out astral-sh/uv#11738, which changed wheel-cache filenames, and astral-sh/uv#23890, which only corrected comments in the development release parser.
