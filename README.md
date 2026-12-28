@@ -4,7 +4,7 @@ Issue astral-sh/uv#24223
 
 ## Summary
 
-The reporter wants to test Python 3.15 in CI using a pinned, unreleased `kornia-rs` commit. Their project originally declared `kornia`, which brought in `kornia-rs` transitively. The initial TOML excerpt showed `kornia-rs` as a direct dependency, which obscured that distinction. On macOS 27 arm64 with uv 0.13.5 (46776a95d 2026-10-21 aarch64-apple-darwin), `kornia-rs` stayed at PyPI version `0.2.1` after both `uv lock --upgrade-package kornia-rs` and `uv lock --refresh-package kornia-rs`. The reporter confirmed that adding `kornia-rs` directly made the Git source take effect.
+The reporter wants to test Python 3.15 in CI using a pinned, unreleased `kornia-rs` commit. Their project originally declared `kornia`, which brought in `kornia-rs` transitively. The initial TOML excerpt showed `kornia-rs` as a direct dependency, which obscured that distinction. On macOS 27 arm64 with uv 0.13.5 (46776a95d 2026-10-21 aarch64-apple-darwin), `kornia-rs` stayed at PyPI version `0.2.1` after both `uv lock --upgrade-package kornia-rs` and `uv lock --refresh-package kornia-rs`. The reporter confirmed that adding `kornia-rs` directly made the Git source take effect. They also reported that naming `kornia-rs` in `constraint-dependencies` with the same Git source appeared to work while keeping it transitive.
 
 ## Classification
 
@@ -63,26 +63,30 @@ kornia-rs = { git = "https://github.com/kornia/kornia-rs", rev = "4ada5a7554ffe4
 
 After `uv lock --upgrade-package kornia-rs`, the reporter's lockfile showed `kornia` 0.9.2 depending on `kornia-rs` 0.2.0 from PyPI below Python 3.15 and on `kornia-rs` 0.2.0 from the pinned Git commit on Python 3.15 and later. The shared version makes the source and marker fields the useful checks for this lock.
 
-## Git URL constraint to verify
+## Constraint-based workaround
 
-A marker-qualified URL in `[tool.uv].constraint-dependencies` is a candidate when `kornia-rs` should remain transitive. uv discovers URL constraints during resolution and applies them when another dependency requires the package. On Python 3.15 and later, the constraint below would select the pinned Git source if it satisfies the other requirements. `kornia` 0.9.2 requires `kornia-rs>=0.2.0`, which the pinned checkout's version meets. Put the constraint in the workspace root `pyproject.toml`. [URL dependencies](https://docs.astral.sh/uv/reference/internals/resolver/#url-dependencies) · [Dependency constraints](https://docs.astral.sh/uv/concepts/resolution/#dependency-constraints) · [Kornia 0.9.2 metadata](https://pypi.org/pypi/kornia/0.9.2/json)
+The reporter said this configuration appeared to work with `kornia` as the sole direct dependency. uv applies the Git source to the named constraint when `kornia` pulls in `kornia-rs`. The marker limits the Git source to Python 3.15 and later. Put the constraint in the workspace root `pyproject.toml`. The `lock_project_with_constraint_sources` integration test covers the same mechanism using a wheel URL for a transitive dependency. [Dependency constraints](https://docs.astral.sh/uv/concepts/resolution/#dependency-constraints) · [Constraint setting](https://docs.astral.sh/uv/reference/settings/#constraint-dependencies)
 
 ```toml
 [project]
-dependencies = ["kornia==0.9.2"]
+dependencies = ["kornia"]
 
 [tool.uv]
-constraint-dependencies = [
-    "kornia-rs @ git+https://github.com/kornia/kornia-rs@4ada5a7554ffe4d373b39c611e55ddc47bcd3294#subdirectory=kornia-py ; python_version >= '3.15'",
-]
+constraint-dependencies = ["kornia-rs"]
+
+[tool.uv.sources]
+kornia-rs = { git = "https://github.com/kornia/kornia-rs", rev = "4ada5a7554ffe4d373b39c611e55ddc47bcd3294", subdirectory = "kornia-py", marker = "python_version >= '3.15'" }
 ```
 
-Existing integration coverage includes a URL constraint on a transitive dependency (`lock_project_with_constraint_sources`) and a marker-qualified URL constraint for a workspace member dependency (`lock_metadata_free_disjoint_marker_direct_url_constraint`). The exact Kornia configuration still needs a lock run. Check that the `kornia` dependency edge selects the pinned Git source on Python 3.15 and later, and the registry source below 3.15 if the project's supported Python range includes both.
+The reporter shared the configuration. The lock entries for this variant are still unknown. To verify the result, check that the `kornia` dependency edge records the pinned SHA on Python 3.15 and later and the registry source below 3.15 if the project's Python range includes both.
+
+The reporter's attempt to put the Git URL directly in `constraint-dependencies` failed. The exact requirement and diagnostic are unknown. uv documents URL constraints, and `lock_sdist_git_subdirectory` exercises a Git requirement that combines a revision and subdirectory as `git+https://…@<rev>#subdirectory=<path>`. The inline form with a Python marker remains unverified for this project. [URL dependencies](https://docs.astral.sh/uv/reference/internals/resolver/#url-dependencies)
 
 ## Related
 
 - astral-sh/uv#9446 (open). Tracks applying `[tool.uv.sources]` to indirect dependencies. A maintainer suggested declaring the dependency directly, which matches the reporter's working setup.
 - astral-sh/uv#13829 (open). Tracks warning when a source declaration can never apply, including when the package has no matching dependency declaration.
+- astral-sh/uv#9455 (merged). Added support for applying `[tool.uv.sources]` to constraints and overrides, which the named-constraint workaround uses.
 - astral-sh/uv#16343 (closed). A maintainer confirmed that an explicit Git URL takes precedence over an index and that the selected checkout supplies the package version. That report used a version-qualified upgrade to try to select an older commit from a branch.
 - astral-sh/uv#14954 (open). A maintainer reproduced an upgrade retaining an old commit when other packages from the same repository remain locked to it. That report refreshes a moving branch for several packages.
 - astral-sh/uv#21224 (merged before uv 0.13.5). A full SHA selects an exact commit. uv rejects a locked Git source whose resolved commit disagrees with its full revision.
