@@ -63,6 +63,22 @@ kornia-rs = { git = "https://github.com/kornia/kornia-rs", rev = "4ada5a7554ffe4
 
 After `uv lock --upgrade-package kornia-rs`, the reporter's lockfile showed `kornia` 0.9.2 depending on `kornia-rs` 0.2.0 from PyPI below Python 3.15 and on `kornia-rs` 0.2.0 from the pinned Git commit on Python 3.15 and later. The shared version makes the source and marker fields the useful checks for this lock.
 
+## Git URL constraint to verify
+
+A marker-qualified URL in `[tool.uv].constraint-dependencies` is a candidate when `kornia-rs` should remain transitive. uv discovers URL constraints during resolution and applies them when another dependency requires the package. On Python 3.15 and later, the constraint below would select the pinned Git source if it satisfies the other requirements. `kornia` 0.9.2 requires `kornia-rs>=0.2.0`, which the pinned checkout's version meets. Put the constraint in the workspace root `pyproject.toml`. [URL dependencies](https://docs.astral.sh/uv/reference/internals/resolver/#url-dependencies) · [Dependency constraints](https://docs.astral.sh/uv/concepts/resolution/#dependency-constraints) · [Kornia 0.9.2 metadata](https://pypi.org/pypi/kornia/0.9.2/json)
+
+```toml
+[project]
+dependencies = ["kornia==0.9.2"]
+
+[tool.uv]
+constraint-dependencies = [
+    "kornia-rs @ git+https://github.com/kornia/kornia-rs@4ada5a7554ffe4d373b39c611e55ddc47bcd3294#subdirectory=kornia-py ; python_version >= '3.15'",
+]
+```
+
+Existing integration coverage includes a URL constraint on a transitive dependency (`lock_project_with_constraint_sources`) and a marker-qualified URL constraint for a workspace member dependency (`lock_metadata_free_disjoint_marker_direct_url_constraint`). The exact Kornia configuration still needs a lock run. Check that the `kornia` dependency edge selects the pinned Git source on Python 3.15 and later, and the registry source below 3.15 if the project's supported Python range includes both.
+
 ## Related
 
 - astral-sh/uv#9446 (open). Tracks applying `[tool.uv.sources]` to indirect dependencies. A maintainer suggested declaring the dependency directly, which matches the reporter's working setup.
