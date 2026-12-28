@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On x86_64 Linux, both official Windows x64 ZIPs matched GitHub’s published SHA-256 digests. After extracting uv.exe, uvx.exe, and uvw.exe with unzip, `osslsigncode verify -CAfile microsoft-root.pem -TSA-CAfile microsoft-root.pem -in <exe>` verified all three signatures and timestamps in uv 0.14.0. Each had the reported OpenAI OpCo, LLC subject and Microsoft ID Verified CS EOC CA 03 issuer. The same check passed for uv 0.12.12, which had the same subject and issuer Microsoft ID Verified CS AOC CA 04. Windows-native trust status remains untested. The tagged release workflow supports confirming the expected publisher for 0.14.0. Future subject stability requires maintainer confirmation. The commands and findings are recorded in $TMPDIR/README.md."
+}
