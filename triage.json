@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 9572,
+        "title": "Package version identifier is limited to 18446744073709551615",
+        "url": "https://github.com/astral-sh/uv/issues/9572",
+        "state": "open",
+        "reason": "The open discussion tracks development builds whose numeric `.dev` identifiers exceed uv’s 64-bit parser limit. It explicitly continues astral-sh/uv#8271 and gives another example of encoding a date and commit information in the development version."
+      },
+      {
+        "kind": "issue",
+        "number": 8271,
+        "title": "package version identifier is limited to 18446744073709551615",
+        "url": "https://github.com/astral-sh/uv/issues/8271",
+        "state": "closed",
+        "reason": "An oversized `.dev` identifier hit the same numeric parser limit while uv read wheel metadata. Maintainers confirmed the 64-bit representation, and the reporter switched to Unix timestamps. The open follow-up is astral-sh/uv#9572."
+      },
+      {
+        "kind": "issue",
+        "number": 11790,
+        "title": "uv can't install packages with very long version numbers",
+        "url": "https://github.com/astral-sh/uv/issues/11790",
+        "state": "closed",
+        "reason": "The same `uv pip install` parse failure occurred for an oversized numeric release component, with pip accepting the pin. The issue was closed as not planned and explicitly records that the limit remained."
+      },
+      {
+        "kind": "pull_request",
+        "number": 17985,
+        "title": "Reject `u64::MAX` in version segments to prevent overflow",
+        "url": "https://github.com/astral-sh/uv/pull/17985",
+        "state": "merged",
+        "reason": "This change lowered the accepted ceiling by one to prevent overflow in version-range arithmetic, accounting for the bound shown in uv 0.14.0. The reported `.dev` number also exceeds the earlier ceiling."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests for the exact parse error, both numeric bounds, the package, and the reported suffix. Broadened the symptom searches to pinned installs, development releases, and long version numbers. Separately checked the compatibility label, PEP 440 version parsing, `u64` overflow, arbitrary precision, and potential fixes referencing the earlier issues. Followed the issue history and checked parser changes and the uv 0.14.0 source. Ruled out astral-sh/uv#11738, which changed wheel-cache filenames, and astral-sh/uv#23890, which only corrected comments in the development release parser."
+  },
+  "type": "duplicate",
+  "type_reason": "astral-sh/uv#9572 already tracks the same rejection of numeric `.dev` identifiers that exceed uv’s 64-bit parser limit. The published KiCad nightly version supplies a new reproduction. Its suffix exceeds both the older limit and the limit in uv 0.14.0, so it hits the longstanding restriction.",
+  "summary": "astral-sh/uv#9572 is the open discussion for oversized `.dev` numbers. astral-sh/uv#8271 and astral-sh/uv#11790 document earlier cases, and astral-sh/uv#17985 explains the ceiling in the current error.",
+  "draft_response": "The `.dev` number in this KiCad nightly release exceeds uv’s 64-bit version parsing limit, so `uv pip install` rejects the pin before dependency resolution. Please follow astral-sh/uv#9572 for updates on handling larger development version numbers. You can keep using `pip` for this exact pin in the meantime."
+}
