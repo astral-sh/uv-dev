@@ -48,14 +48,18 @@ The `create_venv` integration test in `crates/uv/tests/python/venv.rs` creates `
 
 ## Fix
 
-**Fixed in the checkout.** The virtual environment creation code now returns a distinct `ReplacementDeclined` outcome for an explicit **no**. `uv venv` prints `` Cancelled. Kept the existing virtual environment at `.venv`. `` to stderr and retains exit status 2 for script compatibility. Non-interactive refusal and `--no-clear` continue to produce the existing error. Other environment creation callers use policies that bypass this prompt.
+**Implemented in astral-sh/uv-dev#3769, which is open.** The virtual environment creation code now returns a distinct `ReplacementDeclined` outcome for an explicit **no**. `uv venv` prints `` Cancelled. Kept the existing virtual environment at `.venv`. `` to stderr and retains exit status 2 for script compatibility. Non-interactive refusal and `--no-clear` continue to produce the existing error. Other environment creation callers use policies that bypass this prompt.
 
 The parent regression `venv::create_venv_decline_replacement` passed with the original error snapshot. After the snapshot was updated, it failed on the original creation error and replacement hint. With the fix, the test passes and confirms that the marker file survives and Python still uses the preserved environment as its prefix.
 
 Focused debug-profile validation passed for `create_venv_decline_replacement`, `create_venv`, `no_clear_with_existing_directory`, `create_venv_then_allow_existing`, and `non_empty_dir_exists` in `crates/uv/tests/python/venv.rs`. The `python_find_venv` test in `crates/uv/tests/python/python_find.rs` also passed, confirming that Python discovery finds an environment created by `uv venv`. Formatting and `git diff --check` passed.
 
+The contributor fix in astral-sh/uv#24238 is also open and targets this issue. Its patch prints `` Cancelled. Existing virtual environment at `.venv` left unchanged. `` to stderr and returns `ExitStatus::Failure`. The source maps that variant to process status 1, so the proposed change preserves a nonzero status and changes the observed value from 2 to 1. The patch adds no interactive regression test. The pseudoterminal test in astral-sh/uv-dev#3768 can verify the chosen message and exit status.
+
 ## Related
 
+- astral-sh/uv#24238 (open) proposes the contributor fix and would return status 1 when the user declines replacement.
+- astral-sh/uv-dev#3769 (open) preserves status 2 and updates the interactive regression test.
 - astral-sh/uv-dev#3768 (parent regression) added the pseudoterminal test for declining replacement.
 - astral-sh/uv#14309 (merged) introduced the interactive replacement prompt in uv 0.8.0. Its patch returned the already-exists error on an explicit **no**.
 - astral-sh/uv#1472 (closed) reported silent replacement on a second run and led to the confirmation prompt in astral-sh/uv#14309.
@@ -63,5 +67,3 @@ Focused debug-profile validation passed for `create_venv_decline_replacement`, `
 - astral-sh/uv#17757 (merged) made uv 0.10.0 require explicit opt-in for non-interactive replacement. The patch retained the existing error on an interactive **no**.
 
 Earlier searches of issues and pull requests found no tracker dedicated to the diagnostic after an explicit **no**. Other prompt reports cover input and cursor behavior (astral-sh/uv#14950), a lingering hint (astral-sh/uv#14688 and astral-sh/uv#14691), shell job control (astral-sh/uv#16163), and opting out of the prompt with `--no-clear` (astral-sh/uv#15475 and astral-sh/uv#15795).
-
-Pull request: https://github.com/astral-sh/uv-dev/pull/3769
