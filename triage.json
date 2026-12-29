@@ -1,0 +1,67 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 12060,
+        "title": "`uv pip install` resolution fails whereas `pip install` has no issues",
+        "url": "https://github.com/astral-sh/uv/issues/12060",
+        "state": "open",
+        "reason": "Closest match. With NumPy first and Numba reached through umap-learn, uv keeps the newest NumPy and selects Numba 0.53.1, whose llvmlite fails to build. Reversing the inputs helps. A maintainer traced how conflict reprioritization can still reselect NumPy when Numba is transitive, and redirected the matching scikit-gstat report in astral-sh/uv#17338 here."
+      },
+      {
+        "kind": "issue",
+        "number": 17649,
+        "title": "Resolver pins direct dependency instead of backtracking, causing Python-incompatible resolution",
+        "url": "https://github.com/astral-sh/uv/issues/17649",
+        "state": "open",
+        "reason": "The openai-whisper case likewise holds the newest direct NumPy, backtracks transitive Numba to 0.53.1 and fails to build llvmlite despite a working older-NumPy solution. Maintainers linked this to astral-sh/uv#12060 and distinguished version selection from retrying failed builds."
+      },
+      {
+        "kind": "issue",
+        "number": 6209,
+        "title": "`uv pip compile` selects old version; different behavior between install vs. compile",
+        "url": "https://github.com/astral-sh/uv/issues/6209",
+        "state": "closed",
+        "reason": "Earlier report for the same command and input-order symptom. NumPy first selected Numba 0.51.2 and an llvmlite too old for the target Python. Numba was direct there, and the issue was closed by documentation of ordering in astral-sh/uv#6211."
+      },
+      {
+        "kind": "issue",
+        "number": 8157,
+        "title": "Tracking issue: uv backtracks on the wrong package",
+        "url": "https://github.com/astral-sh/uv/issues/8157",
+        "state": "closed",
+        "reason": "Historical tracker explicitly lists recent NumPy leading to ancient Numba and an llvmlite that fails to build. It was closed by the conflict reprioritization heuristic in astral-sh/uv#9843."
+      },
+      {
+        "kind": "pull_request",
+        "number": 9843,
+        "title": "Change backtracking when packages conflict too much",
+        "url": "https://github.com/astral-sh/uv/pull/9843",
+        "state": "merged",
+        "reason": "Introduced culprit and affected-package tracking and improved an older NumPy and Numba example. The culprit diagnostic comes from this heuristic, which can undo decisions without permanently excluding the selected NumPy version."
+      },
+      {
+        "kind": "pull_request",
+        "number": 15969,
+        "title": "Prioritize unspecified over conflict late to improve numba resolution",
+        "url": "https://github.com/astral-sh/uv/pull/15969",
+        "state": "closed",
+        "reason": "Follow-up aimed specifically at the transitive Numba case in astral-sh/uv#12060. It closed unmerged, leaving the proposed heuristic change unreleased."
+      },
+      {
+        "kind": "pull_request",
+        "number": 19993,
+        "title": "Support transitive pre-release dependencies",
+        "url": "https://github.com/astral-sh/uv/pull/19993",
+        "state": "merged",
+        "reason": "Shipped in uv 0.12.0 and expanded prerelease fallback to transitive dependencies. The stable-first change in astral-sh/uv#20302 tries stable candidates under the active constraints before considering a beta, which explains how uv 0.14.0 can admit one without an explicit prerelease request."
+      }
+    ],
+    "search_scope": "Searched open and closed issues with authenticated gh for NumPy, Numba, sparse, the reported versions and the exact culprit diagnostic. Ran separate searches for compile input order, old sdists and Python compatibility, wrong-package backtracking and conflict reprioritization, and prerelease fallback with constraints. Searched open, closed and merged PRs by symptom and resolver terminology, checked recent PR listings, and followed maintainer comments and issue timelines to historical fixes. Some PR search requests were rate-limited. Checked the uv 0.14.0 docs and source. Ruled out astral-sh/uv#11981, where sequential uv add calls create a lower bound, and astral-sh/uv#23728 and astral-sh/uv#23744, which concern prerelease selection across conditional workspace or universal-resolution branches."
+  },
+  "type": "duplicate",
+  "type_reason": "astral-sh/uv#12060 already tracks the same order-sensitive backtracking with direct NumPy and transitive Numba, including reselecting NumPy after conflict reprioritization. The older heuristic improved specific examples, and the targeted follow-up for this transitive case closed unmerged. The beta result is consistent with the documented stable-first fallback on the same NumPy-first path.",
+  "summary": "astral-sh/uv#12060 is the canonical discussion for the NumPy-first fallback to Numba 0.53.1, with another instance in astral-sh/uv#17649. The constraint removes that old release, and uv 0.14.0’s prerelease policy can admit a beta after stable candidates are rejected on the current path.",
+  "draft_response": "This matches the resolver behavior tracked in astral-sh/uv#12060. In that case, uv also reselected the newest NumPy after reprioritizing and fell back to Numba 0.53.1 through a transitive dependency. Please add your `sparse` reproducer there.\n\nThe default prerelease policy can fall back to a beta once stable Numba candidates have been ruled out with the selected NumPy. Try adding `numpy<2.6` to your constraints file to steer the solve toward the working NumPy 2.5.5 and Numba 0.68.1 pair. To exclude Numba prereleases, use `--prerelease-package numba=disallow`."
+}
