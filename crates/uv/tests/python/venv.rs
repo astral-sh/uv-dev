@@ -75,6 +75,70 @@ fn create_venv() {
     context.venv.assert(predicates::path::is_dir());
 }
 
+/// The creation error obscures an intentional cancellation that leaves the existing environment
+/// intact. See astral-sh/uv#24134.
+#[test]
+#[cfg(unix)]
+fn create_venv_decline_replacement() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.12"])
+        // The terminal erases the initial prompt and hint before printing the answer.
+        .with_filter((r"(?m)^\? [^\n]*\n\nhint: [^\n]*?\x1b\[0J", ""))
+        .with_filter((r"\x1b\[[0-9;?]*[A-Za-z]", ""));
+
+    let mut venv = context.venv();
+    venv.assert().success();
+    let marker = context.venv.child("marker");
+    marker.touch()?;
+
+    uv_snapshot!(context.filters(), context.python_command()
+        .env(EnvVars::NO_COLOR, "1")
+        .arg("-c")
+        .arg(indoc! {r#"
+            import errno
+            import os
+            import pty
+            import subprocess
+            import sys
+            import tty
+
+            master, slave = pty.openpty()
+            # Queue the response without echoing it or waiting for a newline.
+            tty.setraw(slave)
+            os.write(master, b"n")
+            result = subprocess.run(sys.argv[1:], stdin=slave, stderr=slave, timeout=30)
+            os.close(slave)
+
+            while True:
+                try:
+                    output = os.read(master, 4096)
+                except OSError as err:
+                    # Linux reports EIO when the slave is closed.
+                    if err.errno != errno.EIO:
+                        raise
+                    break
+                if not output:
+                    break
+                sys.stderr.buffer.write(output)
+            os.close(master)
+            sys.exit(result.returncode)
+        "#})
+        .arg(venv.get_program())
+        .args(venv.get_args()), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Creating virtual environment at: .venv
+    ✔ A virtual environment already exists at `.venv`. Do you want to replace it? · no
+    error: Failed to create virtual environment
+      cause: A virtual environment already exists at: .venv
+
+    hint: Use the `--clear` flag or set `UV_VENV_CLEAR=1` to replace the existing virtual environment
+    ");
+
+    marker.assert(predicates::path::is_file());
+    Ok(())
+}
+
 #[test]
 fn create_venv_ignores_system_python_env() {
     let context = uv_test::test_context_with_versions!(&["3.12"]);
