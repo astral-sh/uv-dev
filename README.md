@@ -22,6 +22,7 @@ Both reports concern the same generated Bash activator treating a value passed t
 - astral-sh/uv-dev#3068 (open): Proposed Bash fix for astral-sh/uv#23058 covering both source-time quoting and prompt rendering. It explicitly considers POSIX mode with `promptvars` disabled; behavior when expansion changes after activation or `PS1` is inherited still needs verification.
 - astral-sh/uv-dev#3065 (open): Draft Bash test PR linked to astral-sh/uv#23058 and astral-sh/uv-dev#3068. It covers source and redraw behavior and investigates `promptvars` and POSIX mode; it is not a shipped fix.
 - astral-sh/uv#23155 (open): Public PR linked to astral-sh/uv#23058. It quotes explicit prompts in generated scripts and tests source-time evaluation, but does not change `PS1` handling.
+- astral-sh/uv#23404 (closed unmerged): The PR referenced by the follow-up comment changed prompt quoting and `PS1` handling and added Bash test coverage. It was not shipped.
 - astral-sh/uv#23059 (open): Related zsh report that links to the same source-time issue. Its prompt-redraw path is specific to zsh's `PROMPT_SUBST`, not Bash's `promptvars` or POSIX mode.
 
 ## Evidence
@@ -32,9 +33,9 @@ Both reports concern the same generated Bash activator treating a value passed t
 
 ## Proposed Fix Scope
 
-A contributor proposes escaping the Bash prompt prefix when assigning `PS1`, taking the upstream virtualenv fix for GHSA-cx6f-vjhg-g3cc as a reference. They plan regression coverage for re-enabling `promptvars` after activation and for an interactive child Bash inheriting `PS1`. The comment provides no patch or test results and does not record a maintainer decision.
+A contributor proposed escaping the Bash prompt prefix when assigning `PS1`, using the upstream virtualenv fix for GHSA-cx6f-vjhg-g3cc as a reference. Changing only `PS1` would leave source-time evaluation of explicit prompts untouched. Review both stages together in astral-sh/uv#23058 alongside astral-sh/uv-dev#3068.
 
-Review this proposal alongside astral-sh/uv-dev#3068 under astral-sh/uv#23058. Changing only `PS1` would leave the earlier source-time evaluation of explicit prompts untouched. Regression coverage should distinguish literal handling while sourcing `bin/activate` from literal rendering after prompt expansion changes or in a child shell.
+Regression coverage should distinguish literal handling while sourcing `bin/activate` from literal rendering after re-enabling `promptvars`, entering POSIX mode, or inheriting `PS1` in an interactive child Bash. The follow-up adds a rendering check for non-POSIX Bash when `promptvars` stays disabled: verify the displayed prompt prefix matches the supplied text without extra backslashes, rather than checking only for absence of evaluation. This is a suggested compatibility check, not an observed regression.
 
 ## Search Scope
 
