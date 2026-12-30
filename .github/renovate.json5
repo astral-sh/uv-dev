@@ -71,6 +71,13 @@
       description: "Monthly update of test-system.yml dependencies",
     },
     {
+      // Stable Cargo cannot parse the trampoline's `panic-immediate-abort` feature.
+      // Keep this pin in sync with `crates/uv-trampoline/rust-toolchain.toml`.
+      matchManagers: ["cargo"],
+      matchFileNames: ["crates/uv-trampoline/Cargo.toml"],
+      constraints: { rust: "nightly-2026-05-23" },
+    },
+    {
       groupName: "Rust dev-dependencies",
       matchManagers: ["cargo"],
       matchDepTypes: ["devDependencies"],
