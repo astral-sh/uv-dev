@@ -67,7 +67,9 @@ fn render_local_path<'a>(url: &VerbatimUrl, given: Cow<'a, str>, editable: bool)
         None
     };
     let path = resolved.as_deref().unwrap_or(path);
-    if let Some(mut escaped) = format_requirement_path(path, editable) {
+    if let Some(mut escaped) = rebase_requirement_path(url, path, editable)
+        .or_else(|| format_requirement_path(path, editable))
+    {
         if let Some(fragment) = fragment {
             escaped.push('#');
             escaped.push_str(fragment);
@@ -76,6 +78,24 @@ fn render_local_path<'a>(url: &VerbatimUrl, given: Cow<'a, str>, editable: bool)
     } else {
         given
     }
+}
+
+/// A path declared in a dependency's `pyproject.toml` uses that project's directory
+/// as its base. Installers interpret a requirements file's paths from the working directory.
+fn rebase_requirement_path(url: &VerbatimUrl, path: &Path, editable: bool) -> Option<String> {
+    if path.has_root() {
+        return None;
+    }
+    let cwd = std::env::current_dir().ok()?;
+    let resolved = url.to_file_path().ok()?;
+    if uv_fs::normalize_path(cwd.join(path)).as_ref() == resolved {
+        return None;
+    }
+    let path = uv_fs::relative_to(&resolved, cwd).unwrap_or(resolved);
+    Some(
+        format_requirement_path(&path, editable)
+            .unwrap_or_else(|| uv_fs::PortablePath::from(&path).to_string()),
+    )
 }
 
 #[derive(Debug, Clone)]
