@@ -98,6 +98,13 @@ fn rebase_requirement_path(url: &VerbatimUrl, path: &Path, editable: bool) -> Op
     )
 }
 
+/// A pinned Git source cannot be written as a requirement using its variable references.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Cannot pin the repository for `{0}` in `requirements.txt` with the supplied environment variables. Use an explicit Git URL and percent-encode delimiters in the repository path."
+)]
+pub struct UnpinnableGitRequirement(PackageName);
+
 #[derive(Debug, Clone)]
 /// A pinned package with its resolved distribution and all the extras that were pinned for it.
 pub(crate) struct RequirementsTxtDist<'dist> {
@@ -109,6 +116,27 @@ pub(crate) struct RequirementsTxtDist<'dist> {
 }
 
 impl<'dist> RequirementsTxtDist<'dist> {
+    /// A variable can supply a URL delimiter that moves the commit into a
+    /// query or fragment. Check the expanded template against the source being pinned.
+    pub(super) fn validate_git_template(&self) -> Result<(), UnpinnableGitRequirement> {
+        let VersionOrUrlRef::Url(url) = self.dist.version_or_url() else {
+            return Ok(());
+        };
+        if !url.scheme().starts_with("git+") {
+            return Ok(());
+        }
+        let Some(given) = url.given().filter(|given| given.contains("${")) else {
+            return Ok(());
+        };
+        let actual = VerbatimUrl::parse_url(expand_env_vars(given))
+            .ok()
+            .and_then(|url| ParsedUrl::try_from(url.into_url()).ok());
+        if !ParsedUrl::try_from(url.to_url()).is_ok_and(|expected| actual == Some(expected)) {
+            return Err(UnpinnableGitRequirement(self.name().clone()));
+        }
+        Ok(())
+    }
+
     /// Convert the [`RequirementsTxtDist`] to a requirement that adheres to the `requirements.txt`
     /// format.
     ///
