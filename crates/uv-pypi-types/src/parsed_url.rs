@@ -446,6 +446,13 @@ fn get_install_path(url: &SafeUrl) -> Option<PathBuf> {
 }
 
 impl ParsedUrl {
+    /// Whether a named requirement recognizes this URL as Git by its path extension.
+    pub fn has_git_extension(url: &SafeUrl) -> bool {
+        Path::new(url.path())
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("git"))
+    }
+
     fn from_local_path(
         url: SafeUrl,
         path: PathBuf,
@@ -512,10 +519,7 @@ impl TryFrom<SafeUrl> for ParsedUrl {
                     message: "Unknown scheme",
                 }),
             }
-        } else if Path::new(url.path())
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("git"))
-        {
+        } else if Self::has_git_extension(&url) {
             Ok(Self::GitDirectory(ParsedGitDirectoryUrl::try_from(url)?))
         } else if url.scheme().eq_ignore_ascii_case("file") {
             let path = url

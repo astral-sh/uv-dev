@@ -188,11 +188,14 @@ pub fn normalize_url_path(path: &str) -> Cow<'_, str> {
 
     // Return the path.
     if cfg!(windows) {
-        Cow::Owned(
-            path.strip_prefix('/')
-                .unwrap_or(&path)
-                .replace('/', std::path::MAIN_SEPARATOR_STR),
-        )
+        // Two leading slashes identify a UNC root. An extra slash can precede
+        // either a drive (e.g., `/C:/...`) or a UNC path (e.g., `///server/...`).
+        let path = if path.starts_with("//") && !path.starts_with("///") {
+            &path
+        } else {
+            path.strip_prefix('/').unwrap_or(&path)
+        };
+        Cow::Owned(path.replace('/', std::path::MAIN_SEPARATOR_STR))
     } else {
         path
     }

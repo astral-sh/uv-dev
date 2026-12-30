@@ -6,14 +6,77 @@ use itertools::Itertools;
 
 use uv_distribution_types::{
     DistributionMetadata, Name, RequiresPython, ResolvedDist, SimplifiedMarkerTree, Verbatim,
-    VersionOrUrlRef,
+    VersionOrUrlRef, format_requirement_path,
 };
 use uv_normalize::{ExtraName, PackageName};
 use uv_pep440::Version;
-use uv_pep508::{MarkerTree, Scheme, split_scheme};
-use uv_pypi_types::HashDigest;
+use uv_pep508::{MarkerTree, Scheme, VerbatimUrl, expand_env_vars, split_scheme};
+use uv_pypi_types::{HashDigest, ParsedUrl};
 
 use crate::resolution::AnnotatedDist;
+
+/// Render a local dependency as an unnamed requirement when its input denotes a path.
+fn unnamed_local_requirement(url: &VerbatimUrl, editable: bool) -> Option<Cow<'_, str>> {
+    let given = url.verbatim();
+    let Some((scheme, path)) = split_scheme(&given)
+        .and_then(|(scheme, path)| Scheme::parse(scheme).map(|scheme| (scheme, path)))
+    else {
+        return Some(render_local_path(url, given, editable));
+    };
+    let Scheme::File = scheme else {
+        return None;
+    };
+    if editable {
+        return None;
+    }
+    // A relative `file://vendor` can be written as `./vendor`. Absolute URLs
+    // and explicit `file:./vendor` inputs already have a URL representation.
+    let path = path.strip_prefix("//")?;
+    // A variable can supply an authority or a root after the URL prefix.
+    let expanded = expand_env_vars(path);
+    if expanded.starts_with("localhost/")
+        || path.starts_with("${PROJECT_ROOT}")
+        || Path::new(expanded.as_ref()).has_root()
+    {
+        return None;
+    }
+    // Percent escapes and variables that expand to URL syntax require a file URL.
+    if path.contains('%') || url.has_expanded_vars() {
+        return Some(Cow::Owned(format!("file:{path}")));
+    }
+    Some(render_local_path(url, Cow::Owned(path.to_string()), false))
+}
+
+fn render_local_path<'a>(url: &VerbatimUrl, given: Cow<'a, str>, editable: bool) -> Cow<'a, str> {
+    if url.scheme() != "file" || url.has_expanded_vars() {
+        return given;
+    }
+    // The fragment in a path requirement can carry a hash. A path from
+    // `tool.uv.sources` can contain a literal `#` in its filename.
+    let (path, fragment) = url
+        .fragment()
+        .and_then(|_| given.split_once('#'))
+        .map_or((given.as_ref(), None), |(path, fragment)| {
+            (path, Some(fragment))
+        });
+    let path = Path::new(path);
+    // A drive-less rooted path takes its drive from the project directory.
+    let resolved = if path.has_root() && !path.is_absolute() {
+        url.to_file_path().ok()
+    } else {
+        None
+    };
+    let path = resolved.as_deref().unwrap_or(path);
+    if let Some(mut escaped) = format_requirement_path(path, editable) {
+        if let Some(fragment) = fragment {
+            escaped.push('#');
+            escaped.push_str(fragment);
+        }
+        Cow::Owned(escaped)
+    } else {
+        given
+    }
+}
 
 #[derive(Debug, Clone)]
 /// A pinned package with its resolved distribution and all the extras that were pinned for it.
@@ -40,7 +103,7 @@ impl<'dist> RequirementsTxtDist<'dist> {
         // If the URL is editable, write it as an editable requirement.
         if self.dist.is_editable() {
             if let VersionOrUrlRef::Url(url) = self.dist.version_or_url() {
-                let given = url.verbatim();
+                let given = unnamed_local_requirement(url, true).unwrap_or_else(|| url.verbatim());
                 return Cow::Owned(format!("-e {given}"));
             }
         }
@@ -48,50 +111,11 @@ impl<'dist> RequirementsTxtDist<'dist> {
         // If the URL is not _definitively_ a `file://` URL, write it as a relative path.
         if self.dist.is_local() {
             if let VersionOrUrlRef::Url(url) = self.dist.version_or_url() {
-                let given = url.verbatim();
-                let given = match split_scheme(&given) {
-                    Some((scheme, path)) => {
-                        match Scheme::parse(scheme) {
-                            Some(Scheme::File) => {
-                                if path
-                                    .strip_prefix("//localhost")
-                                    .as_ref()
-                                    .is_some_and(|path| path.starts_with('/'))
-                                {
-                                    // Always absolute; nothing to do.
-                                    None
-                                } else if let Some(path) = path.strip_prefix("//") {
-                                    // Strip the prefix, to convert, e.g., `file://flask-3.0.3-py3-none-any.whl` to `flask-3.0.3-py3-none-any.whl`.
-                                    //
-                                    // However, we should allow any of the following:
-                                    // - `file:///flask-3.0.3-py3-none-any.whl`
-                                    // - `file://C:\Users\user\flask-3.0.3-py3-none-any.whl`
-                                    // - `file:///C:\Users\user\flask-3.0.3-py3-none-any.whl`
-                                    if !path.starts_with("${PROJECT_ROOT}")
-                                        && !Path::new(path).has_root()
-                                    {
-                                        Some(Cow::Owned(path.to_string()))
-                                    } else {
-                                        // Ex) `file:///flask-3.0.3-py3-none-any.whl`
-                                        None
-                                    }
-                                } else {
-                                    // Ex) `file:./flask-3.0.3-py3-none-any.whl`
-                                    None
-                                }
-                            }
-                            Some(_) => None,
-                            None => {
-                                // Ex) `flask @ C:\Users\user\flask-3.0.3-py3-none-any.whl`
-                                Some(given)
-                            }
-                        }
-                    }
-                    None => {
-                        // Ex) `flask @ flask-3.0.3-py3-none-any.whl`
-                        Some(given)
-                    }
-                };
+                let given = unnamed_local_requirement(url, false);
+                // A named file requirement ending in `.git` denotes a repository.
+                // Keep a resolved local directory unnamed.
+                let given =
+                    given.or_else(|| ParsedUrl::has_git_extension(url).then(|| url.verbatim()));
                 if let Some(given) = given {
                     return if let Some(markers) =
                         SimplifiedMarkerTree::new(requires_python, self.markers)
@@ -221,5 +245,23 @@ impl DistributionMetadata for RequirementsTxtDist<'_> {
 impl Display for RequirementsTxtDist<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         Display::fmt(&self.dist, f)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::borrow::Cow;
+    use std::path::Path;
+    use uv_pep508::{Pep508Url, VerbatimUrl};
+
+    #[test]
+    fn escaped_drive_rooted_path() {
+        let path = "/packages/demo;local";
+        let url = VerbatimUrl::from_path(path, Path::new(r"D:\project")).unwrap();
+        let escaped = super::render_local_path(&url, Cow::Borrowed(path), false);
+        assert_eq!(escaped, "file:///D:/packages/demo%3Blocal");
+        let parsed =
+            <VerbatimUrl as Pep508Url>::parse_url(&escaped, Some(Path::new(r"C:\work"))).unwrap();
+        assert_eq!(url.to_file_path(), parsed.to_file_path());
     }
 }

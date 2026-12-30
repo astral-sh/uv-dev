@@ -1,6 +1,5 @@
-use std::borrow::Cow;
 use std::fmt::Formatter;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 use owo_colors::OwoColorize;
 
@@ -8,6 +7,7 @@ use uv_configuration::{
     DependencyGroupsWithDefaults, EditableMode, ExtrasSpecificationWithDefaults, InstallOptions,
 };
 use uv_distribution_filename::{DistExtension, SourceDistExtension};
+use uv_distribution_types::format_requirement_path;
 use uv_fs::Simplified;
 use uv_git_types::GitReference;
 use uv_normalize::PackageName;
@@ -128,37 +128,28 @@ impl std::fmt::Display for RequirementsTxtExport<'_> {
                         url.displayable_with_credentials()
                     )?;
                 }
-                Source::Path(path) | Source::Directory(path) => {
-                    if path.is_absolute() {
+                Source::Path(path) | Source::Directory(path) | Source::Editable(path) => {
+                    let editable = matches!(package.id.source, Source::Editable(_))
+                        && self
+                            .editable
+                            .as_ref()
+                            .and_then(|mode| mode.for_package(&package.id.name))
+                            .unwrap_or(true);
+                    if editable {
+                        f.write_str("-e ")?;
+                    }
+                    if let Some(url) = format_requirement_path(path, editable) {
+                        f.write_str(&url)?;
+                    } else if path.is_absolute() && !editable {
                         write!(
                             f,
                             "{}",
                             SafeUrl::from_file_path(path).map_err(|()| std::fmt::Error)?
                         )?;
                     } else {
-                        write!(f, "{}", anchor(path).portable_display())?;
+                        write!(f, "{}", path.portable_display())?;
                     }
                 }
-                Source::Editable(path) => match self
-                    .editable
-                    .as_ref()
-                    .and_then(|editable| editable.for_package(&package.id.name))
-                {
-                    None | Some(true) => {
-                        write!(f, "-e {}", anchor(path).portable_display())?;
-                    }
-                    Some(false) => {
-                        if path.is_absolute() {
-                            write!(
-                                f,
-                                "{}",
-                                SafeUrl::from_file_path(path).map_err(|()| std::fmt::Error)?
-                            )?;
-                        } else {
-                            write!(f, "{}", anchor(path).portable_display())?;
-                        }
-                    }
-                },
                 Source::Virtual(_) => {
                     continue;
                 }
@@ -215,16 +206,5 @@ impl<'lock> From<&'lock Package> for RequirementComparator<'lock> {
             Source::Editable(path) => Self::Editable(path),
             _ => Self::Package(&value.id),
         }
-    }
-}
-
-/// Modify a relative [`Path`] to anchor it at the current working directory.
-///
-/// For example, given `foo/bar`, returns `./foo/bar`.
-fn anchor(path: &Path) -> Cow<'_, Path> {
-    match path.components().next() {
-        None => Cow::Owned(PathBuf::from(".")),
-        Some(Component::CurDir | Component::ParentDir) => Cow::Borrowed(path),
-        _ => Cow::Owned(PathBuf::from("./").join(path)),
     }
 }
