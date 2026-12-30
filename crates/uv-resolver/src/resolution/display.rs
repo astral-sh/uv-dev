@@ -102,7 +102,7 @@ impl<'a> DisplayResolutionGraph<'a> {
         for index in graph.node_indices() {
             let node = &graph[index];
             if !no_emit_packages.contains(node.name()) {
-                node.validate_git_template()?;
+                node.validate_git_requirement()?;
                 nodes.push(index);
             }
         }
