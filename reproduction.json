@@ -1,0 +1,4 @@
+{
+  "reproduction": "needs_more_information",
+  "reason": "The report names AI_POLICY.md and lists “Khmer” and “Khmer no Thai” in the platform and version fields. It gives no uv command, configuration, expected result, or observed behavior to reproduce. Ask which policy passage or translation question the reporter wants addressed. If they are reporting a uv defect, ask for the command, expected and actual results, operating system, and uv and Python versions. Updated the issue-context README with these findings."
+}

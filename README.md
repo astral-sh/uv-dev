@@ -6,15 +6,21 @@
 
 ## Summary
 
-The report names `AI_POLICY.md`, lists “Khmer” as the platform and “Khmer no Thai” as the version, and leaves the Python version blank. astral-sh/uv#9452 and astral-sh/uv#18448 point contributors to Astral’s shared AI policy. astral-sh/.github#4 clarifies how to include an AI translation of a comment.
-
-## Draft response
-
-Could you tell us which part of Astral’s AI policy you’d like us to clarify or change? You’re welcome to write in Khmer. If you use AI to translate your comment, write the original in your own words and put the translation in a quote block beneath it. See astral-sh/uv#9452 for the policy link.
+The title and summary both say `AI_POLICY.md`. The platform field says “Khmer,” the version field says “Khmer no Thai,” and the Python version field is unanswered. uv’s contributor guide links to Astral’s shared AI policy.
 
 ## Classification
 
-The policy filename and language references are the only substantive details. The maintainer needs clarification to identify a specific question, defect, or requested change. The language references could indicate a question about writing in Khmer or about a Khmer translation of the policy. The draft gives the published guidance for writing in Khmer and asks the reporter to specify what they want clarified or changed.
+This appears to be a contributor-policy question. The language references could concern participation in Khmer or a Khmer translation of the policy. The reporter’s intended question remains unclear.
+
+## Reproduction
+
+**Outcome** `needs_more_information`
+
+The report supplies no uv command, configuration, error, or expected and actual behavior. The platform and version fields identify no operating system or uv release. There is no described runtime behavior to test, so no uv command or integration test was run. Ask the reporter which policy passage or translation question they want addressed. If they are reporting a defect, ask for the steps, what they expected, and what they observed, along with the operating system and uv and Python versions if the defect involves a uv command.
+
+## Draft response
+
+Which part of `AI_POLICY.md` would you like us to clarify or change? You’re welcome to write in Khmer. If you use AI to translate your comment, write the original in your own words and put the translation in a quote block beneath it. See astral-sh/uv#9452 for the policy link.
 
 ## Related
 
