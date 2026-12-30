@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 2658,
+        "title": "Dependency Dashboard",
+        "url": "https://github.com/astral-sh/uv/issues/2658",
+        "state": "open",
+        "reason": "Renovate lists the exact serde_json 1.0.157 lockfile update under Pending Status Checks. The pending rcgen 0.14.12 update still requires yasna 0.6, so it leaves the bit-vec update outstanding."
+      },
+      {
+        "kind": "pull_request",
+        "number": 475,
+        "title": "Update yasna to 0.7.0",
+        "url": "https://github.com/rustls/rcgen/pull/475",
+        "state": "merged",
+        "reason": "This is the upstream change that lets rcgen resolve bit-vec 0.10 through yasna 0.7. It merged on December 25, after the latest published rcgen release, 0.14.12."
+      },
+      {
+        "kind": "pull_request",
+        "number": 82,
+        "title": "Upgrade bit-vec to 0.10",
+        "url": "https://github.com/qnighy/yasna.rs/pull/82",
+        "state": "merged",
+        "reason": "This updates yasna's optional bit-vec requirement from 0.9.1 to 0.10.0 for the reported advisory. The maintainer confirmed publication of yasna 0.7.0 on December 24."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23347,
+        "title": "Update Rust crate serde_json to v1.0.154",
+        "url": "https://github.com/astral-sh/uv/pull/23347",
+        "state": "merged",
+        "reason": "This Renovate PR introduced the serde_json 1.0.154 pin that is still in uv 0.14.0 and main. The requested patched version is 1.0.157."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22024,
+        "title": "Update Rust crate rcgen to v0.14.10",
+        "url": "https://github.com/astral-sh/uv/pull/22024",
+        "state": "merged",
+        "reason": "This Renovate PR introduced the current rcgen 0.14.10 pin. That release still requires yasna 0.6."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs in astral-sh/uv by each advisory ID, crate name, pinned and fixed versions, and the rcgen–yasna dependency path. Broader searches covered Cargo.lock refreshes, Rust dependency updates, advisories, and upstream release blockers. Checked Renovate branch histories, recent PR titles and bodies, and the dashboard. Followed the upstream PRs and checked their release status. Ruled out astral-sh/uv#23280 and astral-sh/uv#23465 because they cover earlier refreshes for other crates, and astral-sh/uv#23279 and astral-sh/uv#24229 because their upstream blocker and proposed fix concern reqsign and rsa."
+  },
+  "type": "enhancement",
+  "type_reason": "The report identifies advisory-affected versions in Cargo.lock and requests dependency maintenance. An impact on uv at runtime remains unverified. The dashboard covers the serde_json bump. Its pending rcgen bump still leaves yasna on 0.6, so the bit-vec update remains a separate maintenance request.",
+  "summary": "Renovate is tracking serde_json 1.0.157 in astral-sh/uv#2658. The bit-vec update depends on the unreleased rcgen change in rustls/rcgen#475, which picks up the yasna release from qnighy/yasna.rs#82. Two older uv PRs introduced the current pins.",
+  "draft_response": "The versions you listed are in `Cargo.lock` on `main` and in uv 0.14.0. You can follow the `serde_json` 1.0.157 update in astral-sh/uv#2658. It fits our current dependency requirement and covers all three RustSec advisories.\n\nFor `bit-vec`, the latest `rcgen` release, 0.14.12, still uses `yasna` 0.6. Once `rcgen` publishes a release that includes rustls/rcgen#475, the next step is to update `rcgen` and verify that `Cargo.lock` resolves `bit-vec` 0.10 or later. If that change ships in `rcgen` 0.15, the update will also need a manifest change."
+}
