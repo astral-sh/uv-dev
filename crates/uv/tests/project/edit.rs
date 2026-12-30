@@ -4033,6 +4033,598 @@ fn add_update_git_reference_script() -> Result<()> {
     Ok(())
 }
 
+/// The resolver accepts `ok>=1.0<3` without a comma, so source cleanup must recognize it too.
+#[test]
+fn remove_source_inherited_by_member() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let internal = context.temp_dir.child("internal");
+    internal.create_dir_all()?;
+    fs_err::copy(
+        context
+            .workspace_root
+            .join("test/links/ok-1.0.0-py3-none-any.whl"),
+        internal.child("ok-1.0.0-py3-none-any.whl"),
+    )?;
+
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok", "service"]
+
+        [tool.uv.workspace]
+        members = ["service"]
+
+        [tool.uv.sources]
+        ok = { index = "internal" }
+        service = { workspace = true }
+
+        [[tool.uv.index]]
+        name = "internal"
+        url = "./internal"
+        format = "flat"
+        explicit = true
+    "#})?;
+    context
+        .temp_dir
+        .child("service/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "service"
+        version = "0.1.0"
+        dependencies = ["ok>=1.0<3"]
+
+        [tool.uv]
+        package = false
+    "#})?;
+
+    // Without the inherited index, `--find-links` supplies `ok==2.0.0`.
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["ok", "--offline", "--find-links"])
+        .arg(context.workspace_root.join("test/links")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0
+    ");
+
+    Ok(())
+}
+
+/// A member can inherit one source and override another.
+#[test]
+fn remove_source_overridden_by_member() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [dependency-groups]
+        dev = ["inherited", "overridden"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        inherited = [
+            { path = "a" }, # Used by the member
+            { path = "dev", group = "dev" },
+        ]
+        overridden = { path = "b" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [dependency-groups]
+        test = ["inherited", "overridden"]
+
+        [tool.uv.sources]
+        overridden = { path = "local" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--dev", "--frozen", "inherited", "overridden"]), @"exit_code: 0 (success)");
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [dependency-groups]
+    dev = []
+
+    [tool.uv.workspace]
+    members = ["member"]
+
+    [tool.uv.sources]
+    inherited = [
+        { path = "a" }, # Used by the member
+    ]
+    "#);
+    Ok(())
+}
+
+/// A member's build requirements and configured extra build dependencies use root sources.
+#[test]
+fn remove_source_inherited_for_member_build() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [dependency-groups]
+        dev = ["uv-build", "plugin", "unused"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.extra-build-dependencies]
+        member = ["plugin"]
+
+        [tool.uv.sources]
+        uv-build = { path = "backend" }
+        plugin = { path = "plugin" }
+        unused = { path = "unused" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [build-system]
+        requires = ["uv_build"]
+        build-backend = "uv_build"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--dev", "--frozen", "uv-build", "plugin", "unused"]), @"exit_code: 0 (success)");
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [dependency-groups]
+    dev = []
+
+    [tool.uv.workspace]
+    members = ["member"]
+
+    [tool.uv.extra-build-dependencies]
+    member = ["plugin"]
+
+    [tool.uv.sources]
+    uv-build = { path = "backend" }
+    plugin = { path = "plugin" }
+    "#);
+    Ok(())
+}
+
+/// An external backend may request an inherited build dependency dynamically.
+#[test]
+fn remove_source_inherited_by_dynamic_backend() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [dependency-groups]
+        dev = ["plugin"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        plugin = { path = "plugin" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    context
+        .temp_dir
+        .child("member/backend.py")
+        .write_str(indoc! {r#"
+        from pathlib import Path
+        Path(__file__).with_name("ran").touch()
+
+        def get_requires_for_build_wheel(config_settings=None):
+            return ["plugin"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--dev", "--frozen", "plugin"]), @"exit_code: 0 (success)");
+    assert!(!context.temp_dir.child("member/ran").exists());
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [dependency-groups]
+    dev = []
+
+    [tool.uv.workspace]
+    members = ["member"]
+
+    [tool.uv.sources]
+    plugin = { path = "plugin" }
+    "#);
+    Ok(())
+}
+
+/// A required workspace member can use the default build backend without a build system.
+#[test]
+fn remove_source_inherited_by_legacy_backend() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "root"
+        version = "0.1.0"
+        dependencies = ["member", "plugin"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        member = { workspace = true }
+        plugin = { path = "plugin" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        dependencies = []
+    "#})?;
+    context
+        .temp_dir
+        .child("member/setup.py")
+        .write_str(indoc! {r#"
+        from setuptools import setup
+        setup(setup_requires=["plugin"])
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--frozen", "plugin"]), @"exit_code: 0 (success)");
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [project]
+    name = "root"
+    version = "0.1.0"
+    dependencies = [
+        "member",
+    ]
+
+    [tool.uv.workspace]
+    members = ["member"]
+
+    [tool.uv.sources]
+    member = { workspace = true }
+    plugin = { path = "plugin" }
+    "#);
+    Ok(())
+}
+
+/// Neither a runtime dependency nor a Linux-only group entry selects a Windows group source.
+#[test]
+fn remove_source_disjoint_from_member_requirements() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [dependency-groups]
+        dev = ["unused"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        unused = { path = "c", group = "dev", marker = "sys_platform == 'win32'" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        dependencies = ["unused"]
+
+        [dependency-groups]
+        dev = ["unused; sys_platform == 'linux'"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--dev", "--frozen", "unused"]), @"exit_code: 0 (success)");
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [dependency-groups]
+    dev = []
+
+    [tool.uv.workspace]
+    members = ["member"]
+    "#);
+    Ok(())
+}
+
+/// Poetry provides the root's production dependencies, but the extra is static. Its
+/// inherited source would become invalid if the root removed the last requirement.
+#[test]
+fn remove_scoped_source_inherited_by_member() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+
+        [project.optional-dependencies]
+        cli = ["ok"]
+
+        [tool.poetry.dependencies]
+        python = ">=3.12"
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        ok = { path = "local", extra = "cli" }
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [project.optional-dependencies]
+        cli = ["ok"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--frozen", "--optional", "cli", "ok"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Workspace member `member` still uses the scoped source for `ok`. Move the source to the member's `tool.uv.sources` before removing the root dependency.
+    ");
+    assert_eq!(context.read("pyproject.toml"), root);
+    Ok(())
+}
+
+/// A workspace without a root project can supply a source scoped to a member's extra.
+#[test]
+fn remove_source_inherited_by_member_extra() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = indoc! {r#"
+        [dependency-groups]
+        dev = ["ok"]
+        qa = ["ok"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        ok = { path = "ok-1.0.0-py3-none-any.whl", extra = "cli" }
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        cli = ["ok"]
+    "#})?;
+    fs_err::copy(
+        context
+            .workspace_root
+            .join("test/links/ok-1.0.0-py3-none-any.whl"),
+        context.temp_dir.child("ok-1.0.0-py3-none-any.whl"),
+    )?;
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--offline", "--no-sync", "--dev", "ok", "--find-links"])
+        .arg(context.workspace_root.join("test/links")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+    assert_eq!(
+        context.read("pyproject.toml"),
+        root.replace("dev = [\"ok\"]", "dev = []")
+    );
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--locked", "--offline", "--all-packages", "--all-groups", "--all-extras", "--find-links"])
+        .arg(context.workspace_root.join("test/links")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from file://[TEMP_DIR]/ok-1.0.0-py3-none-any.whl)
+    ");
+    Ok(())
+}
+
+/// Removing `ok` from the root's `dev` group keeps the source inherited by the member's `cli` group.
+#[test]
+fn remove_source_inherited_by_member_group() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = indoc! {r#"
+        [dependency-groups]
+        dev = ["ok"]
+        qa = ["ok"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        ok = { path = "ok-1.0.0-py3-none-any.whl", group = "cli" }
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        cli = ["ok"]
+    "#})?;
+    fs_err::copy(
+        context
+            .workspace_root
+            .join("test/links/ok-1.0.0-py3-none-any.whl"),
+        context.temp_dir.child("ok-1.0.0-py3-none-any.whl"),
+    )?;
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--offline", "--no-sync", "--dev", "ok", "--find-links"])
+        .arg(context.workspace_root.join("test/links")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+    assert_eq!(
+        context.read("pyproject.toml"),
+        root.replace("dev = [\"ok\"]", "dev = []")
+    );
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--locked", "--offline", "--all-packages", "--all-groups", "--all-extras", "--find-links"])
+        .arg(context.workspace_root.join("test/links")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from file://[TEMP_DIR]/ok-1.0.0-py3-none-any.whl)
+    ");
+    Ok(())
+}
+
+/// The root group loses its last requirement via an include, invalidating the source.
+#[test]
+fn remove_scoped_source_inherited_by_member_group() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = indoc! {r#"
+        [dependency-groups]
+        dev = ["ok"]
+        cli = [{ include-group = "dev" }]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        ok = { path = "local", group = "cli" }
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [dependency-groups]
+        cli = ["ok"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.remove().args(["--frozen", "--dev", "ok"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Workspace member `member` still uses the scoped source for `ok`. Move the source to the member's `tool.uv.sources` before removing the root dependency.
+    ");
+    assert_eq!(context.read("pyproject.toml"), root);
+    Ok(())
+}
+
+/// A surviving root dependency keeps its source even if an unrelated group is invalid.
+#[test]
+fn remove_frozen_source_used_by_root() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = indoc! {r#"
+        [project]
+        name = "root"
+        version = "0.1.0"
+        dependencies = ["ok"]
+
+        [dependency-groups]
+        dev = ["ok"]
+        broken = [{ include-group = "missing" }]
+
+        [tool.uv.workspace]
+        members = []
+
+        [tool.uv.sources]
+        ok = { path = "local" }
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
+    uv_snapshot!(context.filters(), context.remove().args(["--dev", "--frozen", "ok"]), @"exit_code: 0 (success)");
+    assert_eq!(
+        context.read("pyproject.toml"),
+        root.replace("dev = [\"ok\"]", "dev = []")
+    );
+    Ok(())
+}
+
+/// A frozen edit need not resolve groups in a member that overrides the root source.
+#[test]
+fn remove_frozen_source_overridden_by_member() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [dependency-groups]
+        dev = ["ok"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        ok = { path = "local" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        dependencies = ["ok"]
+
+        [dependency-groups]
+        test = [{ include-group = "missing" }]
+
+        [tool.uv.sources]
+        ok = { path = "other" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove().args(["--dev", "--frozen", "ok"]), @"exit_code: 0 (success)");
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [dependency-groups]
+    dev = []
+
+    [tool.uv.workspace]
+    members = ["member"]
+    "#);
+    Ok(())
+}
+
 /// If a source defined in `tool.uv.sources` but its name is not normalized, `uv remove` should
 /// remove the source.
 #[test]
