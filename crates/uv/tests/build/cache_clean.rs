@@ -3,7 +3,7 @@ use std::fs::Permissions;
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::PermissionsExt;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use assert_cmd::prelude::*;
 use assert_fs::prelude::*;
 use indoc::indoc;
@@ -540,6 +540,48 @@ fn clean_package_index() -> Result<()> {
         !rkyv.exists(),
         "Expected the `.rkyv` file to be removed for `iniconfig`"
     );
+
+    Ok(())
+}
+
+#[test]
+fn clean_package_editable() -> Result<()> {
+    let context = uv_test::test_context!("3.11");
+
+    context
+        .init()
+        .arg("--lib")
+        .args(["--vcs", "none"])
+        .args(["--author-from", "none"])
+        .args(["--python", "3.11"])
+        .arg("demo")
+        .assert()
+        .success();
+    context
+        .pip_install()
+        .args(["--offline", "-e", "./demo"])
+        .assert()
+        .success();
+
+    let editable = context
+        .cache_bucket(CacheBucket::SourceDistributions)
+        .child("editable");
+    let wheel = context
+        .cache_files(CacheBucket::SourceDistributions)?
+        .into_iter()
+        .find(|path| {
+            path.starts_with(editable.path()) && path.ends_with("demo-0.1.0-py3-none-any.whl")
+        })
+        .context("Expected a cached wheel for the editable install")?;
+
+    // Named cleanup skips the editable cache shard, so it reports an empty result while the
+    // package's cached wheel remains on disk (astral-sh/uv#24251).
+    uv_snapshot!(context.filters(), context.clean().arg("demo"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    No cache entries found
+    ");
+    assert!(wheel.is_file());
 
     Ok(())
 }
