@@ -32,9 +32,23 @@ The updated report shows the intended rejection of a regular dependency whose na
 - `crates/uv/src/lib.rs:2537` collects both direct package arguments and requirements-file inputs for `uv add`. At `crates/uv-project-commands/src/add.rs:547`, the command rejects a regular dependency whose normalized name matches the project before it edits the project file or solves the dependency graph.
 - The `add_self` snapshot in `crates/uv/tests/project/edit.rs:11967` shows the same diagnostic with `anyio`. The GitHub report provides the error text and leaves the uv version unspecified. The source and existing snapshot establish the behavior in this checkout.
 
-## Maintainer follow-up
+## Reproduction and proposed wording
 
-A maintainer asked the reporter for a minimal reproduction and an example of the preferred error text. The original `requests` scenario describes how to trigger the collision, and the existing `add_self` snapshot covers the direct `uv add` case with `anyio`. The discussion contains no reporter follow-up with a complete reproduction for the `test1` output or proposed wording.
+A follow-up comment supplies the minimal reproduction and example wording the maintainer requested. The commenter reports reproducing the error on Windows with uv 0.14.0. In an empty directory, create this `pyproject.toml`.
+
+```toml
+[project]
+name = "test1"
+version = "0.1.0"
+```
+
+Run `uv --offline add --no-sync test1` from that directory. The reported exit code is `2`. The error identifies the matching names and suggests renaming the project. The source and `add_self` snapshot confirm that the current hint leaves the file and field implicit.
+
+The commenter proposes replacing the final sentence of the diagnostic with the following wording.
+
+> If your project name (`test1`) is shadowing that of a third-party dependency, consider changing `name` under `[project]` in `pyproject.toml`.
+
+The commenter reports that a local patch printed the revised hint with the same command and that the existing `add_self` integration test passed on Windows. The Windows run and test result are from the commenter, and the proposed wording is awaiting maintainer feedback.
 
 ## Search coverage
 
