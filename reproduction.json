@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Reproduced on Linux x86_64 with uv 0.14.0 and CPython 3.11.18. In a temporary directory with UV_CACHE_DIR set to a fresh cache, I ran `uv init --lib --no-workspace --python 3.11.18 demo`, `uv venv --python 3.11.18 testenv`, `uv pip install --python testenv -e ./demo`, and `uv cache clean demo`. Cleanup exited successfully and printed `No cache entries found`. The same `demo-0.1.0-py3-none-any.whl` was present under `sdists-v11/editable/` before and after cleanup. In a fresh cache and environment, installing without `-e` created a wheel under `sdists-v11/path/`, and named cleanup removed it. The installed uv 0.13.12 with CPython 3.12.3 also reproduced the editable behavior. Updated `$TMPDIR/README.md` with the commands, results, and existing test coverage."
+}
