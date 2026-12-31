@@ -49,7 +49,17 @@ find noneditable-cache -path '*/path/*' -name 'demo-*.whl' -print
 
 The first search found the wheel under `sdists-v11/path/`. Cleanup reported `Removed 11 files (16.0KiB)` and removed the wheel.
 
-In `crates/uv/tests/build/cache_clean.rs`, `clean_package_pypi` and `clean_package_index` install index requirements and check that named cleanup removes the corresponding Simple API metadata. The module has no named-cleanup test that installs a local project in editable mode and checks the cached wheel. [Cache cleanup integration tests](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/crates/uv/tests/build/cache_clean.rs#L428)
+A metadata-only case reproduced with uv 0.14.0 and CPython 3.12.16 on Linux x86_64. A local project declared dynamic dependencies and used an in-tree backend with a `prepare_metadata_for_build_editable` hook. `uv lock --offline` wrote `metadata.msgpack` under `sdists-v11/editable/` without building a wheel. `uv cache clean project` printed `No cache entries found` and left the metadata entry in place.
+
+In `crates/uv/tests/build/cache_clean.rs`, `clean_package_pypi` and `clean_package_index` install index requirements and check that named cleanup removes the corresponding Simple API metadata. The parent regression in astral-sh/uv-dev#3811 adds `clean_package_editable`, which initially captured the retained wheel. [Cache cleanup integration tests](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/crates/uv/tests/build/cache_clean.rs#L428)
+
+## Fix
+
+Package-specific source-distribution cleanup now scans both local cache roots, `path` and `editable`. It uses the cached package metadata to match URL-keyed entries, including entries created by metadata resolution alone. The existing archive cleanup handles any references removed with those entries.
+
+The parent test, `cache_clean::clean_package_editable` in `crates/uv/tests/build/cache_clean.rs`, passed with its original assertion that the wheel was retained. It now verifies that named cleanup reports a removal and deletes the editable wheel. The existing `lock::lock_no_build_first_party_dynamic_metadata` test in `crates/uv/tests/lock/lock.rs` now uses named cleanup in place of a full cache reset, verifies that the editable metadata entry is removed, and checks that locking calls the metadata hook again. Both corrected expectations failed before the fix with `No cache entries found` and passed afterward.
+
+Six focused debug-profile integration tests passed on Linux x86_64. They covered the editable wheel regression, PyPI and alternate-index cleanup, symlink handling, and dynamic metadata for the editable root project and a non-editable workspace member. An offline CLI round trip with CPython 3.11.18 removed both editable and non-editable wheels for `demo`, retained the unrelated editable wheel, and rebuilt `demo` on the next editable install. A separate round trip with CPython 3.12.16 removed metadata cached by the official uv 0.14.0 release and regenerated it with `uv lock --locked --offline`. Rust formatting and the diff whitespace check passed.
 
 ## Related
 
@@ -62,3 +72,5 @@ In `crates/uv/tests/build/cache_clean.rs`, `clean_package_pypi` and `clean_packa
 ## Search scope
 
 The related-issue review covered open and closed issues, merged and unmerged pull requests, and tagged source. It cross-checked issue timelines and merged commits because PR keyword search missed a known merged match. The review found no earlier fix or open discussion covering named cleanup of local editable wheels. It also reviewed astral-sh/uv#10671 for cached tool environments, astral-sh/uv#11350 for rebuilds after source changes, and astral-sh/uv#20546 for reclaimed-space reporting.
+
+Pull request: https://github.com/astral-sh/uv-dev/pull/3812

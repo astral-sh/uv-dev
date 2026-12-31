@@ -1,0 +1,11 @@
+{
+  "outcome": "fixed",
+  "summary": "Package-specific cache cleanup skipped the editable source cache, leaving built wheels and dynamic metadata behind. Cleanup now uses the same package-name matching for both local cache roots. The updated regression verifies that the editable wheel is removed, and the lock test verifies that removed metadata is regenerated.",
+  "validation": [
+    "Six focused debug-profile integration tests passed on Linux x86_64, covering editable cleanup, index cleanup, symlink handling, and dynamic metadata.",
+    "An offline CLI round trip removed both cached wheels for the requested package, retained an unrelated editable wheel, and rebuilt the requested editable wheel.",
+    "Named cleanup removed metadata cached by uv 0.14.0, and uv lock --locked --offline regenerated it.",
+    "cargo +stable fmt --all -- --check and git diff --check passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3812"
+}
