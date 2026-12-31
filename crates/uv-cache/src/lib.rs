@@ -1401,7 +1401,7 @@ impl CacheBucket {
     ///
     /// Returns the number of entries removed from the cache.
     fn remove(self, cache: &CacheCleanup, name: &PackageName) -> Result<Removal, io::Error> {
-        /// Returns `true` if the [`Path`] represents a built wheel for the given package.
+        /// Returns `true` if the cache revision contains metadata for the given package.
         fn is_match(path: &Path, name: &PackageName) -> bool {
             // The metadata can be in the revision itself or one shard down, if build settings
             // were used.
@@ -1473,13 +1473,14 @@ impl CacheBucket {
                     }
                 }
 
-                // For local dependencies, we expect a directory for every path, followed by a
-                // directory per version. To determine whether the path is relevant, we need to
-                // search for a wheel matching the package name.
-                let root = cache.bucket(self).join(WheelCacheKind::Path);
-                for path in directories(root)? {
-                    if directories(&path)?.any(|version| is_match(&version, name)) {
-                        summary += cache.remove_path(path)?;
+                // Both local cache roots are keyed by source URL. Use each revision's metadata
+                // to match the package name.
+                for kind in [WheelCacheKind::Path, WheelCacheKind::Editable] {
+                    let root = cache.bucket(self).join(kind);
+                    for path in directories(root)? {
+                        if directories(&path)?.any(|version| is_match(&version, name)) {
+                            summary += cache.remove_path(path)?;
+                        }
                     }
                 }
 

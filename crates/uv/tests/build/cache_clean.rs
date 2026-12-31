@@ -546,7 +546,9 @@ fn clean_package_index() -> Result<()> {
 
 #[test]
 fn clean_package_editable() -> Result<()> {
-    let context = uv_test::test_context!("3.11");
+    let context = uv_test::test_context!("3.11")
+        .with_filtered_file_counts()
+        .with_filtered_sizes_and_units();
 
     context
         .init()
@@ -574,14 +576,12 @@ fn clean_package_editable() -> Result<()> {
         })
         .context("Expected a cached wheel for the editable install")?;
 
-    // Named cleanup skips the editable cache shard, so it reports an empty result while the
-    // package's cached wheel remains on disk (astral-sh/uv#24251).
     uv_snapshot!(context.filters(), context.clean().arg("demo"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    No cache entries found
+    Removed [N] files ([SIZE])
     ");
-    assert!(wheel.is_file());
+    assert_path_missing(wheel);
 
     Ok(())
 }

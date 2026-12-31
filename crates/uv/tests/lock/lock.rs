@@ -3,9 +3,9 @@ use std::fmt::Write;
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
 use std::process::Command;
 
-use anyhow::Result;
 #[cfg(feature = "test-universal")]
 use anyhow::anyhow;
+use anyhow::{Context, Result};
 use assert_cmd::assert::OutputAssertExt;
 use assert_fs::prelude::*;
 use indoc::{formatdoc, indoc};
@@ -22,7 +22,6 @@ use wiremock::{
     matchers::{method, path},
 };
 
-#[cfg(feature = "test-universal")]
 use uv_cache::CacheBucket;
 #[cfg(feature = "test-universal")]
 use uv_fs::PythonExt;
@@ -39,7 +38,7 @@ use uv_test::package_server::PackageServer;
 use uv_test::packse::{PackseServer, WheelBuilder};
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
 use uv_test::{READ_ONLY_GITHUB_TOKEN, decode_token};
-use uv_test::{diff_snapshot, uv_snapshot};
+use uv_test::{assert_path_missing, diff_snapshot, uv_snapshot};
 #[cfg(feature = "test-universal")]
 use uv_test::{download_to_disk, venv_bin_path};
 
@@ -40174,7 +40173,9 @@ fn lock_no_build_static_metadata() -> Result<()> {
 
 #[test]
 fn lock_no_build_first_party_dynamic_metadata() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_file_counts()
+        .with_filtered_sizes_and_units();
 
     context.temp_dir.child("wheels").create_dir_all()?;
     fs_err::copy(
@@ -40231,7 +40232,22 @@ fn lock_no_build_first_party_dynamic_metadata() -> Result<()> {
     let marker = context.temp_dir.child("metadata-hook-called");
     assert!(marker.exists());
     fs_err::remove_file(marker.path())?;
-    fs_err::remove_dir_all(&context.cache_dir)?;
+
+    let editable = context
+        .cache_bucket(CacheBucket::SourceDistributions)
+        .child("editable");
+    let metadata = context
+        .cache_files(CacheBucket::SourceDistributions)?
+        .into_iter()
+        .find(|path| path.starts_with(editable.path()) && path.ends_with("metadata.msgpack"))
+        .context("Expected cached metadata for the editable project")?;
+    uv_snapshot!(context.filters(), context.clean().arg("project"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Removed [N] files ([SIZE])
+    ");
+    assert_path_missing(metadata);
+
     context
         .temp_dir
         .child("pyproject.toml")
@@ -40250,7 +40266,7 @@ fn lock_no_build_first_party_dynamic_metadata() -> Result<()> {
         find-links = ["wheels"]
     "#})?;
 
-    // A locked project with dynamic dependencies must invoke the backend again on a cold cache.
+    // A locked project with dynamic dependencies must invoke the backend again after cleanup.
     uv_snapshot!(context.filters(), context.lock()
         .arg("--locked")
         .arg("--no-build-package")
