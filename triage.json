@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 3869,
+        "title": "Remove special-casing for editable requirements",
+        "url": "https://github.com/astral-sh/uv/pull/3869",
+        "state": "merged",
+        "reason": "Introduced a separate `editable` cache directory for local editable builds. The diff added that destination and left the package-removal scan of local builds under `path`."
+      },
+      {
+        "kind": "issue",
+        "number": 6909,
+        "title": "Two-step cache clean and prune needed to remove package from cache",
+        "url": "https://github.com/astral-sh/uv/issues/6909",
+        "state": "closed",
+        "reason": "The same named cleanup command left package data behind in uv 0.4.1. Maintainer discussion and the linked fix identify dangling archives after cache references were removed. Here the editable wheel and its cache entry are skipped during package matching."
+      },
+      {
+        "kind": "pull_request",
+        "number": 6915,
+        "title": "Remove dangling archives in `uv cache clean ${package}`",
+        "url": "https://github.com/astral-sh/uv/pull/6915",
+        "state": "merged",
+        "reason": "Fixed astral-sh/uv#6909 by removing archives whose references disappear during named cleanup. The editable build directory is a source-distribution entry outside that archive cleanup."
+      },
+      {
+        "kind": "issue",
+        "number": 5352,
+        "title": "`uv cache clean pkg` misses simple API responses for alternate indexes",
+        "url": "https://github.com/astral-sh/uv/issues/5352",
+        "state": "closed",
+        "reason": "Tracks a different cache layout omission with the same named cleanup command and the same reported message in astral-sh/uv#5351. The retained entries were Simple API metadata for a non-PyPI index."
+      },
+      {
+        "kind": "pull_request",
+        "number": 5353,
+        "title": "Remove Simple API cache files for alternative indexes in `cache clean`",
+        "url": "https://github.com/astral-sh/uv/pull/5353",
+        "state": "merged",
+        "reason": "Fixed astral-sh/uv#5352 by aligning the alternate-index Simple API cache layout with what cleanup scans. Local editable wheel builds use a separate source-distribution cache."
+      }
+    ],
+    "search_scope": "Searched open and closed astral-sh/uv issues and open, closed, and merged pull requests with authenticated gh. Literal searches used `cache clean`, `uv pip install -e`, `No cache entries found`, `sdists-v11`, and `0.14.0`. Conceptual searches covered named cache removal, retained local or editable wheels, and cache invalidation without the demo name, Python version, or platform. Followed issue comments and timelines to their fixes and checked recent PR lists, merged commits, and tagged source. PR keyword search missed a known merged match, so the PR findings also rely on those listings and links. Ruled out astral-sh/uv#10671, which concerns a cached tool environment, astral-sh/uv#11350, which concerns rebuilds after source changes, and astral-sh/uv#20546, which concerns reclaimed-space reporting."
+  },
+  "type": "bug",
+  "type_reason": "The documented behavior of `uv cache clean <package>` is to remove all cache entries for that package. In both uv 0.13.17 and 0.14.0, local editable builds go under `editable` and by-name cleanup only scans `path` for local builds. That omission explains the retained wheel and misleading `No cache entries found` output. The historical fixes address separate cache entries. No earlier fix or open discussion covering this omission was found.",
+  "summary": "astral-sh/uv#3869 introduced the separate editable cache directory that named cleanup skips. The closest earlier cleanup bugs, astral-sh/uv#6909 and astral-sh/uv#5352, involved dangling archives and alternate-index metadata, respectively.",
+  "draft_response": "You’re right that `uv cache clean demo` should remove the cached wheel from your editable build. uv stores it under `editable`, and package-specific cleanup only checks `path` for local builds. That’s why it can report “No cache entries found” while the wheel is still there.\n\nYes, a focused PR is welcome. Please include a regression test that installs a local project with `-e` and verifies that `uv cache clean <package>` removes its cached wheel. Please describe the change in your own words and follow our [AI contribution policy](https://github.com/astral-sh/.github/blob/main/AI_POLICY.md)."
+}
