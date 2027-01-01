@@ -33,6 +33,16 @@ The request adds Windows VERSIONINFO to the uv release executable and package en
 - Wheel installation calls `windows_script_launcher` for console and GUI entry points with the launcher script, GUI flag, and Python executable. The builder writes `RT_RCDATA` entries for the trampoline kind, Python path, and script payload. The checked-in x86-64 console and GUI trampoline templates each have an `RT_MANIFEST` resource and lack `RT_VERSION`. [Wheel installer](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-install-wheel/src/wheel.rs#L363-L397) · [Trampoline builder](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-trampoline-builder/src/lib.rs#L392-L426)
 - Release 0.12.12 introduced Authenticode signing for published Windows executables. The reported version is 0.14.0, released December 17, 2026. The version-resource behavior is supported by tagged source and the PowerShell output in the report. [0.12.12 release](https://github.com/astral-sh/uv/releases/tag/0.12.12) · [0.14.0 release](https://github.com/astral-sh/uv/releases/tag/0.14.0)
 
+## Implementation proposal
+
+A prospective contributor offered to add a build-time `VERSIONINFO` resource to `uv.exe` as a first pull request. In a separate change, the installer would write the installed distribution’s name and version into each generated entry-point launcher.
+
+The discussion leaves three decisions open for maintainers.
+
+- Whether to take the `uv.exe` change on its own first.
+- Which fields to include in `uv.exe`, including the numeric version, `ProductName`, `CompanyName`, and `FileDescription`.
+- Whether to use a build dependency such as `embed-resource` or `winresource`, or a hand-written `.rc` file.
+
 ## Search coverage
 
 Searched open and closed issues and open, closed, and merged pull requests in astral-sh/uv. Queried the literal identifiers VERSIONINFO, FileVersionInfo, ProductName, ProductVersion, Get-Command, 0.0.0.0, uv.exe, and the cowsay installation example. Broadened to executable metadata, file version resources, console script launchers, trampolines, signing, and embedded SBOMs. The PR search index missed known matches, so I also filtered titles and bodies from the authenticated PR listings across all states. Checked linked merged fixes and the 0.14.0 source. Ruled out astral-sh/uv#13927 and astral-sh/uv#15479, which read Python interpreter metadata during discovery, astral-sh/uv#23688, which requests a different venv launcher for an endpoint-security block, and astral-sh/uv#1918, which changes pip launcher filenames.
