@@ -1,0 +1,59 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 9847,
+        "title": "UX: hard to tell which python uv will use",
+        "url": "https://github.com/astral-sh/uv/issues/9847",
+        "state": "closed",
+        "reason": "The reporter wanted to preview which already-installed interpreter `uv run` would use. A maintainer pointed to `uv python find`, explained that `uv python list` is sorted by version, and the reporter confirmed that discovery solved their case. This issue asks which distribution a managed install would download."
+      },
+      {
+        "kind": "issue",
+        "number": 22184,
+        "title": "Python 3.14.8 missing from `uv python list` on x86_64 macOS with `python-downloads = \"manual\"`",
+        "url": "https://github.com/astral-sh/uv/issues/22184",
+        "state": "open",
+        "reason": "The same `uv python install 3` command reused an existing 3.14.7 installation while `uv python list --only-downloads` showed 3.14.8. The maintainer confirmed the list flag opts into showing available downloads. That discussion is about catalog visibility under `python-downloads = \"manual\"`."
+      },
+      {
+        "kind": "issue",
+        "number": 11551,
+        "title": "UX: `uv python install` silently skips requests depending on what I already have installed",
+        "url": "https://github.com/astral-sh/uv/issues/11551",
+        "state": "open",
+        "reason": "The discussion distinguishes the debug message for an existing installation from the `Found download` message during an actual install. It tracks messaging for requests that were already satisfied when install ran."
+      },
+      {
+        "kind": "pull_request",
+        "number": 12375,
+        "title": "Add support for Python version requests in `uv python list`",
+        "url": "https://github.com/astral-sh/uv/pull/12375",
+        "state": "merged",
+        "reason": "Added the request filter used by `uv python list 3` for installed interpreters and download candidates. The filter can show several matches for the same request."
+      },
+      {
+        "kind": "pull_request",
+        "number": 8062,
+        "title": "Add `--show-urls` and `--only-downloads` to `uv python list`",
+        "url": "https://github.com/astral-sh/uv/pull/8062",
+        "state": "merged",
+        "reason": "Added the downloads-only view, originally for preparing mirrors. It exposes candidate build identifiers and optional URLs without applying the installer's already-satisfied check."
+      },
+      {
+        "kind": "pull_request",
+        "number": 13721,
+        "title": "Only show the first match per platform (and architecture) by default in `uv python list`",
+        "url": "https://github.com/astral-sh/uv/pull/13721",
+        "state": "merged",
+        "reason": "Changed which platform and architecture candidates the list displays by default. Its first-match behavior applies to grouped catalog entries. The installer separately selects a build for a request."
+      }
+    ],
+    "search_scope": "Searched open and closed astral-sh/uv issues and open, closed, and merged pull requests with authenticated `gh`. Literal searches covered `uv python install 3`, `uv python show`, `--dry` and `--dry-run`, `pyenv latest -k`, and `cpython-3.15.3-linux-x86_64-gnu`. Conceptual searches covered exact-build previews without downloading, request filtering, candidate priority, installed interpreter discovery, and already-satisfied requests. Indexed PR searches returned empty results even for known changes, so I searched 14,337 repository PR titles across all three states, searched merged commit messages for fixes and CLI additions, and followed references from candidate discussions. Ruled out astral-sh/uv#21274 (declarative latest-version selection), astral-sh/uv#12184 and its fix astral-sh/uv#12194 (unexpected prerelease selection), astral-sh/uv#19788 (catalog release timing despite the same example build identifier), and astral-sh/uv#23886 (an experimental macOS linker feature)."
+  },
+  "type": "enhancement",
+  "type_reason": "The report requests a new read-only way to see the result of managed-Python install selection, including the exact distribution uv would download or the installed interpreter it would reuse. The report gives no example of an incorrect selection.",
+  "summary": "The closest discussions cover predicting which installed interpreter uv would run, seeing matching downloads, and reporting what happened during an install. No earlier request for a pre-install preview of the managed distribution surfaced.",
+  "draft_response": "`uv python list 3 --only-downloads` shows matching downloadable builds. To see matching managed installations, use `uv python list 3 --managed-python --only-installed`. The first download listed can differ from what `uv python install 3` would choose, and a matching managed interpreter can satisfy the request without a download. A dry run would be a new feature. The next design step is to agree on how it should report the exact build it would download or the installation it would reuse."
+}
