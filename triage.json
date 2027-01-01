@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 23565,
+        "title": "Resolve transitive conflicts before selecting packages in `uv sync`",
+        "url": "https://github.com/astral-sh/uv/pull/23565",
+        "state": "open",
+        "reason": "This draft replaces the same discovery pass with the shared export selection graph. Its diff removes the per-edge rebuild and the loop over pairs of all activated extras. It targets wrong package selection and spurious conflicts, and its test plan gives no timing for the reported workload."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21148,
+        "title": "Avoid re-encoding activated conflict items per dependency",
+        "url": "https://github.com/astral-sh/uv/pull/21148",
+        "state": "merged",
+        "reason": "This introduced `ActivatedConflictItems` and reused its encoding in the final traversal, where activation is fixed. The PR explicitly kept per-edge encoding in the earlier passes because they can still activate extras. The report targets that remaining work and the separate conflict-pair check."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21373,
+        "title": "Use integer indices when traversing locked dependencies",
+        "url": "https://github.com/astral-sh/uv/pull/21373",
+        "state": "merged",
+        "reason": "This benchmarked the same lock-to-resolution conversion and removed repeated package-ID hashing by caching integer indices. Its separate graph and frozen-sync timings show why the reported microbenchmark needs a command-level comparison."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18852,
+        "title": "Track newly-activated extras when determining conflicts",
+        "url": "https://github.com/astral-sh/uv/pull/18852",
+        "state": "merged",
+        "reason": "This fixed missing extras in astral-sh/uv#14645 by making each dependency's own requested extra visible to its marker check. That behavior constrains any change to how the discovery pass builds and reuses its activation state."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests in astral-sh/uv with gh. Literal searches covered `to_resolution_from_packages`, `ActivatedConflictItems`, `newly_activated_extras`, `tuple_combinations`, and `Found conflicting extras` / `enabled simultaneously`. Symptom searches covered slow frozen sync, large lockfiles with extras, and slow export. Mechanism and fix searches covered conflict discovery, marker encoding and reachability, pairwise checks, lockfile traversal, and the `performance` and `area:lock` labels. GitHub text search omitted known pull requests, so state-filtered listings and commit history for both the current and former source paths supplemented it. Inspected diffs, comments, and linked discussions. Ruled out astral-sh/uv#18317, astral-sh/uv#21954, and astral-sh/uv#24244 because they address lock creation, and astral-sh/uv#22615 because it compacts markers before serialization. Astral-sh/uv#22751 fixed repeated extra-activation propagation during export, and astral-sh/uv#22796 reports a false positive with the same diagnostic."
+  },
+  "type": "enhancement",
+  "type_reason": "The checkout confirms avoidable work when materializing an existing lockfile with conflicts. The report requests lower runtime while keeping package selection and diagnostics the same. The earlier encoding optimization left this discovery pass in place, and the open draft that replaces it addresses correctness without establishing the performance outcome for this workload.",
+  "summary": "The closest work is astral-sh/uv#23565, an open rewrite of conflict discovery, and astral-sh/uv#21148, the merged encoding optimization for the final pass. Earlier work on package-index lookup and extra activation provides performance and correctness context. No existing item tracks the same performance request.",
+  "draft_response": "The conflict-discovery pass still rebuilds the activated items for each dependency it visits and checks every pair of activated extras against each declared conflict set in the worst case. The reuse in astral-sh/uv#21148 covers the final traversal, once activation is settled. The draft in astral-sh/uv#23565 replaces the earlier pass to fix package selection and spurious conflicts. Could you compare `uv sync --frozen --offline --dry-run` on a representative conflict-heavy lockfile across main, your patch, and that draft? The timings would help us decide whether to optimize the current pass separately."
+}
