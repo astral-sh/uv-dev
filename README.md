@@ -18,6 +18,12 @@ The closest discussions cover predicting which installed interpreter uv would ru
 
 The report requests a new read-only way to see the result of managed-Python install selection, including the exact distribution uv would download or the installed interpreter it would reuse. The report gives no example of an incorrect selection.
 
+## Proposed CLI behavior
+
+A prospective contributor proposed `uv python install 3 --dry-run`, modeled on `uv pip install --dry-run`. Their example reports separate counts for versions uv would download and install, followed by a `+` entry with the exact managed build identifier. The `dry_run_install` snapshot in `crates/uv/tests/pip_install/pip_install.rs` confirms that the package command uses this output pattern.
+
+The example covers a request that needs a download. The proposal is awaiting maintainer feedback, including how the preview should report a request already satisfied by a managed installation.
+
 ## Related
 
 - astral-sh/uv#9847 (closed issue) — UX: hard to tell which python uv will use. The reporter wanted to preview which already-installed interpreter `uv run` would use. A maintainer pointed to `uv python find`, explained that `uv python list` is sorted by version, and the reporter confirmed that discovery solved their case. This issue asks which distribution a managed install would download.
